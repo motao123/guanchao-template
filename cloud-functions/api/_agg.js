@@ -202,41 +202,23 @@ async function listJsonKeys(db, prefix) {
 }
 
 async function fetchEvents(db, keys) {
+  // 限并发一次性读完，避免事件多时按批串行等待
+  const rows = await mapLimit(keys, 20, (k) => db.get(k, { type: "json", consistency: "strong" }));
   const out = [];
-  const BATCH = 24;
-  for (let i = 0; i < keys.length; i += BATCH) {
-    const slice = keys.slice(i, i + BATCH);
-    const rows = await Promise.all(
-      slice.map((k) => db.get(k, { type: "json", consistency: "strong" }).catch(() => null))
-    );
-    for (const r of rows) if (r && typeof r === "object" && Number.isFinite(r.t)) out.push(r);
-  }
+  for (const r of rows) if (r && typeof r === "object" && Number.isFinite(r.t)) out.push(r);
   return out;
 }
 
 async function deleteKeys(db, keys) {
-  const BATCH = 20;
-  for (let i = 0; i < keys.length; i += BATCH) {
-    await Promise.all(keys.slice(i, i + BATCH).map((k) => db.delete(k).catch(() => null)));
-  }
+  await mapLimit(keys, 20, (k) => db.delete(k));
 }
 
-/** 过去小时：读缓存或从原始事件生成并缓存 */
-async function hourAgg(db, site, date, hour) {
-  const key = hourKey(site.id, date, hour);
-  const cached = await db.get(key, { type: "json", consistency: "strong" }).catch(() => null);
-  if (cached && typeof cached === "object") return cached;
-  const keys = await listJsonKeys(db, rawHourPrefix(site.id, date, hour));
-  if (!keys.length) return null;
-  const events = await fetchEvents(db, keys);
-  if (!events.length) return null;
-  const agg = aggregate(events, { siteId: site.id, date, scope: "hour", hour });
-  agg.storedAt = Date.now();
-  await db.setJSON(key, agg).catch(() => null);
-  return agg;
-}
-
-/* 实时数据在实例内短暂缓存，避免自动刷新时反复列举事件 */
+/* 实例内缓存：已过去的小时与已结算的日聚合不会再变，避免看板请求反复读 Blob。
+   多实例各自缓存，最坏只是多读一次，不影响正确性；站点增删改时由 dropLiveCache 清空。 */
+const HOUR_CACHE_MS = 5 * 60 * 1000;
+const DAY_CACHE_MS = 10 * 60 * 1000;
+const hourCache = new Map();
+const dayCache = new Map();
 const liveCache = new Map();
 const LIVE_CACHE_MS = 12 * 1000;
 
@@ -244,6 +226,57 @@ export function dropLiveCache(siteId) {
   for (const k of Array.from(liveCache.keys())) {
     if (!siteId || k.startsWith(siteId + "|")) liveCache.delete(k);
   }
+  for (const k of Array.from(hourCache.keys())) {
+    if (!siteId || k.startsWith(siteId + "|")) hourCache.delete(k);
+  }
+  for (const k of Array.from(dayCache.keys())) {
+    if (!siteId || k.startsWith(siteId + "|")) dayCache.delete(k);
+  }
+}
+
+/* 并发上限：防止一次看板请求同时打满 Blob */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const workers = [];
+  for (let w = 0; w < Math.min(limit, items.length); w++) {
+    workers.push((async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i).catch(() => null);
+      }
+    })());
+  }
+  await Promise.all(workers);
+  return out;
+}
+
+/** 过去小时：实例缓存 → Blob 缓存 → 从原始事件生成并缓存 */
+async function hourAgg(db, site, date, hour) {
+  const ck = `${site.id}|${date}|${pad2(hour)}`;
+  const hit = hourCache.get(ck);
+  if (hit && Date.now() - hit.at < HOUR_CACHE_MS) return hit.value;
+  const key = hourKey(site.id, date, hour);
+  const cached = await db.get(key, { type: "json", consistency: "strong" }).catch(() => null);
+  if (cached && typeof cached === "object") {
+    hourCache.set(ck, { at: Date.now(), value: cached });
+    return cached;
+  }
+  const keys = await listJsonKeys(db, rawHourPrefix(site.id, date, hour));
+  if (!keys.length) {
+    hourCache.set(ck, { at: Date.now(), value: null });
+    return null;
+  }
+  const events = await fetchEvents(db, keys);
+  if (!events.length) {
+    hourCache.set(ck, { at: Date.now(), value: null });
+    return null;
+  }
+  const agg = aggregate(events, { siteId: site.id, date, scope: "hour", hour });
+  agg.storedAt = Date.now();
+  await db.setJSON(key, agg).catch(() => null);
+  hourCache.set(ck, { at: Date.now(), value: agg });
+  return agg;
 }
 
 /** 今天：未结束的小时用缓存聚合，当前小时直接读原始事件；返回合并后的 agg 与最近 5 分钟实时数 */
@@ -255,13 +288,16 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
   const hit = liveCache.get(ck);
   if (!fresh && hit && now - hit.at < LIVE_CACHE_MS) return hit.value;
 
-  const partials = [];
-  for (let h = 0; h < curHour; h++) {
-    const a = await hourAgg(db, site, date, h).catch(() => null);
-    if (a) partials.push(a);
-  }
-  const keys = await listJsonKeys(db, rawHourPrefix(site.id, date, curHour));
-  const events = keys.length ? await fetchEvents(db, keys) : [];
+  const hours = [];
+  for (let h = 0; h < curHour; h++) hours.push(h);
+  const eventsP = listJsonKeys(db, rawHourPrefix(site.id, date, curHour))
+    .then((keys) => (keys.length ? fetchEvents(db, keys) : []))
+    .catch(() => []);
+  const [hourAggs, events] = await Promise.all([
+    Promise.all(hours.map((h) => hourAgg(db, site, date, h).catch(() => null))),
+    eventsP,
+  ]);
+  const partials = hourAggs.filter(Boolean);
   if (events.length) {
     partials.push(aggregate(events, { siteId: site.id, date, scope: "hour", hour: curHour }));
   }
@@ -286,13 +322,26 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
 
 /** 过去的某一天：有日聚合就直接用；否则从原始事件结算并落盘，再清掉明细 */
 export async function finalizeDay(db, site, date) {
+  const ck = `${site.id}|${date}`;
+  const hit = dayCache.get(ck);
+  if (hit && Date.now() - hit.at < DAY_CACHE_MS) return hit.value;
   const key = aggKey(site.id, date);
   const cached = await db.get(key, { type: "json", consistency: "strong" }).catch(() => null);
-  if (cached && typeof cached === "object" && Number.isFinite(cached.pv)) return cached;
+  if (cached && typeof cached === "object" && Number.isFinite(cached.pv)) {
+    if (dayCache.size > 500) dayCache.clear();
+    dayCache.set(ck, { at: Date.now(), value: cached });
+    return cached;
+  }
 
-  const rawKeys = await listJsonKeys(db, rawDayPrefix(site.id, date));
-  const hourKeys = await listJsonKeys(db, hourDayPrefix(site.id, date));
-  if (!rawKeys.length && !hourKeys.length) return null;
+  const [rawKeys, hourKeys] = await Promise.all([
+    listJsonKeys(db, rawDayPrefix(site.id, date)),
+    listJsonKeys(db, hourDayPrefix(site.id, date)),
+  ]);
+  if (!rawKeys.length && !hourKeys.length) {
+    if (dayCache.size > 500) dayCache.clear();
+    dayCache.set(ck, { at: Date.now(), value: null });
+    return null;
+  }
 
   let agg = null;
   if (rawKeys.length) {
@@ -313,13 +362,21 @@ export async function finalizeDay(db, site, date) {
   // 明细与小时缓存清理失败不影响结果（下次仍会命中午已结算的 agg）
   await deleteKeys(db, rawKeys).catch(() => null);
   await deleteKeys(db, hourKeys).catch(() => null);
+  if (dayCache.size > 500) dayCache.clear();
+  dayCache.set(ck, { at: Date.now(), value: agg });
   return agg;
 }
 
 /** 只要已有聚合就不再碰明细，用于对比期（上一周期）与概览 */
 export async function readDayLite(db, site, date) {
+  const ck = `${site.id}|${date}`;
+  const hit = dayCache.get(ck);
+  if (hit && Date.now() - hit.at < DAY_CACHE_MS) return hit.value;
   const cached = await db.get(aggKey(site.id, date), { type: "json", consistency: "strong" }).catch(() => null);
-  if (cached && typeof cached === "object" && Number.isFinite(cached.pv)) return cached;
+  if (cached && typeof cached === "object" && Number.isFinite(cached.pv)) {
+    dayCache.set(ck, { at: Date.now(), value: cached });
+    return cached;
+  }
   return null;
 }
 
@@ -357,14 +414,18 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const prevList = [];
   for (let i = days; i < days * 2; i++) prevList.push(shiftDate(today, -i));
 
-  const live = await liveDay(db, site, now, { fresh });
+  // 今天用实时聚合；过去日与上一周期一起限并发读取（先查实例缓存，其次 Blob，冷日才结算）
+  const pastDates = dateList.slice(0, -1);
+  const [live, dayAggs] = await Promise.all([
+    liveDay(db, site, now, { fresh }),
+    mapLimit(pastDates.concat(prevList), 8, (d) => finalizeDay(db, site, d)),
+  ]);
 
   const rangeAggs = [];
   const series = [];
-  for (const d of dateList) {
-    let agg;
-    if (d === today) agg = live.agg;
-    else agg = await finalizeDay(db, site, d).catch(() => null);
+  for (let i = 0; i < dateList.length; i++) {
+    const d = dateList[i];
+    const agg = d === today ? live.agg : dayAggs[i];
     rangeAggs.push(agg);
     series.push({
       d,
@@ -376,13 +437,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const range = mergeAggs(rangeAggs, { siteId: site.id, date: today, scope: "range" });
   delete range.hour;
 
-  // 上一周期：按批结算，保证「较上期」有真实可比的数据
-  const prevAggs = [];
-  for (let i = 0; i < prevList.length; i += 5) {
-    const batch = await Promise.all(prevList.slice(i, i + 5).map((d) => finalizeDay(db, site, d).catch(() => null)));
-    for (const a of batch) prevAggs.push(a);
-  }
-  const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev" });
+  const prevAgg = mergeAggs(dayAggs.slice(pastDates.length), { siteId: site.id, date: today, scope: "prev" });
 
   return {
     today,
