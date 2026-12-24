@@ -444,12 +444,38 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const prevList = [];
   for (let i = days; i < days * 2; i++) prevList.push(shiftDate(today, -i));
 
-  // 今天用实时聚合；过去日与上一周期一起限并发读取（先查实例缓存，其次 Blob，冷日才结算）
+  // 今天用实时聚合；过去日与上一周期一起限并发读取。
+  // 先一次列出站点已有数据的日期（日聚合 / 原始事件 / 小时缓存），空日期直接跳过，不再逐日 list + get。
   const pastDates = dateList.slice(0, -1);
-  const [live, dayAggs] = await Promise.all([
+  const needDates = pastDates.concat(prevList);
+  const [live, aggKeys, rawKeysAll, hourKeysAll] = await Promise.all([
     liveDay(db, site, now, { fresh }),
-    mapLimit(pastDates.concat(prevList), 8, (d) => finalizeDay(db, site, d)),
+    listJsonKeys(db, `agg/${site.id}/`).catch(() => null),
+    listJsonKeys(db, `ev/${site.id}/`).catch(() => null),
+    listJsonKeys(db, `hour/${site.id}/`).catch(() => null),
   ]);
+  const listed = Array.isArray(aggKeys) && Array.isArray(rawKeysAll) && Array.isArray(hourKeysAll);
+  const aggDates = new Set();
+  const dataDates = new Set();
+  if (listed) {
+    const ap = `agg/${site.id}/`;
+    for (const k of aggKeys) if (k.startsWith(ap) && k.endsWith(".json")) aggDates.add(k.slice(ap.length, -5));
+    const ep = `ev/${site.id}/`;
+    for (const k of rawKeysAll) if (k.startsWith(ep)) dataDates.add(k.slice(ep.length, ep.length + 10));
+    const hp = `hour/${site.id}/`;
+    for (const k of hourKeysAll) if (k.startsWith(hp)) dataDates.add(k.slice(hp.length, hp.length + 10));
+  }
+  const dayAggs = await mapLimit(needDates, 8, async (d) => {
+    const ck = `${site.id}|${d}`;
+    const hit = dayCache.get(ck);
+    if (hit && Date.now() - hit.at < DAY_CACHE_MS) return hit.value;
+    if (listed && !aggDates.has(d) && !dataDates.has(d)) {
+      if (dayCache.size > 500) dayCache.clear();
+      dayCache.set(ck, { at: Date.now(), value: null });
+      return null;
+    }
+    return finalizeDay(db, site, d);
+  });
 
   const rangeAggs = [];
   const series = [];

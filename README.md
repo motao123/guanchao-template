@@ -43,6 +43,8 @@ cloud-functions/api/
   _agg.js               聚合（会话 / 跳出 / UV）、小时与日结算、实时视图、范围统计
 ```
 
+> 改动 `app.js` / `style.css` 后，请把 `index.html` 里对应的 `?v=` 数字加一：`edgeone.json` 已给这两个文件设置一年的 immutable 缓存，`t.js` 为 5 分钟缓存，其余静态文件保持平台默认（`max-age=0` + ETag）。
+
 ## 接口
 
 ### `POST /api/collect`
