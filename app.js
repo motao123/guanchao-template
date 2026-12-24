@@ -338,7 +338,7 @@
       input.value = "";
       setLoginLoading(false);
       const h = location.hash || "";
-      if (!h || h === "#" || h === "#/" || h === "#/deploy") {
+      if (!h || h === "#" || h === "#/") {
         try { history.replaceState(null, "", "#/"); } catch (e3) { location.hash = "#/"; }
       }
       await onRoute();
@@ -361,7 +361,6 @@
     if (!parts.length) return { name: "overview", params };
     if (parts[0] === "sites") return { name: "sites", params };
     if (parts[0] === "guide") return { name: "guide", params };
-    if (parts[0] === "deploy") return { name: "deploy", params };
     if (parts[0] === "site" && parts[1]) return { name: "site", id: decodeURIComponent(parts[1]), params };
     return { name: "overview", params };
   }
@@ -381,15 +380,6 @@
       const d = parseInt(route.params.get("days") || "7", 10);
       state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
       await openSite(route.id);
-      return;
-    }
-
-    // 部署教程不依赖口令，未登录也能看
-    if (route.name === "deploy") {
-      showShell();
-      markNav("deploy");
-      renderDeploy();
-      window.scrollTo(0, 0);
       return;
     }
 
@@ -1345,151 +1335,6 @@
         btn.setAttribute("data-copy", `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`);
       });
     }
-  }
-
-  /* ================= 部署教程 ================= */
-
-  function randBytes(n) {
-    const buf = new Uint8Array(n);
-    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(buf);
-    else for (let i = 0; i < n; i++) buf[i] = Math.floor(Math.random() * 256);
-    return buf;
-  }
-  function genAdminToken() {
-    const abc = "abcdefghijklmnopqrstuvwxyz0123456789";
-    const buf = randBytes(24);
-    let out = "gc_";
-    for (let i = 0; i < buf.length; i++) out += abc[buf[i] % abc.length];
-    return out;
-  }
-  function genHashSalt() {
-    return Array.from(randBytes(24), (b) => b.toString(16).padStart(2, "0")).join("");
-  }
-  function bindDeployGenerators() {
-    const admin = $("#genAdmin");
-    const salt = $("#genSalt");
-    if (!admin || !salt) return;
-    admin.value = genAdminToken();
-    salt.value = genHashSalt();
-    $("#genAdminNew").addEventListener("click", () => { admin.value = genAdminToken(); });
-    $("#genSaltNew").addEventListener("click", () => { salt.value = genHashSalt(); });
-    $("#genAdminCopy").addEventListener("click", async () => {
-      const ok = await copyText(admin.value);
-      toast(ok ? "管理口令已复制" : "复制失败，请手动选择复制");
-    });
-    $("#genSaltCopy").addEventListener("click", async () => {
-      const ok = await copyText(salt.value);
-      toast(ok ? "哈希盐已复制" : "复制失败，请手动选择复制");
-    });
-  }
-
-  function renderDeploy() {
-    $("#view").innerHTML = `<div class="page-head">
-        <div><h1 class="page-title">部署教程</h1><p class="page-sub">把观潮部署到自己的 EdgeOne Makers 账号：从复制仓库到设置管理口令，照着顺序做一遍即可。</p></div>
-        <a class="btn btn-soft btn-sm" href="#/guide">${icon("book")}接入指南</a>
-      </div>
-      <div class="deploy-flow">
-        <span><b>1</b>复制仓库</span>
-        <span><b>2</b>创建项目</span>
-        <span><b>3</b>填环境变量</span>
-        <span><b>4</b>开始部署</span>
-        <span><b>5</b>绑定域名</span>
-        <span><b>6</b>登录控制台</span>
-      </div>
-      <div class="guide-wrap">
-        <div class="guide-steps">
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">1</span><h3>准备账号与域名</h3></div>
-            <ul class="deploy-list">
-              <li><span><b>腾讯云账号</b>：打开 EdgeOne Makers 控制台（<a class="ic" href="https://console.cloud.tencent.com/edgeone/makers" target="_blank" rel="noopener">console.cloud.tencent.com/edgeone/makers</a>），首次进入按提示开通服务。</span></li>
-              <li><span><b>Git 账号</b>：CNB、Gitee、GitHub 任选一个，用来存放代码并触发自动部署。</span></li>
-              <li><span><b>一个域名</b>（建议）：平台临时预览链接只有 3 小时有效期，长期使用要绑定自己的域名。加速区域选「含中国大陆」时，域名需要已完成 ICP 备案。</span></li>
-            </ul>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">2</span><h3>复制一份自己的代码</h3></div>
-            <p>打开演示仓库 <a class="ic" href="https://cnb.cool/code_free/guanchao-demo" target="_blank" rel="noopener">cnb.cool/code_free/guanchao-demo</a>，登录后点右上角「Fork」，复制到自己的命名空间。用 Gitee 或 GitHub 的，在对应平台新建空仓库后导入或上传同一份代码即可。</p>
-            <p>仓库已经包含控制台页面、云函数和统计脚本 <span class="ic">t.js</span>，不需要本地构建。用 CNB 时请保留根目录的 <span class="ic">.cnb.yml</span>，它负责在推送代码后通知 Makers 重新部署；用 Gitee 或 GitHub 时由平台集成触发，保留也没关系。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">3</span><h3>在 Makers 控制台创建项目</h3></div>
-            <p>进入控制台点「创建项目」→「导入 Git 仓库」，选择 Git 平台并完成授权，选中自己的仓库和 <span class="ic">main</span> 分支。配置按下表填写：</p>
-            <div class="kv-grid">
-              <div><span>项目名称</span><em>任意，例如 guanchao</em></div>
-              <div><span>加速区域</span><em>域名已备案选「全球可用区（含中国大陆）」，否则选「全球可用区（不含中国大陆）」</em></div>
-              <div><span>根目录</span><em class="mono">/</em></div>
-              <div><span>生产分支</span><em class="mono">main</em></div>
-              <div><span>构建命令</span><em>留空，纯静态页面加云函数，不需要构建</em></div>
-            </div>
-            <p>展开「环境变量」，把下一步生成的两个变量填进去。创建时没填也没关系，部署后在「项目设置 → 环境变量」补上，再点一次重新部署即可。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">4</span><h3>设置管理口令和哈希盐</h3></div>
-            <p>观潮靠两个环境变量工作：<span class="ic">ADMIN_TOKEN</span> 是管理口令，登录控制台时输入，也用来查看未公开的看板，由你自己设定并记住；<span class="ic">HASH_SALT</span> 是访客哈希盐，任意足够长的随机串就行，只填进环境变量，不要公开。</p>
-            <div class="deploy-gen">
-              <div class="gen-row">
-                <div class="gen-meta"><b>管理口令</b><span class="mono">ADMIN_TOKEN</span><small>登录控制台时输入它</small></div>
-                <div class="gen-line"><input id="genAdmin" readonly spellcheck="false" aria-label="管理口令"><button class="btn btn-soft btn-sm" id="genAdminNew" type="button">换一个</button><button class="btn btn-primary btn-sm" id="genAdminCopy" type="button">复制</button></div>
-              </div>
-              <div class="gen-row">
-                <div class="gen-meta"><b>访客哈希盐</b><span class="mono">HASH_SALT</span><small>只填进环境变量，不要对外公开</small></div>
-                <div class="gen-line"><input id="genSalt" readonly spellcheck="false" aria-label="访客哈希盐"><button class="btn btn-soft btn-sm" id="genSaltNew" type="button">换一个</button><button class="btn btn-primary btn-sm" id="genSaltCopy" type="button">复制</button></div>
-              </div>
-            </div>
-            <p>复制上面两个值，在 Makers 的「环境变量」里新建两条记录：名称照抄 <span class="ic">ADMIN_TOKEN</span>、<span class="ic">HASH_SALT</span>，值粘贴对应内容。管理口令请自己留一份；万一忘了，在 Makers 控制台的项目设置里重新设置 ADMIN_TOKEN 并重新部署即可。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">5</span><h3>开始部署</h3></div>
-            <p>点击「开始部署」，等待 1~3 分钟，部署状态变成成功即可。点右上角「预览」能拿到一个临时链接，打开看到登录页、输入第 4 步设置的管理口令能进入控制台，就说明部署成功了。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">6</span><h3>绑定自己的域名</h3></div>
-            <p>进入项目的「域名管理」→「添加自定义域名」，按提示到域名解析控制台添加 CNAME 记录；再到 HTTPS 配置里申请免费证书（自动续签）。解析和证书生效后，用 <span class="ic">https://你的域名</span> 打开。</p>
-            <p class="muted" style="font-size:12.5px">打不开或提示证书错误，通常是解析或证书还在签发，过几分钟再刷新试试。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">7</span><h3>首次登录，新建站点</h3></div>
-            <p>用自己的域名登录控制台，到「站点」页新建站点：填站点名称和允许的域名（例如 <span class="ic">tools.example.com</span>），拿到站点编号。再按「接入指南」把一行统计脚本放到自己网站的 <span class="ic">&lt;/body&gt;</span> 前，看板出现数据，整条链路就通了。</p>
-          </div>
-          <div class="card guide-step">
-            <div class="step-head"><span class="step-no">8</span><h3>之后：改口令与更新代码</h3></div>
-            <ul class="deploy-list">
-              <li><span><b>修改管理口令</b>：到控制台「项目设置 → 环境变量」修改 <span class="ic">ADMIN_TOKEN</span>，保存后重新部署一次；新口令生效后旧口令立即作废。</span></li>
-              <li><span><b>更新代码</b>：向仓库 <span class="ic">main</span> 分支推送提交就会自动重新部署；使用 CNB 时不要删除 <span class="ic">.cnb.yml</span>。</span></li>
-              <li><span><b>更换哈希盐</b>：修改 <span class="ic">HASH_SALT</span> 后当天的访客去重会重新计算，已经结算的历史日统计不受影响。</span></li>
-            </ul>
-          </div>
-        </div>
-        <aside class="guide-side">
-          <div class="card">
-            <h4>${icon("check")}部署前准备</h4>
-            <ul>
-              <li>${icon("check")}<span>腾讯云账号，并开通 EdgeOne Makers</span></li>
-              <li>${icon("check")}<span>CNB / Gitee / GitHub 任一账号</span></li>
-              <li>${icon("check")}<span>一个域名（建议，用于长期访问）</span></li>
-              <li>${icon("check")}<span>全程大约 5~10 分钟</span></li>
-            </ul>
-          </div>
-          <div class="card">
-            <h4>${icon("shield")}口令与数据</h4>
-            <ul>
-              <li class="off">${icon("shield")}<span>管理口令只填在 Makers 环境变量里，不要写进代码仓库</span></li>
-              <li class="off">${icon("shield")}<span>数据存在你自己的 Makers 项目里，与演示站互不相通</span></li>
-              <li class="off">${icon("shield")}<span>演示仓库自带「示例看板」入口，不影响站点数据</span></li>
-            </ul>
-          </div>
-          <div class="card">
-            <h4>${icon("wave")}常见问题</h4>
-            <ul>
-              <li>${icon("check")}<span>登录提示「服务端还没有配置管理口令」：ADMIN_TOKEN 还没填，或者填完没有重新部署</span></li>
-              <li>${icon("check")}<span>接入后看板没数据：站点里登记的允许域名要和网站实际访问的域名一致</span></li>
-              <li>${icon("check")}<span>Makers 有免费额度，个人小站一般够用，用量在控制台查看</span></li>
-            </ul>
-          </div>
-        </aside>
-      </div>`;
-    bindDeployGenerators();
-    window.scrollTo(0, 0);
   }
 
   /* ================= 事件绑定与启动 ================= */
