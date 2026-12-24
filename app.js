@@ -421,7 +421,7 @@
     try {
       if (state.token) {
         try {
-          data = await api(statsUrl(id, state.siteDays), { token: state.token });
+          data = await api(statsUrl(id, state.siteDays, true), { token: state.token });
         } catch (err) {
           if (err.status === 401) {
             clearToken();
@@ -434,7 +434,7 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays));
+        data = await api(statsUrl(id, state.siteDays, true));
         readOnly = !state.token;
       }
     } catch (err) {
@@ -1020,11 +1020,16 @@
     markNav("overview");
     const seq = ++state.viewSeq;
     $("#view").innerHTML = `<div class="page-head">
-        <div><h1 class="page-title">总览</h1><p class="page-sub">所有站点的访问概况，点开卡片进入单个站点的看板。</p></div>
-        <button class="btn btn-primary" id="ovNew" type="button">${icon("plus")}新建站点</button>
+        <div><h1 class="page-title">总览</h1><p class="page-sub">所有站点的访问概况，每 30 秒自动更新；点开卡片进入单个站点的看板。</p></div>
+        <div class="head-actions">
+          <button class="btn btn-soft" id="ovRefresh" type="button">${icon("refresh")}刷新</button>
+          <button class="btn btn-primary" id="ovNew" type="button">${icon("plus")}新建站点</button>
+        </div>
       </div>
       <div id="ovBody">${overviewSkeleton()}</div>`;
     $("#ovNew").addEventListener("click", () => openSiteForm(null));
+    const ovRefreshBtn = $("#ovRefresh");
+    if (ovRefreshBtn) ovRefreshBtn.addEventListener("click", () => refreshOverview(true));
 
     let sites;
     try {
@@ -1055,6 +1060,42 @@
     const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, 7), { token: state.token }).catch(() => null)));
     if (seq !== state.viewSeq) return;
     paintOverview(showList, results, sites.length);
+    scheduleOverview();
+  }
+
+  function scheduleOverview() {
+    clearInterval(state.timer);
+    state.timer = setInterval(() => {
+      if (document.hidden) return;
+      if (state.route.name !== "overview") return;
+      refreshOverview(false);
+    }, 30000);
+  }
+
+  /* 总览静默刷新：不闪骨架屏，重新拉站点与近 7 天数据后重绘 */
+  async function refreshOverview(manual) {
+    if (state.route.name !== "overview") return;
+    const seq = state.viewSeq;
+    const btn = $("#ovRefresh");
+    if (manual && btn) { btn.disabled = true; btn.classList.add("is-loading"); }
+    try {
+      let sites;
+      try {
+        sites = await loadSites();
+      } catch (err) {
+        if (manual) toast(err.message || "刷新失败，请稍后再试");
+        return;
+      }
+      if (seq !== state.viewSeq || state.route.name !== "overview") return;
+      if (!sites.length) return;
+      const showList = sites.slice(0, 12);
+      const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, 7, manual), { token: state.token }).catch(() => null)));
+      if (seq !== state.viewSeq || state.route.name !== "overview") return;
+      paintOverview(showList, results, sites.length);
+      if (manual) toast("已刷新");
+    } finally {
+      if (btn) { btn.disabled = false; btn.classList.remove("is-loading"); }
+    }
   }
 
   function paintOverview(sites, results, totalSites) {
@@ -1072,7 +1113,7 @@
         <div class="ov-sum-item"><small>今日浏览量</small><b>${fmt(todayPv)}</b></div>
         <div class="ov-sum-item"><small>今日访客</small><b>${fmt(todayUv)}</b></div>
         <div class="ov-sum-item"><small>近 7 天浏览量</small><b>${fmt(weekPv)}</b></div>
-        <div class="ov-sum-note"><i></i>${sites.length} 个站点 · 已加载 ${okCount} 个</div>
+        <div class="ov-sum-note"><i></i>${sites.length} 个站点 · 已加载 ${okCount} 个 · 更新于 ${timeStr()}</div>
       </div>`;
 
     const cards = sites.map((s, i) => {
@@ -1374,7 +1415,9 @@
     }, 160));
     window.addEventListener("hashchange", onRoute);
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && state.route.name === "site" && state.lastStats) refreshSite(state.route.id, state.siteReadOnly);
+      if (document.hidden) return;
+      if (state.route.name === "site" && state.lastStats) refreshSite(state.route.id, state.siteReadOnly);
+      else if (state.route.name === "overview") refreshOverview(false);
     });
   }
 
