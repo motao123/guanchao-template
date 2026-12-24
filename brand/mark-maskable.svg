@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="观潮">
+  <rect width="128" height="128" fill="#0E4C66"/>
+  <g transform="translate(64 64) scale(0.8) translate(-64 -64)">
+    <circle cx="88" cy="40" r="10" fill="#F07854"/>
+    <path d="M20 82C34 62 48 62 62 82S90 102 108 80" fill="none" stroke="#F4FAFC" stroke-width="11" stroke-linecap="round"/>
+  </g>
+</svg>

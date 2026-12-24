@@ -1,0 +1,140 @@
+import {
+  getDb,
+  getSite,
+  json,
+  requestHost,
+  hostAllowed,
+  clientIp,
+  clientCountry,
+  isBot,
+  parseUa,
+  normPath,
+  refHost,
+  visitorHash,
+  cleanEventName,
+  dateKeyInTz,
+  hourInTz,
+  countryFromTz,
+  MAX_EVENT_BYTES,
+} from "./_core.js";
+
+/* 观潮 · 事件收集：POST /api/collect
+   小脚本用 sendBeacon 发 text/plain 的 JSON（无需预检），这里校验站点、来源、UA 后写入一条事件明细：
+   ev/<site>/<日期>/<小时>/<时间戳>-<随机>.json */
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Max-Age": "86400",
+  "Cache-Control": "no-store",
+};
+
+function reply(data, status = 200) {
+  return Response.json(data, { status, headers: CORS });
+}
+
+function noContent() {
+  return new Response(null, { status: 204, headers: CORS });
+}
+
+export function onRequestOptions() {
+  return new Response(null, { status: 204, headers: CORS });
+}
+
+export function onRequestGet() {
+  return reply({ ok: false, error: "这个地址只接收 POST 上报，请用小脚本 t.js 自动发送。" }, 405);
+}
+
+/* 同一实例内的简单限流：单个 IP 每分钟最多记 120 次，挡掉脚本刷量 */
+const bucket = new Map();
+function throttled(ip, now) {
+  if (!ip) return false;
+  const key = ip;
+  let b = bucket.get(key);
+  if (!b || now - b.at > 60 * 1000) {
+    b = { at: now, n: 0 };
+    bucket.set(key, b);
+    if (bucket.size > 4000) {
+      for (const [k, v] of bucket) if (now - v.at > 120 * 1000) bucket.delete(k);
+      if (bucket.size > 4000) bucket.clear();
+    }
+  }
+  b.n += 1;
+  return b.n > 120;
+}
+
+function rand4() {
+  return Math.random().toString(36).slice(2, 6).padEnd(4, "0");
+}
+
+export async function onRequestPost({ request, env }) {
+  try {
+    const len = Number(request.headers.get("content-length") || 0);
+    if (len > MAX_EVENT_BYTES) return noContent();
+
+    const raw = await request.text().catch(() => "");
+    if (!raw || raw.length > MAX_EVENT_BYTES) return noContent();
+
+    let body;
+    try {
+      body = JSON.parse(raw);
+    } catch (err) {
+      return reply({ ok: false, error: "上报内容不是合法 JSON。" }, 400);
+    }
+    if (!body || typeof body !== "object") return noContent();
+
+    const siteId = String(body.s || "").toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(siteId)) return noContent();
+
+    const db = getDb();
+    const site = await getSite(db, siteId);
+    if (!site) return reply({ ok: false, error: "没有找到这个站点编号。" }, 404);
+
+    const host = requestHost(request);
+    if (!hostAllowed(site, host)) return reply({ ok: false, error: "当前来源域名不在这个站点的允许列表里。" }, 403);
+
+    const ua = request.headers.get("user-agent") || "";
+    if (isBot(ua)) return noContent();
+    const secPurpose = (request.headers.get("sec-purpose") || request.headers.get("purpose") || "").toLowerCase();
+    if (secPurpose.includes("prefetch") || secPurpose.includes("prerender")) return noContent();
+
+    const now = Date.now();
+    const ip = clientIp(request);
+    if (throttled(ip, now)) return noContent();
+
+    const kind = body.k === "e" ? "e" : "p";
+    const path = normPath(body.p) || "/";
+    let name = "";
+    if (kind === "e") {
+      name = cleanEventName(body.e);
+      if (!name) return noContent();
+    }
+
+    const tz = site.tz || "Asia/Shanghai";
+    const date = dateKeyInTz(now, tz);
+    const hour = hourInTz(now, tz);
+    const uaInfo = parseUa(ua);
+    const country = clientCountry(request) || countryFromTz(body.z);
+
+    const ev = {
+      t: now,
+      k: kind,
+      p: path,
+      r: refHost(body.r, site),
+      d: uaInfo.d,
+      b: uaInfo.b,
+      o: uaInfo.o,
+      h: hour,
+      v: visitorHash(env, siteId, date, ip, ua),
+    };
+    if (name) ev.e = name;
+    if (country) ev.c = country;
+
+    const key = `ev/${siteId}/${date}/${String(hour).padStart(2, "0")}/${now.toString(36).padStart(9, "0")}-${rand4()}.json`;
+    await db.setJSON(key, ev);
+    return noContent();
+  } catch (err) {
+    return reply({ ok: false, error: "上报失败，请稍后再试。" }, 500);
+  }
+}

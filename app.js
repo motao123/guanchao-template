@@ -1,0 +1,1391 @@
+/* 观潮 · 控制台前端（原生 JS，无外部依赖） */
+(function () {
+  "use strict";
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const TOKEN_KEY = "gc_token";
+  const THEME_KEY = "gc_theme";
+  const BASE = location.origin;
+
+  const state = {
+    token: localStorage.getItem(TOKEN_KEY) || "",
+    sites: null,
+    route: { name: "overview" },
+    siteDays: 7,
+    siteId: "",
+    siteReadOnly: false,
+    lastStats: null,
+    timer: null,
+    viewSeq: 0,
+    refreshing: false,
+  };
+
+  /* ================= 小工具 ================= */
+
+  const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+  function esc(v) {
+    return String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+  }
+  function fmt(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return "0";
+    return v.toLocaleString("zh-CN");
+  }
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
+  function timeStr(ts) {
+    const d = new Date(ts || Date.now());
+    return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+  }
+  function debounce(fn, ms) {
+    let t = 0;
+    return function () {
+      clearTimeout(t);
+      t = setTimeout(() => fn.apply(this, arguments), ms);
+    };
+  }
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+  function tzLabel(tz) {
+    if (!tz || tz === "Asia/Shanghai") return "按北京时间切分";
+    return "时区 " + tz;
+  }
+  function kpiDur(sec) {
+    sec = Math.max(0, Math.round(sec || 0));
+    if (sec < 60) return `${sec}<small>秒</small>`;
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    if (m < 60) return `${m}<small>分</small>${s ? " " + s + "<small>秒</small>" : ""}`;
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    return `${h}<small>小时</small>${mm ? " " + mm + "<small>分</small>" : ""}`;
+  }
+
+  /* 展示名映射 */
+  const SOURCE_MAP = [
+    ["baidu.com", "百度"],
+    ["google.", "Google"],
+    ["bing.com", "必应"],
+    ["sogou.com", "搜狗"],
+    ["so.com", "360 搜索"],
+    ["zhihu.com", "知乎"],
+    ["github.com", "GitHub"],
+    ["mp.weixin.qq.com", "微信公众号"],
+    ["weixin.qq.com", "微信"],
+    ["weixin.com", "微信"],
+    ["xiaohongshu.com", "小红书"],
+    ["xhslink.com", "小红书"],
+    ["douyin.com", "抖音"],
+    ["toutiao.com", "今日头条"],
+    ["weibo.com", "微博"],
+    ["weibo.cn", "微博"],
+    ["juejin.cn", "掘金"],
+    ["csdn.net", "CSDN"],
+    ["qq.com", "腾讯"],
+    ["bilibili.com", "哔哩哔哩"],
+    ["jianshu.com", "简书"],
+    ["cnblogs.com", "博客园"],
+    ["segmentfault.com", "思否"],
+    ["v2ex.com", "V2EX"],
+    ["douban.com", "豆瓣"],
+    ["youtube.com", "YouTube"],
+    ["twitter.com", "X"],
+    ["x.com", "X"],
+    ["facebook.com", "Facebook"],
+    ["reddit.com", "Reddit"],
+    ["duckduckgo.com", "DuckDuckGo"],
+    ["yandex.", "Yandex"],
+    ["t.me", "Telegram"],
+    ["telegram.me", "Telegram"],
+    ["notion.so", "Notion"],
+    ["producthunt.com", "Product Hunt"],
+  ];
+  function prettySource(host) {
+    if (!host || host === "direct") return "直接访问";
+    const h = String(host).toLowerCase();
+    for (const [key, name] of SOURCE_MAP) {
+      if (h === key || h.endsWith("." + key) || (key.endsWith(".") && h.includes(key))) return name;
+    }
+    return host;
+  }
+  const BROWSER_NAMES = { chrome: "Chrome", edge: "Edge", safari: "Safari", firefox: "Firefox", wechat: "微信内置", qq: "QQ 浏览器", quark: "夸克", "360": "360 浏览器", sogou: "搜狗浏览器", opera: "Opera", ie: "IE", other: "其他" };
+  const OS_NAMES = { windows: "Windows", macos: "macOS", ios: "iOS", android: "Android", harmony: "鸿蒙", linux: "Linux", chromeos: "ChromeOS", other: "其他" };
+  const DEVICE_NAMES = { desktop: "桌面设备", mobile: "手机", tablet: "平板", other: "其他" };
+  const DEVICE_COLORS = { desktop: "var(--aqua)", mobile: "var(--coral)", tablet: "--sea", other: "var(--ink-4)" };
+  const COUNTRY_NAMES = {
+    CN: "中国", HK: "中国香港", MO: "中国澳门", TW: "中国台湾", US: "美国", JP: "日本", SG: "新加坡", GB: "英国",
+    DE: "德国", CA: "加拿大", AU: "澳大利亚", KR: "韩国", FR: "法国", RU: "俄罗斯", IN: "印度", MY: "马来西亚",
+    TH: "泰国", VN: "越南", ID: "印度尼西亚", PH: "菲律宾", NL: "荷兰", IT: "意大利", ES: "西班牙", BR: "巴西",
+    NZ: "新西兰", CH: "瑞士", SE: "瑞典", IE: "爱尔兰", BE: "比利时", PL: "波兰", TR: "土耳其", AE: "阿联酋",
+    SA: "沙特阿拉伯", MX: "墨西哥", AR: "阿根廷", CL: "智利", ZA: "南非", EG: "埃及", UA: "乌克兰", CZ: "捷克",
+    AT: "奥地利", PT: "葡萄牙", NO: "挪威", DK: "丹麦", FI: "芬兰", IL: "以色列", PK: "巴基斯坦", BD: "孟加拉国",
+  };
+  const PROVINCES = {
+    BJ: "北京", TJ: "天津", HE: "河北", SX: "山西", NM: "内蒙古", LN: "辽宁", JL: "吉林", HL: "黑龙江", SH: "上海",
+    JS: "江苏", ZJ: "浙江", AH: "安徽", FJ: "福建", JX: "江西", SD: "山东", HA: "河南", HB: "湖北", HN: "湖南",
+    GD: "广东", GX: "广西", HI: "海南", CQ: "重庆", SC: "四川", GZ: "贵州", YN: "云南", XZ: "西藏", SN: "陕西",
+    GS: "甘肃", QH: "青海", NX: "宁夏", XJ: "新疆",
+  };
+  function countryName(code) {
+    if (!code || code === "unknown") return "未知";
+    const c = String(code).toUpperCase();
+    if (c.startsWith("CN-")) {
+      const p = PROVINCES[c.slice(3)];
+      return p ? "中国 · " + p : "中国";
+    }
+    return COUNTRY_NAMES[c] || c;
+  }
+  function knownCountries(list) {
+    return (list || []).filter(([k]) => k && k !== "unknown");
+  }
+
+  /* ================= 主题 ================= */
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#08131B" : "#0E4C66");
+    const isDark = theme === "dark";
+    const tb = $("#themeBtn");
+    if (tb) {
+      tb.innerHTML = `${icon(isDark ? "sun" : "moon")}<span>${isDark ? "浅色模式" : "深色模式"}</span>`;
+    }
+    const tbm = $("#themeBtnM");
+    if (tbm) tbm.innerHTML = icon(isDark ? "sun" : "moon");
+  }
+  function currentTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+  }
+  function toggleTheme() {
+    applyTheme(currentTheme() === "dark" ? "light" : "dark");
+    if (state.route.name === "site" && state.lastStats) repaintCharts();
+  }
+
+  /* ================= 请求 ================= */
+
+  async function api(path, opts) {
+    opts = opts || {};
+    const headers = {};
+    if (opts.token) headers.Authorization = "Bearer " + opts.token;
+    let body;
+    if (opts.body !== undefined) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(opts.body);
+    }
+    let res;
+    try {
+      res = await fetch(path, { method: opts.method || "GET", headers, body, cache: "no-store" });
+    } catch (err) {
+      const e = new Error("网络连接失败，请检查网络后重试。");
+      e.status = 0;
+      throw e;
+    }
+    let data = null;
+    try { data = await res.json(); } catch (err) { data = null; }
+    if (!res.ok || (data && data.ok === false)) {
+      const e = new Error((data && data.error) || "请求失败（" + res.status + "）");
+      e.status = res.status;
+      throw e;
+    }
+    return data;
+  }
+
+  async function loadSites() {
+    const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.list" } });
+    state.sites = res.sites || [];
+    return state.sites;
+  }
+
+  /* ================= 提示 / 弹窗 / 复制 ================= */
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2300);
+  }
+
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (err) { /* fallthrough */ }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.left = "-9999px";
+      ta.style.top = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function openModal(title, html) {
+    $("#modalTitle").textContent = title;
+    $("#modalBody").innerHTML = html;
+    $("#modal").hidden = false;
+    document.body.style.overflow = "hidden";
+    setTimeout(() => {
+      const first = $("#modalBody input:not([disabled]), #modalBody textarea:not([disabled]), #modalBody select");
+      if (first) first.focus();
+    }, 30);
+  }
+  function closeModal() {
+    $("#modal").hidden = true;
+    $("#modalBody").innerHTML = "";
+    document.body.style.overflow = "";
+  }
+  function openConfirm(opt) {
+    openModal(opt.title, `<p class="modal-note">${opt.html}</p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-soft" data-close="1">取消</button>
+        <button type="button" class="btn btn-danger" id="confirmBtn">${esc(opt.button || "确认")}</button>
+      </div>`);
+    const btn = $("#confirmBtn");
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "处理中…";
+      try {
+        await opt.onConfirm();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = opt.button || "确认";
+        toast(err.message || "操作失败");
+      }
+    });
+  }
+
+  /* ================= 抽屉（移动端） ================= */
+
+  function openDrawer() { $("#sidebar").classList.add("open"); $("#scrim").hidden = false; }
+  function closeDrawer() { $("#sidebar").classList.remove("open"); $("#scrim").hidden = true; }
+
+  /* ================= 登录 ================= */
+
+  function showLogin(message) {
+    clearInterval(state.timer);
+    state.timer = null;
+    $("#shell").hidden = true;
+    $("#loginView").hidden = false;
+    const err = $("#loginError");
+    if (message) { err.textContent = message; err.hidden = false; } else { err.hidden = true; err.textContent = ""; }
+    setLoginLoading(false);
+    window.scrollTo(0, 0);
+    setTimeout(() => { const inp = $("#loginToken"); if (inp) inp.focus(); }, 60);
+  }
+  function setLoginLoading(loading) {
+    const btn = $("#loginBtn");
+    if (!btn) return;
+    btn.disabled = loading;
+    btn.innerHTML = loading ? `<span>正在验证…</span>` : `<span>进入控制台</span>`;
+  }
+  function showShell() {
+    $("#loginView").hidden = true;
+    $("#shell").hidden = false;
+    syncSideFoot();
+  }
+  function syncSideFoot() {
+    const btn = $("#logoutBtn");
+    if (!btn) return;
+    const span = btn.querySelector("span");
+    if (state.token) {
+      span.textContent = "退出登录";
+      btn.onclick = onLogout;
+    } else {
+      span.textContent = "输入口令登录";
+      btn.onclick = () => { if (location.hash === "#/" || !location.hash) showLogin(); else location.hash = "#/"; };
+    }
+    if ($("#themeBtn")) $("#themeBtn").innerHTML = `${icon(currentTheme() === "dark" ? "sun" : "moon")}<span>${currentTheme() === "dark" ? "浅色模式" : "深色模式"}</span>`;
+  }
+  function clearToken() {
+    state.token = "";
+    state.sites = null;
+    try { localStorage.removeItem(TOKEN_KEY); } catch (err) {}
+  }
+  function onLogout() {
+    clearToken();
+    state.lastStats = null;
+    if (location.hash && location.hash !== "#/") location.hash = "#/";
+    else showLogin();
+  }
+  async function onLoginSubmit(e) {
+    e.preventDefault();
+    const input = $("#loginToken");
+    const token = input.value.trim();
+    const err = $("#loginError");
+    err.hidden = true;
+    if (!token) { err.textContent = "请输入管理口令。"; err.hidden = false; input.focus(); return; }
+    setLoginLoading(true);
+    try {
+      const res = await api("/api/admin", { method: "POST", token, body: { action: "sites.list" } });
+      state.token = token;
+      try { localStorage.setItem(TOKEN_KEY, token); } catch (e2) {}
+      state.sites = res.sites || [];
+      input.value = "";
+      setLoginLoading(false);
+      const h = location.hash || "";
+      if (!h || h === "#" || h === "#/") {
+        try { history.replaceState(null, "", "#/"); } catch (e3) { location.hash = "#/"; }
+      }
+      await onRoute();
+    } catch (ex) {
+      setLoginLoading(false);
+      err.textContent = ex.status === 401 ? "管理口令不正确，请再试一次。" : (ex.message || "登录失败，请稍后再试。");
+      err.hidden = false;
+      input.select();
+    }
+  }
+
+  /* ================= 路由 ================= */
+
+  function parseRoute() {
+    const raw = (location.hash || "").replace(/^#/, "") || "/";
+    const qi = raw.indexOf("?");
+    const path = qi >= 0 ? raw.slice(0, qi) : raw;
+    const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : "");
+    const parts = path.split("/").filter(Boolean);
+    if (!parts.length) return { name: "overview", params };
+    if (parts[0] === "sites") return { name: "sites", params };
+    if (parts[0] === "guide") return { name: "guide", params };
+    if (parts[0] === "site" && parts[1]) return { name: "site", id: decodeURIComponent(parts[1]), params };
+    return { name: "overview", params };
+  }
+
+  function markNav(name) {
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-nav") === name));
+  }
+
+  async function onRoute() {
+    clearInterval(state.timer);
+    state.timer = null;
+    closeDrawer();
+    const route = parseRoute();
+    state.route = route;
+
+    if (route.name === "site") {
+      const d = parseInt(route.params.get("days") || "7", 10);
+      state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
+      await openSite(route.id);
+      return;
+    }
+
+    if (!state.token) {
+      showLogin();
+      return;
+    }
+    showShell();
+    markNav(route.name);
+    if (route.name === "overview") { await renderOverview(); return; }
+    if (route.name === "sites") { await renderSites(); return; }
+    if (route.name === "guide") {
+      if (!state.sites) {
+        try { await loadSites(); } catch (err) {
+          if (err.status === 401) { clearToken(); showLogin("口令已失效，请重新输入。"); return; }
+        }
+      }
+      renderGuide();
+      return;
+    }
+    location.hash = "#/";
+  }
+
+  /* ================= 看板：打开与刷新 ================= */
+
+  function statsUrl(id, days, fresh) {
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${fresh ? "&fresh=1" : ""}`;
+  }
+
+  async function openSite(id) {
+    showShell();
+    markNav("");
+    $("#view").innerHTML = dashboardSkeleton();
+    window.scrollTo(0, 0);
+    const seq = ++state.viewSeq;
+    let data = null;
+    let readOnly = false;
+
+    try {
+      if (state.token) {
+        try {
+          data = await api(statsUrl(id, state.siteDays), { token: state.token });
+        } catch (err) {
+          if (err.status === 401) {
+            clearToken();
+          } else if (err.status === 404) {
+            if (seq === state.viewSeq) renderNotFound(id);
+            return;
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (!data) {
+        data = await api(statsUrl(id, state.siteDays));
+        readOnly = !state.token;
+      }
+    } catch (err) {
+      if (seq !== state.viewSeq) return;
+      if (err.status === 401) { showLogin("这个站点需要口令才能查看。"); return; }
+      if (err.status === 404) { renderNotFound(id); return; }
+      renderErrorView(err.message, () => openSite(id));
+      return;
+    }
+    if (seq !== state.viewSeq) return;
+
+    state.lastStats = data;
+    state.siteReadOnly = readOnly;
+    state.siteId = id;
+    paintSite(data, readOnly);
+    scheduleRefresh(id, readOnly);
+  }
+
+  function scheduleRefresh(id, readOnly) {
+    clearInterval(state.timer);
+    state.timer = setInterval(() => {
+      if (document.hidden) return;
+      if (state.route.name !== "site" || state.route.id !== id) return;
+      refreshSite(id, readOnly);
+    }, 30000);
+  }
+
+  async function refreshSite(id, readOnly, opts) {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    try {
+      const manual = !!(opts && opts.manual);
+      const data = await api(statsUrl(id, state.siteDays, manual), readOnly ? {} : { token: state.token });
+      if (state.route.name === "site" && state.route.id === id && data.days === state.siteDays) {
+        state.lastStats = data;
+        state.siteReadOnly = readOnly;
+        paintSite(data, readOnly, opts || {});
+      }
+    } catch (err) {
+      if (opts && opts.manual) toast(err.message || "刷新失败，请稍后再试");
+    } finally {
+      state.refreshing = false;
+      const btn = $("#refreshBtn");
+      if (btn) btn.classList.remove("is-spinning");
+    }
+  }
+
+  function repaintCharts() {
+    const data = state.lastStats;
+    if (!data) return;
+    const trendEl = $("#trendChart");
+    if (trendEl) renderTrend(trendEl, data);
+    const devEl = $("#deviceChart");
+    if (devEl) renderDonut(devEl, data.range.devices, data.range.pv);
+  }
+
+  function dashboardSkeleton() {
+    return `<div class="dash-head"><div class="dash-title">
+        <div class="skel" style="width:120px;height:12px"></div>
+        <div class="skel" style="width:220px;height:26px;margin-top:12px"></div>
+        <div class="skel" style="width:300px;height:13px;margin-top:12px"></div>
+      </div></div>
+      <div class="kpis">${'<div class="skel sk-kpi"></div>'.repeat(5)}</div>
+      <div class="dash-grid"><div class="skel sk-card"></div><div class="skel sk-card"></div></div>`;
+  }
+
+  function renderNotFound(id) {
+    $("#view").innerHTML = `<div class="card empty-board" style="margin-top:6px">
+      <div class="eb-icon">${icon("wave")}</div>
+      <h3>没有找到站点「${esc(id)}」</h3>
+      <p>这个站点可能已被删除，或者编号写错了。</p>
+      <div class="eb-actions"><a class="btn btn-primary" href="#/">回到总览</a></div>
+    </div>`;
+  }
+  function renderErrorView(message, retry) {
+    $("#view").innerHTML = `<div class="card empty-board" style="margin-top:6px">
+      <div class="eb-icon">${icon("wave")}</div>
+      <h3>数据没能加载出来</h3>
+      <p>${esc(message || "请稍后再试。")}</p>
+      <div class="eb-actions"><button class="btn btn-primary" id="errRetry" type="button">重新加载</button></div>
+    </div>`;
+    const b = $("#errRetry");
+    if (b) b.onclick = retry;
+  }
+
+  /* ================= 看板：渲染 ================= */
+
+  function deltaChip(cur, prev, label, opts) {
+    opts = opts || {};
+    if (!prev && !cur) return `<span class="delta flat">—</span><span>${label}</span>`;
+    if (!prev) {
+      if (opts.zeroIsFlat) return `<span class="delta flat">—</span><span>${label}</span>`;
+      return `<span class="delta new">新增</span><span>${label}</span>`;
+    }
+    let val, text;
+    if (opts.kind === "pp") {
+      val = cur - prev;
+      text = (val > 0 ? "+" : "") + val.toFixed(1) + " 个百分点";
+    } else {
+      val = ((cur - prev) / prev) * 100;
+      text = (val > 0 ? "+" : "") + val.toFixed(1) + "%";
+    }
+    const dir = Math.abs(val) < 0.05 ? "flat" : val > 0 ? "up" : "down";
+    const good = opts.inverse ? dir === "down" : dir === "up";
+    const cls = dir === "flat" ? "flat" : good ? "good" : "bad";
+    const arrow = dir === "up" ? icon("arrow-up") : dir === "down" ? icon("arrow-down") : "";
+    return `<span class="delta ${cls}">${arrow}${text}</span><span>${label}</span>`;
+  }
+
+  function sparklineSvg(values) {
+    const n = values.length;
+    if (!n) return "";
+    const W = 240, H = 34, padY = 4;
+    const max = Math.max(1, ...values);
+    const pts = values.map((v, i) => ({
+      x: n === 1 ? W / 2 : 4 + (i * (W - 8)) / (n - 1),
+      y: H - padY - (v / max) * (H - padY * 2),
+    }));
+    const line = smoothPath(pts, 0.16);
+    const area = `${line} L${pts[n - 1].x.toFixed(2)} ${H} L${pts[0].x.toFixed(2)} ${H} Z`;
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">
+      <path d="${area}" fill="var(--aqua)" fill-opacity="0.12" stroke="none"/>
+      <path d="${line}" fill="none" stroke="var(--aqua)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+    </svg>`;
+  }
+
+  function smoothPath(pts, tension) {
+    const t = tension == null ? 0.18 : tension;
+    if (!pts.length) return "";
+    if (pts.length === 1) return `M${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+    let d = `M${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2] || p2;
+      const c1x = p1.x + (p2.x - p0.x) * t;
+      const c1y = p1.y + (p2.y - p0.y) * t;
+      const c2x = p2.x - (p3.x - p1.x) * t;
+      const c2y = p2.y - (p3.y - p1.y) * t;
+      d += ` C${c1x.toFixed(2)} ${c1y.toFixed(2)} ${c2x.toFixed(2)} ${c2y.toFixed(2)} ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+    }
+    return d;
+  }
+
+  function niceMax(max, ticks) {
+    ticks = ticks || 4;
+    if (max <= 0) return ticks;
+    const rawStep = max / ticks;
+    const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const mult = [1, 2, 2.5, 5, 10].find((m) => m * mag >= rawStep - 1e-9) || 10;
+    return mult * mag * ticks;
+  }
+  function axisNum(n) {
+    if (n >= 10000) {
+      const w = n / 10000;
+      return (Math.abs(w - Math.round(w)) < 0.05 ? Math.round(w) : w.toFixed(1)) + "万";
+    }
+    return fmt(Math.round(n));
+  }
+
+  function rankList(items, opt) {
+    opt = opt || {};
+    const total = opt.total || 0;
+    const limit = opt.limit || 8;
+    const maxShown = limit + 12;
+    if (!items || !items.length) return `<div class="empty-mini">${opt.empty || "暂无数据"}</div>`;
+    const max = items[0][1] || 1;
+    const rows = [];
+    items.slice(0, maxShown).forEach(([k, v], i) => {
+      const label = (opt.nameFn || ((x) => x))(k);
+      const w = Math.max(2, Math.round((v / max) * 100));
+      const pct = total > 0 ? (v / total) * 100 : 0;
+      const pctTxt = pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
+      rows.push(`<div class="rank${i >= limit ? " extra" : ""}">
+        <div class="rank-line">
+          <span class="rank-name" title="${esc(label)}"><span class="rank-idx">${i + 1}</span>${esc(label)}</span>
+          <span class="rank-num">${fmt(v)}<em>${pctTxt}</em></span>
+        </div>
+        <div class="rank-bar"><i style="width:${w}%"></i></div>
+      </div>`);
+    });
+    const rest = items.length - limit;
+    const more = rest > 0
+      ? `<button class="more-btn" type="button" data-more data-more-label="展开全部 ${Math.min(items.length, maxShown)} 项">展开全部 ${Math.min(items.length, maxShown)} 项</button>`
+      : "";
+    return `<div class="rank-list${opt.cls ? " " + opt.cls : ""}">${rows.join("")}</div>${more}`;
+  }
+
+  function card(title, sub, bodyHtml, extraCls) {
+    return `<div class="card${extraCls ? " " + extraCls : ""}">
+      <div class="card-head"><div><h2 class="card-title">${title}</h2>${sub ? `<p class="card-sub">${sub}</p>` : ""}</div></div>
+      ${bodyHtml}
+    </div>`;
+  }
+
+  function paintSite(data, readOnly) {
+    const s = data.site;
+    const r = data.range;
+    const prev = data.prev || { pv: 0, uv: 0, sessions: 0, bounces: 0, dur: 0 };
+    const days = data.days;
+    const prevLabel = days === 1 ? "较昨日" : "较上期";
+    const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
+    const prevBounce = prev.sessions ? ((prev.bounces || 0) / prev.sessions) * 100 : 0;
+    const avgDur = r.sessions ? r.dur / r.sessions : 0;
+    const prevAvg = prev.sessions ? (prev.dur || 0) / prev.sessions : 0;
+    const empty = r.pv === 0 && (!r.events || r.events.length === 0);
+
+    const banner = readOnly
+      ? `<div class="readonly-banner">
+          <span><i></i>公开看板 · 只读查看</span>
+          <a class="btn btn-sm btn-soft" href="${state.token ? "#/" : "#/sites"}">${state.token ? "返回控制台" : "输入口令进入控制台"}</a>
+        </div>`
+      : "";
+    const crumb = readOnly
+      ? `<div class="crumb"><span>公开看板</span></div>`
+      : `<div class="crumb"><a href="#/">总览</a>${icon("chevron")}<a href="#/sites">站点</a>${icon("chevron")}<span>看板</span></div>`;
+    const domains = (s.domains || []).slice(0, 2).map(esc).join("、") || "未设置域名";
+
+    let body = "";
+    if (empty) {
+      const snip = `<script defer src="${BASE}/t.js" data-site="${esc(s.id)}"><\/script>`;
+      body = `<div class="card empty-board">
+        <div class="eb-icon">${icon("wave")}</div>
+        <h3>还没有收到访问</h3>
+        <p>把下面这段代码放到站点页面里，等第一位访客打开页面，这里就会出现数据。</p>
+        <div class="code-block" style="max-width:640px;margin:18px auto 0;text-align:left">
+          <pre>${esc(snip)}</pre>
+          <button class="code-copy" type="button" id="ebCopy" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
+        </div>
+        <div class="eb-actions"><a class="btn btn-soft" href="#/guide">查看接入指南</a></div>
+      </div>`;
+    } else {
+      const kpis = `
+        <section class="kpis" aria-label="核心指标">
+          <div class="kpi"><div class="kpi-label">${icon("eye")}浏览量</div><div class="kpi-value">${fmt(r.pv)}</div><div class="kpi-foot">${deltaChip(r.pv, prev.pv, prevLabel)}</div></div>
+          <div class="kpi"><div class="kpi-label">${icon("users")}访客</div><div class="kpi-value">${fmt(r.uv)}</div><div class="kpi-foot">${deltaChip(r.uv, prev.uv, prevLabel)}</div></div>
+          <div class="kpi"><div class="kpi-label">${icon("layers")}访问次数</div><div class="kpi-value">${fmt(r.sessions)}</div><div class="kpi-foot">${deltaChip(r.sessions, prev.sessions, prevLabel)}</div></div>
+          <div class="kpi"><div class="kpi-label">${icon("logout")}跳出率</div><div class="kpi-value">${r.sessions ? bounce.toFixed(1) + "<small>%</small>" : "—"}</div><div class="kpi-foot">${prev.sessions ? deltaChip(bounce, prevBounce, prevLabel, { kind: "pp", inverse: true }) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
+          <div class="kpi"><div class="kpi-label">${icon("clock")}平均停留</div><div class="kpi-value">${r.sessions ? kpiDur(avgDur) : "—"}</div><div class="kpi-foot">${prev.sessions && prevAvg > 0 ? deltaChip(avgDur, prevAvg, prevLabel) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
+        </section>`;
+
+      const trendCard = `<div class="card trend-card">
+          <div class="card-head">
+            <div><h2 class="card-title">${days === 1 ? "今日时段分布" : "访问趋势"}</h2><p class="card-sub">${days === 1 ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
+            ${days === 1 ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span></div>`}
+          </div>
+          <div class="chart-wrap" id="trendChart"></div>
+        </div>`;
+      const deviceCard = `<div class="card device-card">
+          <div class="card-head"><div><h2 class="card-title">设备分布</h2><p class="card-sub">按浏览量</p></div></div>
+          <div class="device-body" id="deviceChart"></div>
+        </div>`;
+
+      const pagesCard = card("热门页面", "按浏览量 · 共 " + r.pages.length + " 个页面",
+        `<div class="card-body">${rankList(r.pages, { total: r.pv, limit: 8, empty: "还没有页面访问" })}</div>`);
+      const refsCard = card("来源", "访客从哪里来 · 站内跳转记为直接访问",
+        `<div class="card-body">${rankList(r.refs, { total: r.pv, limit: 8, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" })}</div>`);
+
+      const row4 = [];
+      if (r.browsers && r.browsers.length) {
+        row4.push(card("浏览器", "按浏览量", `<div class="card-body">${rankList(r.browsers, { total: r.pv, limit: 6, nameFn: (k) => BROWSER_NAMES[k] || k, cls: "bars-sea" })}</div>`));
+      }
+      if (r.os && r.os.length) {
+        row4.push(card("操作系统", "按浏览量", `<div class="card-body">${rankList(r.os, { total: r.pv, limit: 6, nameFn: (k) => OS_NAMES[k] || k })}</div>`));
+      }
+      const countries = knownCountries(r.countries);
+      if (countries.length) {
+        const knownTotal = countries.reduce((a, b) => a + b[1], 0);
+        row4.push(card("地区", "按访客所在国家或地区", `<div class="card-body">${rankList(countries, { total: knownTotal, limit: 6, nameFn: countryName, cls: "bars-sea" })}</div>`));
+      }
+      if (r.events && r.events.length) {
+        const evTotal = r.events.reduce((a, b) => a + b[1], 0);
+        row4.push(card("自定义事件", "由 guanchao.track 记录", `<div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
+      }
+      const row4Cls = row4.length === 4 ? "grid-4" : row4.length === 2 ? "grid-2" : "grid-3";
+      const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
+
+      body = `${kpis}
+        <div class="dash-grid">${trendCard}${deviceCard}</div>
+        <div class="grid-2">${pagesCard}${refsCard}</div>
+        ${row4Html}`;
+    }
+
+    $("#view").innerHTML = `${banner}
+      <div class="dash-head">
+        <div class="dash-title">
+          ${crumb}
+          <h1>${esc(s.name)} <span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需口令"}</span></h1>
+          <div class="dash-meta">
+            <span class="live-pill"><i class="pulse"></i>最近 5 分钟 <b>${fmt(data.realtime.pv)}</b> 次浏览 · <b>${fmt(data.realtime.uv)}</b> 位访客</span>
+            <span class="meta-dot"></span><span>更新于 ${timeStr(data.generatedAt)}</span>
+            <span class="meta-dot"></span><span>${esc(tzLabel(s.tz))}</span>
+            <span class="meta-dot"></span><span>${domains}</span>
+          </div>
+        </div>
+        <div class="dash-controls">
+          <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
+            ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
+          </div>
+          <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
+        </div>
+      </div>
+      ${body}`;
+
+    $$("#segDays button").forEach((b) => {
+      b.addEventListener("click", () => {
+        const d = Number(b.getAttribute("data-days"));
+        if (d === state.siteDays) return;
+        location.hash = `#/site/${encodeURIComponent(s.id)}?days=${d}`;
+      });
+    });
+    const rb = $("#refreshBtn");
+    if (rb) {
+      rb.addEventListener("click", async () => {
+        rb.classList.add("is-spinning");
+        await refreshSite(s.id, readOnly, { manual: true });
+        rb.classList.remove("is-spinning");
+      });
+    }
+    const ebCopy = $("#ebCopy");
+    if (ebCopy) {
+      ebCopy.addEventListener("click", async () => {
+        const ok = await copyText(`<script defer src="${BASE}/t.js" data-site="${s.id}"><\/script>`);
+        toast(ok ? "接入代码已复制" : "复制失败，请手动选择复制");
+      });
+    }
+
+    if (!empty) {
+      requestAnimationFrame(() => {
+        const trendEl = $("#trendChart");
+        if (trendEl) renderTrend(trendEl, data);
+        const devEl = $("#deviceChart");
+        if (devEl) renderDonut(devEl, data.range.devices, data.range.pv);
+      });
+    }
+  }
+
+  /* ================= 图表 ================= */
+
+  function renderTrend(el, data) {
+    const days = data.days;
+    if (days === 1) { renderHours(el, data.range.hours || [], data); return; }
+    const series = data.series || [];
+    const W = el.clientWidth;
+    const H = el.clientHeight;
+    if (!W || !H || !series.length) return;
+
+    const pad = { l: 36, r: 14, t: 14, b: 26 };
+    const iw = W - pad.l - pad.r;
+    const ih = H - pad.t - pad.b;
+    const maxV = Math.max(1, ...series.map((d) => Math.max(d.pv, d.uv)));
+    const nice = niceMax(maxV, 4);
+
+    const x = (i) => (series.length === 1 ? pad.l + iw / 2 : pad.l + (iw * i) / (series.length - 1));
+    const y = (v) => pad.t + ih - (v / nice) * ih;
+
+    const cAqua = cssVar("--aqua") || "#17879B";
+    const cCoral = cssVar("--coral") || "#E8704F";
+    const cLine = cssVar("--line-2") || "#EDF2F5";
+    const cInk3 = cssVar("--ink-3") || "#768B9A";
+    const cSurface = cssVar("--surface") || "#fff";
+    const uid = "g" + Math.random().toString(36).slice(2, 7);
+
+    const ptsPv = series.map((d, i) => ({ x: x(i), y: y(d.pv) }));
+    const ptsUv = series.map((d, i) => ({ x: x(i), y: y(d.uv) }));
+    const pvLine = smoothPath(ptsPv, 0.17);
+    const uvLine = smoothPath(ptsUv, 0.17);
+    const pvArea = `${pvLine} L${ptsPv[ptsPv.length - 1].x.toFixed(2)} ${pad.t + ih} L${ptsPv[0].x.toFixed(2)} ${pad.t + ih} Z`;
+
+    let grid = "";
+    for (let i = 0; i <= 4; i++) {
+      const gy = pad.t + (ih * i) / 4;
+      const val = nice * (1 - i / 4);
+      grid += `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${W - pad.r}" y2="${gy.toFixed(1)}" stroke="${cLine}" stroke-width="1" ${i < 4 ? `stroke-dasharray="3 4"` : ""}/>`;
+      grid += `<text x="${pad.l - 8}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${axisNum(val)}</text>`;
+    }
+
+    // X 轴标签
+    const n = series.length;
+    const labelStep = n <= 3 ? 1 : W < 480 ? Math.ceil(n / 4) : n <= 8 ? 1 : Math.ceil(n / 6);
+    let xLabels = "";
+    series.forEach((d, i) => {
+      if (i % labelStep !== 0 && i !== n - 1) return;
+      if (i !== n - 1 && n - 1 - i < labelStep * 0.6) return;
+      const label = d.d.slice(5);
+      xLabels += `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${label}</text>`;
+    });
+
+    const dots = n <= 14
+      ? ptsPv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cAqua}" stroke-width="2"/>`).join("") +
+        ptsUv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cCoral}" stroke-width="2"/>`).join("")
+      : "";
+
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图">
+        <defs>
+          <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="${cAqua}" stop-opacity="0.26"/>
+            <stop offset="1" stop-color="${cAqua}" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        ${grid}
+        ${xLabels}
+        <path d="${pvArea}" fill="url(#${uid})"/>
+        <path d="${pvLine}" fill="none" stroke="${cAqua}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${uvLine}" fill="none" stroke="${cCoral}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        ${dots}
+        <line id="hoverLine" x1="0" y1="${pad.t}" x2="0" y2="${pad.t + ih}" stroke="${cInk3}" stroke-width="1" stroke-dasharray="4 4" visibility="hidden"/>
+        <circle id="hoverPv" r="4.5" fill="${cAqua}" stroke="${cSurface}" stroke-width="2" visibility="hidden"/>
+        <circle id="hoverUv" r="4.5" fill="${cCoral}" stroke="${cSurface}" stroke-width="2" visibility="hidden"/>
+        <rect id="hoverZone" x="${pad.l}" y="${pad.t}" width="${iw}" height="${ih}" fill="transparent" style="cursor:crosshair"/>
+      </svg>
+      <div class="chart-tip" id="chartTip"></div>`;
+
+    const svg = el.querySelector("svg");
+    const zone = el.querySelector("#hoverZone");
+    const line = el.querySelector("#hoverLine");
+    const dotPv = el.querySelector("#hoverPv");
+    const dotUv = el.querySelector("#hoverUv");
+    const tip = el.querySelector("#chartTip");
+    const show = (clientX) => {
+      const rect = svg.getBoundingClientRect();
+      const mx = clientX - rect.left;
+      let idx = series.length === 1 ? 0 : Math.round(((mx - pad.l) / iw) * (series.length - 1));
+      idx = Math.max(0, Math.min(series.length - 1, idx));
+      const p = series[idx];
+      const px = x(idx);
+      line.setAttribute("x1", px.toFixed(1));
+      line.setAttribute("x2", px.toFixed(1));
+      line.setAttribute("visibility", "visible");
+      dotPv.setAttribute("cx", px.toFixed(1));
+      dotPv.setAttribute("cy", y(p.pv).toFixed(1));
+      dotPv.setAttribute("visibility", "visible");
+      dotUv.setAttribute("cx", px.toFixed(1));
+      dotUv.setAttribute("cy", y(p.uv).toFixed(1));
+      dotUv.setAttribute("visibility", "visible");
+      tip.innerHTML = `<b>${p.d}</b>
+        <div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
+        <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
+        <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>`;
+      tip.classList.add("show");
+      const tw = tip.offsetWidth || 140;
+      const th = tip.offsetHeight || 96;
+      let left = px + 14;
+      if (left + tw > W - 4) left = px - tw - 14;
+      if (left < 4) left = 4;
+      let top = Math.min(pad.t + 12, H - th - 8);
+      if (top < 4) top = 4;
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    };
+    const hide = () => {
+      line.setAttribute("visibility", "hidden");
+      dotPv.setAttribute("visibility", "hidden");
+      dotUv.setAttribute("visibility", "hidden");
+      tip.classList.remove("show");
+    };
+    zone.addEventListener("pointermove", (ev) => show(ev.clientX));
+    zone.addEventListener("pointerdown", (ev) => show(ev.clientX));
+    zone.addEventListener("pointerleave", hide);
+  }
+
+  function renderHours(el, hours, data) {
+    const W = el.clientWidth;
+    const H = el.clientHeight;
+    if (!W || !H) return;
+    const pad = { l: 36, r: 12, t: 14, b: 26 };
+    const iw = W - pad.l - pad.r;
+    const ih = H - pad.t - pad.b;
+    const total = hours.reduce((a, b) => a + b, 0);
+    const maxV = Math.max(1, ...hours);
+    const nice = niceMax(maxV, 4);
+    const cAqua = cssVar("--aqua") || "#17879B";
+    const cCoral = cssVar("--coral") || "#E8704F";
+    const cLine = cssVar("--line-2") || "#EDF2F5";
+    const cInk3 = cssVar("--ink-3") || "#768B9A";
+
+    let grid = "";
+    for (let i = 0; i <= 4; i++) {
+      const gy = pad.t + (ih * i) / 4;
+      const val = nice * (1 - i / 4);
+      grid += `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${W - pad.r}" y2="${gy.toFixed(1)}" stroke="${cLine}" stroke-width="1" ${i < 4 ? 'stroke-dasharray="3 4"' : ""}/>`;
+      grid += `<text x="${pad.l - 8}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${axisNum(val)}</text>`;
+    }
+
+    const slot = iw / 24;
+    const bw = Math.max(4, Math.min(18, slot * 0.58));
+    const base = pad.t + ih;
+    let bars = "";
+    let hits = "";
+    let labels = "";
+    const peak = hours.indexOf(maxV);
+    hours.forEach((v, h) => {
+      const cx = pad.l + slot * h + slot / 2;
+      const bh = v > 0 ? Math.max(3, (v / nice) * ih) : 0;
+      const isPeak = v > 0 && h === peak && v > 0;
+      const fill = isPeak ? cCoral : cAqua;
+      if (bh > 0) {
+        bars += `<rect x="${(cx - bw / 2).toFixed(2)}" y="${(base - bh).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="${fill}" opacity="${isPeak ? "0.95" : "0.88"}"/>`;
+      }
+      hits += `<rect x="${(pad.l + slot * h).toFixed(2)}" y="${pad.t}" width="${slot.toFixed(2)}" height="${ih}" fill="transparent" data-h="${h}" class="hour-hit"/>`;
+      if (h % 3 === 0) labels += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${h}时</text>`;
+    });
+
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="今日时段分布">
+        ${grid}${bars}${hits}${labels}
+      </svg>
+      <div class="chart-tip" id="chartTip"></div>`;
+
+    const svg = el.querySelector("svg");
+    const tip = el.querySelector("#chartTip");
+    const show = (hit, clientX) => {
+      const h = Number(hit.getAttribute("data-h"));
+      const v = hours[h] || 0;
+      const pct = total > 0 ? Math.round((v / total) * 100) : 0;
+      tip.innerHTML = `<b>${pad2(h)}:00 – ${pad2((h + 1) % 24)}:00</b>
+        <div class="row"><span><i style="background:${v === maxV && v > 0 ? cCoral : cAqua}"></i>浏览量</span><em>${fmt(v)}</em></div>
+        <div class="row"><span>占今日</span><em>${pct}%</em></div>`;
+      tip.classList.add("show");
+      const rect = svg.getBoundingClientRect();
+      const rel = clientX != null ? clientX - rect.left : pad.l + slot * h + slot / 2;
+      const tw = tip.offsetWidth || 136;
+      const th = tip.offsetHeight || 84;
+      let left = rel + 12;
+      if (left + tw > W - 4) left = rel - tw - 12;
+      if (left < 4) left = 4;
+      let top = pad.t + 8;
+      if (top + th > H - 6) top = Math.max(4, H - th - 6);
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
+    };
+    $$(".hour-hit", svg).forEach((hit) => {
+      hit.addEventListener("pointerenter", (ev) => show(hit, ev.clientX));
+      hit.addEventListener("pointermove", (ev) => show(hit, ev.clientX));
+      hit.addEventListener("pointerdown", (ev) => show(hit, ev.clientX));
+    });
+    svg.addEventListener("pointerleave", () => tip.classList.remove("show"));
+  }
+
+  function renderDonut(el, devices, totalPv) {
+    const order = ["desktop", "mobile", "tablet", "other"];
+    const items = [];
+    const map = {};
+    (devices || []).forEach(([k, v]) => { map[k] = (map[k] || 0) + v; });
+    order.forEach((k) => { if (map[k]) items.push([k, map[k]]); });
+    Object.keys(map).forEach((k) => { if (!order.includes(k) && map[k]) items.push([k, map[k]]); });
+    const sum = items.reduce((a, b) => a + b[1], 0);
+    if (!sum) {
+      el.innerHTML = `<div class="empty-mini" style="flex:1">暂无设备数据</div>`;
+      return;
+    }
+    const colors = { desktop: cssVar("--aqua") || "#17879B", mobile: cssVar("--coral") || "#E8704F", tablet: cssVar("--sea-2") || "#2C7B9B", other: cssVar("--ink-4") || "#A9B8C2" };
+    const R = 58;
+    const C = 2 * Math.PI * R;
+    let offset = 0;
+    let segs = "";
+    items.forEach(([k, v]) => {
+      const frac = v / sum;
+      const len = Math.max(0, frac * C - 2.5);
+      segs += `<circle cx="74" cy="74" r="${R}" fill="none" stroke="${colors[k] || colors.other}" stroke-width="16" stroke-dasharray="${len.toFixed(2)} ${(C - len).toFixed(2)}" stroke-dashoffset="${(-offset * C).toFixed(2)}" stroke-linecap="butt"/>`;
+      offset += frac;
+    });
+    el.innerHTML = `<div class="donut-box">
+        <svg viewBox="0 0 148 148" role="img" aria-label="设备分布">
+          <circle cx="74" cy="74" r="${R}" fill="none" stroke="${cssVar("--surface-3") || "#EBF1F4"}" stroke-width="16"/>
+          ${segs}
+        </svg>
+        <div class="donut-center"><b>${fmt(totalPv)}</b><span>浏览量</span></div>
+      </div>
+      <div class="donut-legend">
+        ${items.map(([k, v]) => `<div class="dl-row"><i style="background:${colors[k] || colors.other}"></i><span>${DEVICE_NAMES[k] || k}</span><b>${fmt(v)}</b><em>${Math.round((v / sum) * 100)}%</em></div>`).join("")}
+      </div>`;
+  }
+
+  /* ================= 总览 ================= */
+
+  function overviewSkeleton() {
+    return `<div class="skel" style="height:88px;border-radius:18px;margin-top:20px"></div>
+      <div class="site-grid">${'<div class="skel" style="height:196px;border-radius:18px"></div>'.repeat(3)}</div>`;
+  }
+
+  async function renderOverview() {
+    markNav("overview");
+    const seq = ++state.viewSeq;
+    $("#view").innerHTML = `<div class="page-head">
+        <div><h1 class="page-title">总览</h1><p class="page-sub">所有站点的访问概况，点开卡片进入单个站点的看板。</p></div>
+        <button class="btn btn-primary" id="ovNew" type="button">${icon("plus")}新建站点</button>
+      </div>
+      <div id="ovBody">${overviewSkeleton()}</div>`;
+    $("#ovNew").addEventListener("click", () => openSiteForm(null));
+
+    let sites;
+    try {
+      sites = await loadSites();
+    } catch (err) {
+      if (seq !== state.viewSeq) return;
+      if (err.status === 401) { clearToken(); showLogin("口令已失效，请重新输入。"); return; }
+      $("#ovBody").innerHTML = `<div class="card empty-board"><h3>没能读取站点</h3><p>${esc(err.message)}</p><div class="eb-actions"><button class="btn btn-soft" id="ovRetry" type="button">重试</button></div></div>`;
+      const rt = $("#ovRetry");
+      if (rt) rt.onclick = renderOverview;
+      return;
+    }
+    if (seq !== state.viewSeq) return;
+
+    if (!sites.length) {
+      $("#ovBody").innerHTML = `<div class="card empty-board">
+        <div class="eb-icon">${icon("wave")}</div>
+        <h3>还没有站点</h3>
+        <p>新建一个站点、放进统计脚本，几分钟后就能在这里看到访问数据。</p>
+        <div class="eb-actions"><button class="btn btn-primary" id="ovCreate" type="button">${icon("plus")}新建第一个站点</button><a class="btn btn-soft" href="#/guide">先看接入指南</a></div>
+      </div>`;
+      const b = $("#ovCreate");
+      if (b) b.onclick = () => openSiteForm(null);
+      return;
+    }
+
+    const showList = sites.slice(0, 12);
+    const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, 7), { token: state.token }).catch(() => null)));
+    if (seq !== state.viewSeq) return;
+    paintOverview(showList, results, sites.length);
+  }
+
+  function paintOverview(sites, results, totalSites) {
+    let todayPv = 0, todayUv = 0, weekPv = 0, okCount = 0;
+    results.forEach((res) => {
+      if (!res) return;
+      okCount += 1;
+      const last = res.series[res.series.length - 1] || { pv: 0, uv: 0 };
+      todayPv += last.pv;
+      todayUv += last.uv;
+      weekPv += res.series.reduce((a, b) => a + b.pv, 0);
+    });
+    const summary = `<div class="ov-summary">
+        <svg class="ov-sum-wave" viewBox="0 0 360 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 C60 30 110 30 170 70 S280 110 360 60" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/></svg>
+        <div class="ov-sum-item"><small>今日浏览量</small><b>${fmt(todayPv)}</b></div>
+        <div class="ov-sum-item"><small>今日访客</small><b>${fmt(todayUv)}</b></div>
+        <div class="ov-sum-item"><small>近 7 天浏览量</small><b>${fmt(weekPv)}</b></div>
+        <div class="ov-sum-note"><i></i>${sites.length} 个站点 · 已加载 ${okCount} 个</div>
+      </div>`;
+
+    const cards = sites.map((s, i) => {
+      const res = results[i];
+      const last = res ? (res.series[res.series.length - 1] || { pv: 0, uv: 0 }) : null;
+      const week = res ? res.series.reduce((a, b) => a + b.pv, 0) : 0;
+      const spark = res ? sparklineSvg(res.series.map((x) => x.pv)) : "";
+      return `<a class="site-card" href="#/site/${encodeURIComponent(s.id)}">
+        <div class="site-card-head">
+          <div><div class="site-card-name">${esc(s.name)}</div><div class="site-card-id">${esc(s.id)}</div></div>
+          <span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需口令"}</span>
+        </div>
+        <div class="site-card-domains" title="${esc((s.domains || []).join("，"))}">${esc((s.domains || []).join(" · "))}</div>
+        <div class="site-card-metrics">
+          <div><small>今日浏览</small><b>${last ? fmt(last.pv) : "—"}</b></div>
+          <div><small>今日访客</small><b>${last ? fmt(last.uv) : "—"}</b></div>
+          <div><small>近 7 天</small><b>${res ? fmt(week) : "—"}</b></div>
+        </div>
+        <div class="site-card-spark">${spark}</div>
+      </a>`;
+    }).join("");
+
+    const addCard = `<button class="site-card is-add" id="ovAddCard" type="button">
+        <i>${icon("plus")}</i><b>新建站点</b><span>接入另一个站点</span>
+      </button>`;
+
+    $("#ovBody").innerHTML = `${summary}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
+    const add = $("#ovAddCard");
+    if (add) add.addEventListener("click", () => openSiteForm(null));
+  }
+
+  /* ================= 站点管理 ================= */
+
+  function renderSites() {
+    markNav("sites");
+    renderSitesInner();
+  }
+  async function renderSitesInner() {
+    const seq = ++state.viewSeq;
+    $("#view").innerHTML = `<div class="page-head">
+        <div><h1 class="page-title">站点</h1><p class="page-sub">每个站点对应一个统计编号与一组允许的域名。删除站点会同时清掉它的历史数据。</p></div>
+        <button class="btn btn-primary" id="newSiteBtn" type="button">${icon("plus")}新建站点</button>
+      </div>
+      <div class="sites-list">${'<div class="skel" style="height:82px;border-radius:16px"></div>'.repeat(2)}</div>`;
+    $("#newSiteBtn").addEventListener("click", () => openSiteForm(null));
+    let sites;
+    try {
+      sites = await loadSites();
+    } catch (err) {
+      if (seq !== state.viewSeq) return;
+      if (err.status === 401) { clearToken(); showLogin("口令已失效，请重新输入。"); return; }
+      $("#view").innerHTML += `<div class="card empty-board"><h3>没能读取站点</h3><p>${esc(err.message)}</p></div>`;
+      return;
+    }
+    if (seq !== state.viewSeq) return;
+    paintSites(sites);
+  }
+
+  function snippetFor(id) {
+    return `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`;
+  }
+
+  function paintSites(sites) {
+    const list = $(".sites-list");
+    if (!sites.length) {
+      list.innerHTML = `<div class="card empty-board">
+        <div class="eb-icon">${icon("wave")}</div>
+        <h3>还没有站点</h3>
+        <p>新建一个站点，把统计脚本放到你的网站上，数据就会出现在看板里。</p>
+        <div class="eb-actions"><button class="btn btn-primary" id="emptyNew" type="button">${icon("plus")}新建站点</button></div>
+      </div>`;
+      const b = $("#emptyNew");
+      if (b) b.addEventListener("click", () => openSiteForm(null));
+      return;
+    }
+    list.innerHTML = sites.map((s) => `<div class="site-row" data-id="${esc(s.id)}">
+        <div class="site-row-main">
+          <div class="site-row-title"><b>${esc(s.name)}</b><span class="mono">${esc(s.id)}</span><span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需口令"}</span></div>
+          <div class="site-row-domains">${(s.domains || []).map((d) => `<span>${esc(d)}</span>`).join("")}</div>
+        </div>
+        <div class="site-row-actions">
+          <button class="btn btn-ghost" type="button" data-act="view">查看看板</button>
+          <button class="icon-btn bordered" type="button" data-act="copy" title="复制接入代码" aria-label="复制接入代码">${icon("copy")}</button>
+          <button class="icon-btn bordered" type="button" data-act="edit" title="编辑站点" aria-label="编辑站点">${icon("edit")}</button>
+          <button class="icon-btn bordered danger" type="button" data-act="del" title="删除站点" aria-label="删除站点">${icon("trash")}</button>
+        </div>
+      </div>`).join("");
+
+    list.onclick = async (ev) => {
+      const btn = ev.target.closest("[data-act]");
+      if (!btn) return;
+      const row = btn.closest(".site-row");
+      const id = row.getAttribute("data-id");
+      const site = sites.find((x) => x.id === id);
+      if (!site) return;
+      const act = btn.getAttribute("data-act");
+      if (act === "view") { location.hash = `#/site/${encodeURIComponent(id)}`; return; }
+      if (act === "copy") {
+        const ok = await copyText(snippetFor(id));
+        toast(ok ? "接入代码已复制" : "复制失败，请手动选择复制");
+        return;
+      }
+      if (act === "edit") { openSiteForm(site); return; }
+      if (act === "del") {
+        openConfirm({
+          title: "删除站点",
+          html: `确定删除站点「<b>${esc(site.name)}</b>」（${esc(site.id)}）吗？<br>它的全部访问明细、日统计与聚合数据会一并删除，且不可恢复。`,
+          button: "确认删除",
+          onConfirm: async () => {
+            await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.delete", id } });
+            state.sites = null;
+            closeModal();
+            toast("站点已删除");
+            await renderSitesInner();
+          },
+        });
+      }
+    };
+  }
+
+  function openSiteForm(site) {
+    const editing = !!site;
+    openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
+        <label class="field"><span class="field-label">站点名称</span>
+          <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
+        </label>
+        <label class="field"><span class="field-label">站点编号</span>
+          <input id="sfId" type="text" maxlength="24" placeholder="小写字母、数字或短横线，例如 tools" value="${esc(site ? site.id : "")}" ${editing ? "disabled" : ""} spellcheck="false">
+          <span class="field-hint">脚本里的 data-site 用它；创建后不能修改。</span>
+        </label>
+        <label class="field"><span class="field-label">允许的域名</span>
+          <textarea id="sfDomains" placeholder="tools.imotao.com&#10;*.imotao.com" spellcheck="false">${esc((site && site.domains ? site.domains : []).join("\n"))}</textarea>
+          <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。</span>
+        </label>
+        <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
+          <span><b>公开看板</b><small>开启后不需要口令，任何人知道站点编号就能查看这个站点的看板。</small></span>
+        </label>
+        <p class="form-error" id="sfError" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-soft" data-close="1">取消</button>
+          <button type="submit" class="btn btn-primary" id="sfSubmit">${editing ? "保存修改" : "创建站点"}</button>
+        </div>
+      </form>`);
+
+    const form = $("#siteForm");
+    const errEl = $("#sfError");
+    const fail = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
+    form.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      errEl.hidden = true;
+      const name = $("#sfName").value.trim();
+      const id = editing ? site.id : $("#sfId").value.trim().toLowerCase();
+      const domains = $("#sfDomains").value.trim();
+      const isPublic = $("#sfPublic").checked;
+      if (!name) return fail("请填写站点名称。");
+      if (!editing && !/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(id)) return fail("站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。");
+      if (!domains) return fail("至少填写一个允许的域名。");
+      const btn = $("#sfSubmit");
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "保存中…";
+      try {
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic };
+        await api("/api/admin", { method: "POST", token: state.token, body });
+        state.sites = null;
+        closeModal();
+        toast(editing ? "站点已保存" : "站点已创建");
+        await onRoute();
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = label;
+        fail(err.message || "保存失败，请稍后再试。");
+      }
+    });
+  }
+
+  /* ================= 接入指南 ================= */
+
+  function renderGuide() {
+    markNav("guide");
+    const sites = state.token ? (state.sites || []) : [];
+    const defaultId = sites.length ? sites[0].id : "你的站点编号";
+    const snip = (id) => `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`;
+    const eventSnip = `<button onclick="guanchao.track('复制代码')">复制代码</button>`;
+    const selector = sites.length > 1
+      ? `<label class="guide-pick"><span>站点</span><select id="guideSite" class="guide-select">${sites.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}（${esc(s.id)}）</option>`).join("")}</select></label>`
+      : "";
+
+    $("#view").innerHTML = `<div class="page-head">
+        <div><h1 class="page-title">接入指南</h1><p class="page-sub">四步把观潮接到你的站点上，全程不用改后端。</p></div>
+      </div>
+      <div class="guide-wrap">
+        <div class="guide-steps">
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">1</span><h3>新建站点，拿到站点编号</h3></div>
+            <p>到「站点」页新建站点，填写站点名称和允许的域名（例如 <span class="ic">tools.imotao.com</span>）。每个站点有一个短编号（例如 <span class="ic">tools</span>），统计脚本靠它区分数据。</p>
+          </div>
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">2</span><h3>把统计脚本放进网页</h3>${selector}</div>
+            <p>把下面这段代码放到网页的 <span class="ic">&lt;/head&gt;</span> 前或 <span class="ic">&lt;/body&gt;</span> 前。<span class="ic">defer</span> 会让它异步加载，不阻塞首屏。</p>
+            <div class="code-block">
+              <pre id="guideSnip">${esc(snip(defaultId))}</pre>
+              <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
+            </div>
+            <p class="muted" style="font-size:12.5px">脚本不到 2 KB，只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+          </div>
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
+            <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内：</p>
+            <div class="code-block">
+              <pre>${esc(eventSnip)}</pre>
+              <button class="code-copy" type="button" data-copy="${esc(eventSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
+            </div>
+            <p class="muted" style="font-size:12.5px">单页应用里路由切换会自动补发浏览量，无需额外代码。</p>
+          </div>
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">4</span><h3>打开看板确认</h3></div>
+            <p>进入该站点的看板，切到「今日」，能看到浏览量、最近 5 分钟动态就说明接好了。第一次访问通常一两秒内出现，若刚建好站点请等半分钟再试。</p>
+          </div>
+        </div>
+        <aside class="guide-side">
+          <div class="card">
+            <h4>${icon("check")}采集了什么</h4>
+            <ul>
+              <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）</span></li>
+              <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
+              <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
+              <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
+              <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
+              <li>${icon("check")}<span>自定义事件名</span></li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>${icon("shield")}不采集什么</h4>
+            <ul>
+              <li class="off">${icon("shield")}<span>不用 Cookie，不写浏览器本地存储</span></li>
+              <li class="off">${icon("shield")}<span>不保存访客原始 IP（按天加盐哈希后只用于去重）</span></li>
+              <li class="off">${icon("shield")}<span>不记录鼠标轨迹、不录屏、不跨站追踪</span></li>
+              <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报</span></li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>${icon("wave")}小提示</h4>
+            <ul>
+              <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
+              <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
+              <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
+            </ul>
+          </div>
+        </aside>
+      </div>`;
+
+    const sel = $("#guideSite");
+    if (sel) {
+      sel.addEventListener("change", () => {
+        const id = sel.value;
+        const pre = $("#guideSnip");
+        const btn = $(".guide-step .code-copy");
+        pre.textContent = `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`;
+        btn.setAttribute("data-copy", `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`);
+      });
+    }
+  }
+
+  /* ================= 事件绑定与启动 ================= */
+
+  function bindGlobal() {
+    $("#loginForm").addEventListener("submit", onLoginSubmit);
+    $("#nav").addEventListener("click", (ev) => { if (ev.target.closest("a")) closeDrawer(); });
+    $("#menuBtn").addEventListener("click", openDrawer);
+    $("#scrim").addEventListener("click", closeDrawer);
+    $("#themeBtn").addEventListener("click", toggleTheme);
+    $("#themeBtnM").addEventListener("click", toggleTheme);
+    $("#modal").addEventListener("click", (ev) => { if (ev.target.closest("[data-close]")) closeModal(); });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        if (!$("#modal").hidden) closeModal();
+        closeDrawer();
+      }
+    });
+    document.addEventListener("click", async (ev) => {
+      const copyBtn = ev.target.closest("[data-copy]");
+      if (copyBtn) {
+        const ok = await copyText(copyBtn.getAttribute("data-copy") || "");
+        toast(ok ? "已复制" : "复制失败，请手动选择复制");
+        return;
+      }
+      const moreBtn = ev.target.closest("[data-more]");
+      if (moreBtn) {
+        const list = moreBtn.previousElementSibling;
+        if (list && list.classList.contains("rank-list")) {
+          const expanded = list.classList.toggle("expanded");
+          moreBtn.textContent = expanded ? "收起" : (moreBtn.getAttribute("data-more-label") || "展开全部");
+        }
+      }
+    });
+    window.addEventListener("resize", debounce(() => {
+      if (state.route.name === "site" && state.lastStats) repaintCharts();
+    }, 160));
+    window.addEventListener("hashchange", onRoute);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.route.name === "site" && state.lastStats) refreshSite(state.route.id, state.siteReadOnly);
+    });
+  }
+
+  function boot() {
+    applyTheme(currentTheme());
+    bindGlobal();
+    if (!location.hash) {
+      try { history.replaceState(null, "", "#/"); } catch (err) { location.hash = "#/"; }
+    }
+    onRoute();
+  }
+
+  boot();
+})();

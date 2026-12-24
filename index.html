@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>观潮 · 轻量网站流量统计</title>
+  <meta name="description" content="观潮：给独立站点用的轻量流量统计。不用 Cookie、不存原始 IP，脚本不到 2 KB，数据存在自己的 EdgeOne 账号里。">
+  <meta name="keywords" content="网站流量统计,访问统计,无Cookie统计,轻量统计,自托管统计,观潮">
+  <meta name="theme-color" content="#0E4C66">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="canonical" href="https://chao.imotao.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="观潮">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="观潮 · 轻量网站流量统计">
+  <meta property="og:description" content="看见每一次到访，不打扰每一位访客。无 Cookie、不存原始 IP 的轻量流量统计。">
+  <meta property="og:url" content="https://chao.imotao.com/">
+  <meta property="og:image" content="https://chao.imotao.com/brand/og-cover.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="./brand/mark.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./brand/icon-192.png">
+  <link rel="apple-touch-icon" href="./brand/apple-touch-icon.png">
+  <link rel="manifest" href="./manifest.json">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("gc_theme");
+        if (!t) t = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./style.css?v=1">
+</head>
+<body>
+  <!-- 图标库 -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 4l8 4.2-8 4.2-8-4.2z"/><path d="M4 12.2l8 4.2 8-4.2"/><path d="M4 16.2l8 4.2 8-4.2"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H19v3"/></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10.5c2-3 4.4-3 6.4 0s4.4 3 6.4 0 4.4-3 5.2-1.6"/><circle cx="17.5" cy="6" r="1.4" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.6v2.1M12 19.3v2.1M2.6 12h2.1M19.3 12h2.1M5.4 5.4l1.5 1.5M17.1 17.1l1.5 1.5M18.6 5.4l-1.5 1.5M6.9 17.1l-1.5 1.5"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4M19 12H9"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-3.8L4 9"/><path d="M4 4v5h5"/><path d="M4 13a8 8 0 0 0 14.5 3.8L20 15"/><path d="M20 20v-5h-5"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l3 3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V5h6v2M6.5 7l.8 12a1.8 1.8 0 0 0 1.8 1.7h5.8a1.8 1.8 0 0 0 1.8-1.7l.8-12M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.6M17.5 14.8c2 .7 3.2 2.3 3.5 4.7"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5l7 3v5.2c0 4.2-2.8 7.5-7 8.8-4.2-1.3-7-4.6-7-8.8V6.5z"/><path d="M9 12l2.2 2.2L15.2 10"/></symbol>
+  </svg>
+
+  <!-- 登录 -->
+  <section id="loginView" class="login" hidden>
+    <div class="login-art">
+      <div class="login-art-in">
+        <div class="login-brand">
+          <img src="./brand/mark.svg" width="42" height="42" alt="">
+          <span>观潮<small>轻量网站流量统计</small></span>
+        </div>
+        <div class="login-copy">
+          <p class="login-eyebrow">给独立站点的流量统计</p>
+          <h1>看见每一次到访<br><em>不打扰每一位访客</em></h1>
+          <p class="login-lead">不用 Cookie，不存访客原始 IP，数据留在自己的 EdgeOne 账号里。小脚本不到 2 KB，接上就能用。</p>
+        </div>
+        <ul class="login-points">
+          <li><i><svg><use href="#i-shield"/></svg></i><div><b>无 Cookie 统计</b><p>访客标识按天加盐哈希，第二天自动换新。</p></div></li>
+          <li><i><svg><use href="#i-download"/></svg></i><div><b>脚本不到 2 KB</b><p>异步加载不阻塞页面，不拖慢打开速度。</p></div></li>
+          <li><i><svg><use href="#i-layers"/></svg></i><div><b>数据自己拿着</b><p>存储、统计都在自己的 EdgeOne 项目里，随时可迁走。</p></div></li>
+        </ul>
+        <p class="login-art-foot">观潮 · 自托管流量统计</p>
+      </div>
+      <svg class="login-waves" viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0 130 C90 70 170 70 260 130 S430 190 520 130 S600 90 600 90" fill="none" stroke="#F4FAFC" stroke-opacity="0.08" stroke-width="44" stroke-linecap="round"/>
+        <path d="M0 190 C100 140 190 140 290 190 S470 240 600 170" fill="none" stroke="#F4FAFC" stroke-opacity="0.06" stroke-width="30" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="login-pane">
+      <form id="loginForm" class="login-card" novalidate>
+        <div class="login-card-brand"><img src="./brand/icon-192.png" width="40" height="40" alt=""><span>观潮控制台</span></div>
+        <h2>进入控制台</h2>
+        <p class="login-sub">输入部署时设置的管理口令（ADMIN_TOKEN）</p>
+        <label class="field" for="loginToken">
+          <span class="field-label">管理口令</span>
+          <input id="loginToken" name="token" type="password" placeholder="请输入管理口令" autocomplete="current-password" spellcheck="false">
+        </label>
+        <p id="loginError" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
+        <p class="login-tip">口令只保存在这台设备的浏览器里，不会发送到其他地方。</p>
+      </form>
+    </div>
+  </section>
+
+  <!-- 主界面 -->
+  <div id="shell" class="shell" hidden>
+    <header class="mobilebar">
+      <button class="icon-btn" id="menuBtn" type="button" aria-label="打开菜单"><svg><use href="#i-menu"/></svg></button>
+      <a class="mobile-brand" href="#/"><img src="./brand/icon-192.png" width="26" height="26" alt=""><b>观潮</b></a>
+      <button class="icon-btn" id="themeBtnM" type="button" aria-label="切换深浅色"><svg><use href="#i-moon"/></svg></button>
+    </header>
+    <div class="scrim" id="scrim" hidden></div>
+    <aside class="sidebar" id="sidebar" aria-label="侧边导航">
+      <a class="brand" href="#/">
+        <img src="./brand/mark.svg" alt="" width="36" height="36">
+        <span class="brand-text"><b>观潮</b><small>轻量网站流量统计</small></span>
+      </a>
+      <nav class="nav" id="nav">
+        <a href="#/" data-nav="overview"><svg><use href="#i-grid"/></svg><span>总览</span></a>
+        <a href="#/sites" data-nav="sites"><svg><use href="#i-layers"/></svg><span>站点</span></a>
+        <a href="#/guide" data-nav="guide"><svg><use href="#i-book"/></svg><span>接入指南</span></a>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="side-note"><span>无 Cookie</span><i></i><span>原始 IP 不入库</span></div>
+        <button class="side-btn" id="themeBtn" type="button"><svg><use href="#i-moon"/></svg><span>深色模式</span></button>
+        <button class="side-btn" id="logoutBtn" type="button"><svg><use href="#i-logout"/></svg><span>退出登录</span></button>
+      </div>
+    </aside>
+    <div class="main-wrap">
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="modal" class="modal" hidden>
+    <div class="modal-scrim" data-close="1"></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-head"><h3 id="modalTitle"></h3><button class="icon-btn" type="button" data-close="1" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+      <div class="modal-body" id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="./app.js?v=1"></script>
+</body>
+</html>

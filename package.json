@@ -1,0 +1,9 @@
+{
+  "name": "guanchao",
+  "version": "1.0.0",
+  "private": true,
+  "description": "观潮：轻量网站流量统计（无 Cookie、原始 IP 不入库，EdgeOne Makers 云函数 + Blob 存储）。",
+  "dependencies": {
+    "@edgeone/pages-blob": "^0.0.14"
+  }
+}

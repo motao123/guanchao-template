@@ -1,0 +1,422 @@
+import { getStore } from "@edgeone/pages-blob";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+
+/* 观潮 · 公共工具：存储、鉴权、来源判断、User-Agent 解析、时间与路径规范化 */
+
+export const STORE_NAME = "guanchao-prod";
+export const DEFAULT_TZ = "Asia/Shanghai";
+export const SITE_RE = /^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/;
+export const MAX_EVENT_BYTES = 4096;
+
+const HOST_RE = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export function getDb() {
+  // 本地 Node 测试时可注入内存实现；线上走 @edgeone/pages-blob
+  if (globalThis.__GC_TEST_DB) return globalThis.__GC_TEST_DB;
+  return getStore({ name: STORE_NAME, consistency: "strong" });
+}
+
+export function json(data, status = 200) {
+  return Response.json(data, {
+    status,
+    headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" },
+  });
+}
+
+export function sha256hex(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
+
+export function sameSecret(a, b) {
+  const ha = createHash("sha256").update(String(a)).digest();
+  const hb = createHash("sha256").update(String(b)).digest();
+  return ha.equals(hb);
+}
+
+/* ---------- 时间（按站点时区取日期 / 小时） ---------- */
+
+const dayFmtCache = new Map();
+const hourFmtCache = new Map();
+
+function dayFmt(tz) {
+  let f = dayFmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" });
+    dayFmtCache.set(tz, f);
+  }
+  return f;
+}
+
+function hourFmt(tz) {
+  let f = hourFmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" });
+    hourFmtCache.set(tz, f);
+  }
+  return f;
+}
+
+export function validTz(tz) {
+  try {
+    new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
+    return true;
+  } catch (err) {
+    return false;
+  }
+}
+
+export function dateKeyInTz(ts, tz) {
+  const zone = validTz(tz) ? tz : DEFAULT_TZ;
+  const parts = dayFmt(zone).formatToParts(new Date(ts));
+  let y = "", m = "", d = "";
+  for (const p of parts) {
+    if (p.type === "year") y = p.value;
+    else if (p.type === "month") m = p.value;
+    else if (p.type === "day") d = p.value;
+  }
+  return `${y}-${m}-${d}`;
+}
+
+export function hourInTz(ts, tz) {
+  const zone = validTz(tz) ? tz : DEFAULT_TZ;
+  const h = parseInt(hourFmt(zone).format(new Date(ts)), 10);
+  return Number.isFinite(h) ? ((h % 24) + 24) % 24 : 0;
+}
+
+/** 日历日期加减（入参与出参都是 YYYY-MM-DD） */
+export function shiftDate(dateStr, delta) {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return dt.toISOString().slice(0, 10);
+}
+
+export function isoDateOk(s) {
+  return typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"));
+}
+
+/* ---------- 站点配置 ---------- */
+
+const siteCache = new Map();
+const SITE_CACHE_MS = 30 * 1000;
+
+export function siteKey(id) {
+  return `meta/site/${id}.json`;
+}
+
+export function dropSiteCache(id) {
+  siteCache.delete(id);
+}
+
+export async function getSite(db, id, { refresh = false } = {}) {
+  if (!SITE_RE.test(String(id || ""))) return null;
+  const hit = siteCache.get(id);
+  if (!refresh && hit && Date.now() - hit.at < SITE_CACHE_MS) return hit.site;
+  const site = await db.get(siteKey(id), { type: "json", consistency: "strong" }).catch(() => null);
+  if (site && typeof site === "object" && site.id === id) {
+    siteCache.set(id, { at: Date.now(), site });
+    return site;
+  }
+  siteCache.delete(id);
+  return null;
+}
+
+export function normalizeDomain(input) {
+  let d = String(input || "").trim().toLowerCase();
+  if (!d) return null;
+  if (d === "*") return "*";
+  d = d.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  d = d.split(/[/?#]/)[0];
+  d = d.replace(/:\d+$/, "");
+  d = d.replace(/\.$/, "");
+  if (d.length > 120) return null;
+  if (!HOST_RE.test(d)) return null;
+  if (d.startsWith("*.") && d.length < 5) return null;
+  return d;
+}
+
+export function parseDomains(input) {
+  const arr = Array.isArray(input) ? input : String(input || "").split(/[\s,，;；]+/);
+  const out = [];
+  for (const raw of arr) {
+    const d = normalizeDomain(raw);
+    if (d && !out.includes(d)) out.push(d);
+  }
+  return out;
+}
+
+export function publicSite(site) {
+  return {
+    id: site.id,
+    name: site.name,
+    domains: site.domains || [],
+    tz: site.tz || DEFAULT_TZ,
+    public: !!site.public,
+    createdAt: site.createdAt || 0,
+    updatedAt: site.updatedAt || 0,
+  };
+}
+
+/* ---------- 请求来源、IP、UA ---------- */
+
+export function requestHost(request) {
+  const origin = request.headers.get("origin") || "";
+  if (origin && origin !== "null") {
+    try {
+      return new URL(origin).host.toLowerCase().replace(/:\d+$/, "");
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  const ref = request.headers.get("referer") || "";
+  if (ref) {
+    try {
+      return new URL(ref).host.toLowerCase().replace(/:\d+$/, "");
+    } catch (err) {
+      /* ignore */
+    }
+  }
+  return "";
+}
+
+export function hostAllowed(site, host) {
+  if (!host) return false;
+  const domains = site.domains || [];
+  for (const d of domains) {
+    if (d === "*") return true;
+    if (d.startsWith("*.")) {
+      const base = d.slice(2);
+      if (host === base || host.endsWith("." + base)) return true;
+    } else if (host === d) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function clientIp(request) {
+  const h = request.headers;
+  const direct = h.get("eo-connecting-ip") || h.get("eo-client-ip") || h.get("x-real-ip") || "";
+  if (direct.trim()) return direct.trim();
+  const xff = h.get("x-forwarded-for") || "";
+  if (xff) return xff.split(",")[0].trim();
+  return "";
+}
+
+function pickGeo(o) {
+  if (!o || typeof o !== "object") return "";
+  const keys = ["countryCode", "country_code", "country", "CountryCode", "Country", "countryCodeIso", "countryIso", "isoCode"];
+  for (const k of keys) {
+    const v = o[k];
+    if (typeof v === "string" && /^[A-Za-z]{2}/.test(v.trim())) return v.trim().toUpperCase().slice(0, 8);
+  }
+  return "";
+}
+
+function parseGeo(value) {
+  if (!value) return "";
+  if (typeof value === "object") return pickGeo(value);
+  const s = String(value).trim();
+  if (!s || s === "[object Object]") return "";
+  if (s.startsWith("{")) {
+    try { return pickGeo(JSON.parse(s)); } catch (err) { return ""; }
+  }
+  if (/^[A-Za-z]{2}(-[A-Za-z0-9]{1,4})?$/.test(s)) return s.toUpperCase();
+  const m = /["']?(?:countryCode|country_code|country)["']?\s*[:=]\s*["']?([A-Za-z]{2})\b/i.exec(s);
+  return m ? m[1].toUpperCase() : "";
+}
+
+export function clientCountry(request) {
+  const h = request.headers;
+  // EdgeOne Pages Functions 会把地理位置放在 eo-connecting-geo 里（对象或 JSON 字符串）
+  let geo = "";
+  try {
+    geo = parseGeo(h.get("eo-connecting-geo"));
+  } catch (err) {
+    geo = "";
+  }
+  if (geo) return geo;
+  // 个别运行时把 geo 挂在 request.eo.geo 上
+  try {
+    const eo = (request).eo;
+    const g = eo && eo.geo;
+    if (g) {
+      const fromEo = pickGeo(g);
+      if (fromEo) return fromEo;
+    }
+  } catch (err) {
+    /* ignore */
+  }
+  const keys = [
+    "eo-ip-country",
+    "eo-country",
+    "eo-client-country",
+    "eo-location-country",
+    "x-eo-country",
+    "x-country-code",
+    "x-ip-country",
+    "x-geo-country",
+  ];
+  for (const k of keys) {
+    const v = h.get(k);
+    if (v && /^[A-Za-z]{2}(-[A-Za-z0-9]{1,4})?$/.test(v.trim())) return v.trim().toUpperCase().slice(0, 8);
+  }
+  return "";
+}
+
+/* 浏览器时区 → 国家/地区代码（粗粒度推断，仅用于地区分布；不保存时区本身） */
+const TZ_COUNTRY = {
+  "Asia/Shanghai": "CN", "Asia/Chongqing": "CN", "Asia/Harbin": "CN", "Asia/Urumqi": "CN", "Asia/Kashgar": "CN", "PRC": "CN",
+  "Asia/Hong_Kong": "HK", "Asia/Macau": "MO", "Asia/Taipei": "TW",
+  "Asia/Tokyo": "JP", "Asia/Seoul": "KR", "Asia/Singapore": "SG", "Asia/Kuala_Lumpur": "MY", "Asia/Bangkok": "TH",
+  "Asia/Ho_Chi_Minh": "VN", "Asia/Saigon": "VN", "Asia/Jakarta": "ID", "Asia/Manila": "PH", "Asia/Kolkata": "IN",
+  "Asia/Calcutta": "IN", "Asia/Dubai": "AE", "Asia/Karachi": "PK", "Asia/Dhaka": "BD", "Asia/Jerusalem": "IL",
+  "Asia/Istanbul": "TR", "Europe/Istanbul": "TR",
+  "Europe/London": "GB", "Europe/Dublin": "IE", "Europe/Paris": "FR", "Europe/Berlin": "DE", "Europe/Madrid": "ES",
+  "Europe/Rome": "IT", "Europe/Amsterdam": "NL", "Europe/Brussels": "BE", "Europe/Zurich": "CH", "Europe/Vienna": "AT",
+  "Europe/Stockholm": "SE", "Europe/Oslo": "NO", "Europe/Copenhagen": "DK", "Europe/Helsinki": "FI", "Europe/Warsaw": "PL",
+  "Europe/Prague": "CZ", "Europe/Lisbon": "PT", "Europe/Athens": "GR", "Europe/Moscow": "RU", "Europe/Kiev": "UA", "Europe/Kyiv": "UA",
+  "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US", "America/Los_Angeles": "US", "America/Phoenix": "US",
+  "America/Anchorage": "US", "Pacific/Honolulu": "US", "America/Toronto": "CA", "America/Vancouver": "CA", "America/Edmonton": "CA",
+  "America/Mexico_City": "MX", "America/Sao_Paulo": "BR", "America/Argentina/Buenos_Aires": "AR", "America/Santiago": "CL",
+  "Africa/Cairo": "EG", "Africa/Johannesburg": "ZA", "Australia/Sydney": "AU", "Australia/Melbourne": "AU", "Australia/Brisbane": "AU",
+  "Australia/Perth": "AU", "Pacific/Auckland": "NZ",
+};
+
+export function countryFromTz(tz) {
+  const s = String(tz || "").trim();
+  if (!s || s.length > 64) return "";
+  return TZ_COUNTRY[s] || "";
+}
+
+export const BOT_RE =
+  /bot\b|bot[/-]|crawl|spider|slurp|archiver|bingpreview|facebookexternalhit|embedly|quora link preview|pinterest|bitlybot|vkshare|whatsapp|telegrambot|curl\/|wget\/|python-requests|python-urllib|python-httpx|aiohttp|httpx|go-http-client|java\/|okhttp|axios\/|node-fetch|undici|got\s*\(|postman|insomnia|libwww|headlesschrome|phantomjs|puppeteer|playwright|selenium|lighthouse|pagespeed|gtmetrix|pingdom|uptime|statuscake|newrelic|datadog|monitor|preview|scrapy|semrush|ahrefs|mj12|majestic|bytespider|petalbot|yandex|baiduspider|sogou web spider|360spider|yisouspider|applebot|duckduckbot|slackbot|discordbot|twitterbot|linkedinbot|skypeuripreview|feedfetcher|mediapartners|adsbot|google web preview|bingbot|msnbot|qwantify|seznam|exabot|ia_archiver/i;
+
+export function isBot(ua) {
+  const s = String(ua || "").trim();
+  if (!s) return true;
+  if (s.length < 12) return true;
+  return BOT_RE.test(s);
+}
+
+/** 从 UA 判断设备、浏览器、系统（返回值均为稳定的英文 key，界面负责显示中文） */
+export function parseUa(ua) {
+  const s = String(ua || "");
+  let d = "desktop";
+  if (/iPad|Tablet|PlayBook|Silk|Kindle|(Android(?!.*Mobile))/i.test(s)) d = "tablet";
+  else if (/Mobi|iPhone|iPod|Android.*Mobile|Windows Phone|HarmonyOS.*Mobile/i.test(s)) d = "mobile";
+
+  let b = "other";
+  if (/MicroMessenger/i.test(s)) b = "wechat";
+  else if (/MQQBrowser|QQBrowser|QQ\//i.test(s)) b = "qq";
+  else if (/Quark\//i.test(s)) b = "quark";
+  else if (/QihooBrowser|360SE|360EE|360Browser/i.test(s)) b = "360";
+  else if (/Metasr|SogouMobileBrowser|Sogou/i.test(s)) b = "sogou";
+  else if (/EdgA?\//i.test(s) || /EdgiOS\//i.test(s)) b = "edge";
+  else if (/OPR\/|Opera/i.test(s)) b = "opera";
+  else if (/Firefox\/|FxiOS\//i.test(s)) b = "firefox";
+  else if (/CriOS\/|Chrome\/|Chromium\//i.test(s)) b = "chrome";
+  else if (/Version\/.*Safari\//i.test(s) || /Safari\//.test(s) && !/Chrome|Android/.test(s)) b = "safari";
+  else if (/MSIE |Trident\//i.test(s)) b = "ie";
+
+  let o = "other";
+  if (/HarmonyOS|OpenHarmony/i.test(s)) o = "harmony";
+  else if (/Windows NT|Windows Phone/i.test(s)) o = "windows";
+  else if (/iPhone|iPad|iPod/i.test(s)) o = "ios";
+  else if (/Android/i.test(s)) o = "android";
+  else if (/Macintosh|Mac OS X/i.test(s)) o = "macos";
+  else if (/CrOS/i.test(s)) o = "chromeos";
+  else if (/Linux/i.test(s)) o = "linux";
+
+  return { d, b, o };
+}
+
+/* ---------- 页面路径、来源域名、访客标识 ---------- */
+
+const NOISE_PARAMS = new Set([
+  "fbclid", "gclid", "msclkid", "yclid", "igshid", "spm", "mc_cid", "mc_eid",
+  "share_token", "share_from", "share_source", "from_source", "_hsenc", "_hsmi", "__hssc", "__hstc", "__hsfp",
+]);
+
+export function normPath(raw, maxLen = 160) {
+  let s = String(raw == null ? "" : raw).trim();
+  if (!s) return null;
+  s = s.split("#")[0];
+  let u;
+  try {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) u = new URL(s);
+    else u = new URL(s.startsWith("/") ? s : "/" + s, "https://place.invalid");
+  } catch (err) {
+    return null;
+  }
+  let pathname = u.pathname || "/";
+  if (!pathname.startsWith("/")) pathname = "/" + pathname;
+  if (pathname.endsWith("/index.html")) pathname = pathname.slice(0, -"index.html".length) || "/";
+  const keep = [];
+  for (const [k, v] of u.searchParams.entries()) {
+    const lk = k.toLowerCase();
+    if (lk.startsWith("utm_") || NOISE_PARAMS.has(lk)) continue;
+    keep.push([k, String(v).slice(0, 80)]);
+  }
+  keep.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  let out = pathname;
+  if (keep.length) {
+    const qs = keep.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
+    out += "?" + qs;
+  }
+  if (out.length > maxLen) out = out.slice(0, maxLen);
+  return out;
+}
+
+function sameSiteHost(site, host) {
+  const raw = String(host || "").toLowerCase().replace(/:\d+$/, "");
+  if (!raw) return false;
+  const bare = raw.replace(/^www\./, "");
+  for (const d of site.domains || []) {
+    const base = d.startsWith("*.") ? d.slice(2) : d;
+    if (base === "*") return true;
+    for (const h of [raw, bare]) {
+      if (h === base || h.endsWith("." + base)) return true;
+    }
+  }
+  return false;
+}
+
+export function refHost(raw, site) {
+  let s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (sameSiteHost(site, u.host)) return "";
+    let host = u.host.toLowerCase().replace(/:\d+$/, "").replace(/^www\./, "");
+    if (!host || host.length > 80) return "";
+    if (hostAllowed(site, host)) return "";
+    return host;
+  } catch (err) {
+    return "";
+  }
+}
+
+export function visitorHash(env, siteId, date, ip, ua) {
+  const salt = (env && env.HASH_SALT) || "guanchao-2026-fallback";
+  return createHmac("sha256", salt).update(`${date}|${siteId}|${ip || "-"}|${ua || "-"}`).digest("hex").slice(0, 14);
+}
+
+export function cleanEventName(raw) {
+  const s = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!s) return "";
+  return s.slice(0, 40);
+}
+
+/* ---------- 管理员鉴权 ---------- */
+
+export function adminDenied(request, env, bodyToken) {
+  const secret = env && env.ADMIN_TOKEN;
+  if (!secret) return "服务端还没有配置管理口令（ADMIN_TOKEN），请先在 Makers 项目环境变量里设置。";
+  const auth = request.headers.get("authorization") || "";
+  let token = "";
+  if (/^Bearer\s+/i.test(auth)) token = auth.replace(/^Bearer\s+/i, "").trim();
+  if (!token) token = String(bodyToken || request.headers.get("x-admin-token") || "");
+  if (!token || !sameSecret(token, secret)) return "管理口令不正确。";
+  return null;
+}

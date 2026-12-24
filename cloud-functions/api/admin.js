@@ -1,0 +1,169 @@
+import {
+  getDb,
+  json,
+  adminDenied,
+  getSite,
+  siteKey,
+  dropSiteCache,
+  parseDomains,
+  publicSite,
+  validTz,
+  DEFAULT_TZ,
+  SITE_RE,
+} from "./_core.js";
+import { dropLiveCache } from "./_agg.js";
+
+/* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <ADMIN_TOKEN>
+   action: sites.list / sites.create / sites.update / sites.delete / debug */
+
+async function cleanupPrefix(db, prefix) {
+  try {
+    const { blobs } = await db.list({ prefix, consistency: "strong" });
+    const keys = blobs.map((b) => b.key);
+    const BATCH = 20;
+    for (let i = 0; i < keys.length; i += BATCH) {
+      await Promise.all(keys.slice(i, i + BATCH).map((k) => db.delete(k).catch(() => null)));
+    }
+    return keys.length;
+  } catch (err) {
+    return 0;
+  }
+}
+
+async function listSites(db) {
+  const { blobs } = await db.list({ prefix: "meta/site/", consistency: "strong" });
+  const keys = blobs.map((b) => b.key).filter((k) => k.endsWith(".json"));
+  const rows = [];
+  for (let i = 0; i < keys.length; i += 12) {
+    const batch = await Promise.all(
+      keys.slice(i, i + 12).map((k) => db.get(k, { type: "json", consistency: "strong" }).catch(() => null))
+    );
+    for (const s of batch) if (s && typeof s === "object" && s.id) rows.push(publicSite(s));
+  }
+  rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+  return rows;
+}
+
+function cleanName(raw) {
+  const s = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return s.slice(0, 40);
+}
+
+export async function onRequestPost({ request, env }) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (err) {
+    body = {};
+  }
+  if (!body || typeof body !== "object") body = {};
+
+  const denied = adminDenied(request, env, body.token);
+  if (denied) return json({ ok: false, error: denied }, 401);
+
+  const db = getDb();
+  const action = String(body.action || "");
+  const now = Date.now();
+
+  try {
+    if (action === "sites.list") {
+      return json({ ok: true, sites: await listSites(db) });
+    }
+
+    if (action === "sites.create") {
+      const id = String(body.id || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) {
+        return json({ ok: false, error: "站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。" }, 400);
+      }
+      const name = cleanName(body.name);
+      if (!name) return json({ ok: false, error: "请填写站点名称。" }, 400);
+      const domains = parseDomains(body.domains);
+      if (!domains.length) return json({ ok: false, error: "至少填写一个允许的域名（例如 tools.imotao.com）。" }, 400);
+      const tz = validTz(body.tz) ? body.tz : DEFAULT_TZ;
+      const existing = await db.get(siteKey(id), { type: "json", consistency: "strong" }).catch(() => null);
+      if (existing) return json({ ok: false, error: `站点编号「${id}」已被使用。` }, 409);
+      const site = { id, name, domains, tz, public: !!body.public, createdAt: now, updatedAt: now };
+      await db.setJSON(siteKey(id), site);
+      dropSiteCache(id);
+      return json({ ok: true, site: publicSite(site) });
+    }
+
+    if (action === "sites.update") {
+      const id = String(body.id || "").trim().toLowerCase();
+      const existing = await getSite(db, id, { refresh: true });
+      if (!existing) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      const next = { ...existing, updatedAt: now };
+      if (body.name !== undefined) {
+        const name = cleanName(body.name);
+        if (!name) return json({ ok: false, error: "站点名称不能为空。" }, 400);
+        next.name = name;
+      }
+      if (body.domains !== undefined) {
+        const domains = parseDomains(body.domains);
+        if (!domains.length) return json({ ok: false, error: "至少保留一个允许的域名。" }, 400);
+        next.domains = domains;
+      }
+      if (body.tz !== undefined) {
+        if (!validTz(body.tz)) return json({ ok: false, error: "时区写法不对，例如 Asia/Shanghai。" }, 400);
+        next.tz = body.tz;
+      }
+      if (body.public !== undefined) next.public = !!body.public;
+      await db.setJSON(siteKey(id), next);
+      dropSiteCache(id);
+      dropLiveCache(id);
+      return json({ ok: true, site: publicSite(next) });
+    }
+
+    if (action === "sites.delete") {
+      const id = String(body.id || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const existing = await getSite(db, id, { refresh: true });
+      if (!existing) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      await db.delete(siteKey(id)).catch(() => null);
+      dropSiteCache(id);
+      dropLiveCache(id);
+      const removed = {
+        events: await cleanupPrefix(db, `ev/${id}/`),
+        hours: await cleanupPrefix(db, `hour/${id}/`),
+        days: await cleanupPrefix(db, `agg/${id}/`),
+      };
+      return json({ ok: true, id, removed });
+    }
+
+    if (action === "debug") {
+      const names = [];
+      const interesting = {};
+      for (const [k, v] of request.headers.entries()) {
+        names.push(k);
+        if (/ip|country|region|geo|city|province|purpose/i.test(k)) {
+          if (typeof v === "string") interesting[k] = v.slice(0, 200);
+          else {
+            let jsonStr = "";
+            try { jsonStr = JSON.stringify(v); } catch (err) { jsonStr = String(v); }
+            interesting[k] = { type: typeof v, keys: v && typeof v === "object" ? Object.keys(v) : undefined, json: String(jsonStr).slice(0, 300), str: String(v).slice(0, 200) };
+          }
+        }
+      }
+      let eo = null;
+      try {
+        const e = request.eo;
+        if (e) {
+          let geo = null;
+          try { geo = e.geo ? JSON.parse(JSON.stringify(e.geo)) : null; } catch (err) { geo = String(e.geo); }
+          eo = { keys: Object.keys(e), geo };
+        }
+      } catch (err) {
+        eo = { error: String(err) };
+      }
+      return json({ ok: true, headerNames: names.sort(), interesting, eo });
+    }
+
+    return json({ ok: false, error: "不支持的操作。" }, 400);
+  } catch (err) {
+    return json({ ok: false, error: "操作失败，请稍后再试。" }, 500);
+  }
+}
+
+export async function onRequestGet() {
+  return json({ ok: false, error: "管理接口只接受 POST。" }, 405);
+}

@@ -1,0 +1,126 @@
+# 观潮 · 轻量网站流量统计
+
+> 看见每一次到访，不打扰每一位访客。
+
+给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本不到 3 KB，接上就能用。
+
+- 线上地址：https://chao.imotao.com/
+- Makers 项目：`guanchao`（`makers-9zmr1slllfm2`，Provider Cnb，绑定 CNB 仓库 `code_free/guanchao`，push 到 main 自动部署）
+- 存储：EdgeOne Pages Blob，store 名 `guanchao-prod`（与演示版 `guanchao-demo` 完全隔离，部署后是零数据的干净状态）
+- 演示 / 预览版：仓库 `code_free/guanchao-demo`，地址 https://guanchao-demo.imotao.com/
+
+## 正式版与演示版的差别
+
+- 正式版**没有** `_demo.js`、没有 `seed` 操作、没有示例站点，登录页与侧栏没有「示例看板 / 打开示例看板」入口，看板不包含任何演示数据。
+- 正式版使用独立 Blob store `guanchao-prod`，与演示版的 `guanchao-demo` 互不相通；首次打开是空状态，新建站点并接入脚本后才会产生数据。
+- 其余功能、接口与演示版一致（见下）。
+
+## 功能
+
+- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图、热门页面、来源、浏览器、操作系统、地区、自定义事件。
+- **周期**：今日 / 近 7 天 / 近 30 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
+- **实时**：最近 5 分钟浏览量与访客数。
+- **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免口令只读查看。
+- **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 日期|站点|IP|UA)` 截断 14 位，按天换盐；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
+- **界面**：浅色 / 深色双主题；桌面侧边栏 + 移动端抽屉；390px 无横向溢出；无任何外部依赖与第三方字体。
+
+## 目录结构
+
+```
+index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南）
+app.js                  前端逻辑与手写 SVG 图表
+style.css               样式（浅色 + 深色主题变量）
+t.js                    统计脚本（约 2.9 KB 未压缩，无依赖）
+manifest.json / robots.txt / favicon.ico
+brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
+                        apple-touch-icon、favicon.ico、logo.svg、og-cover.png
+cloud-functions/api/
+  collect.js            POST /api/collect   接收事件（sendBeacon / fetch，text/plain JSON）
+  stats.js              GET  /api/stats     看板数据（公开站点免口令，其余需 Bearer 口令）
+  admin.js              POST /api/admin     站点增删改查、debug（需 Bearer 口令）
+  _core.js              存储、鉴权、来源判断、UA 解析、路径规范化、时间与地区工具
+  _agg.js               聚合（会话 / 跳出 / UV）、小时与日结算、实时视图、范围统计
+```
+
+## 接口
+
+### `POST /api/collect`
+
+请求体（`text/plain` 或 `application/json`，≤ 4 KB）：
+
+```json
+{ "s": "tools", "k": "p", "e": "", "p": "/tool.html?t=b64-encode", "r": "https://www.baidu.com/s?wd=x", "z": "Asia/Shanghai" }
+```
+
+- `s` 站点编号；`k` 为 `p`（浏览）或 `e`（自定义事件，`e` 为事件名，≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）。
+- 校验：站点存在、`Origin`/`Referer` 主机在站点允许域名内（支持 `*.example.com` 与 `*`）、UA 非机器人、非预取；同一 IP 每分钟最多 120 次（实例内）。
+- 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
+
+### `GET /api/stats?site=<id>&days=1|7|30[&fresh=1]`
+
+返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/refs/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`public: true` 的站点无需口令，其余需 `Authorization: Bearer <ADMIN_TOKEN>`。
+
+### `POST /api/admin`
+
+请求头 `Authorization: Bearer <ADMIN_TOKEN>`，请求体 `{ "action": "...", ... }`：
+
+| action | 参数 | 说明 |
+| --- | --- | --- |
+| `sites.list` | — | 站点列表 |
+| `sites.create` | `id, name, domains, public?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线 |
+| `sites.update` | `id, name?, domains?, public?, tz?` | 修改站点 |
+| `sites.delete` | `id` | 删除站点并清理其明细、小时缓存与日聚合 |
+| `debug` | — | 返回本次请求的头部名称与 IP/地区相关头部（用于核对平台头） |
+
+## 存储模型
+
+```
+meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, createdAt, updatedAt }
+ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
+hour/<site>/<YYYY-MM-DD>/<HH>.json      过去小时的聚合缓存（当天结算后清理）
+agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor 哈希数组用于跨天 UV 去重）
+```
+
+- **会话**：同一访客 30 分钟无新浏览即断开；跳出 = 只看了 1 个页面的会话；停留 = 会话末次与首次浏览时间差。
+- **UV**：按天加盐哈希去重；跨天范围 UV 为各日 visitor 集合的并集。单日最多保存 5000 个访客哈希，超出部分计入 `visitorsOverflow`（近似值）。
+- **结算**：过去某天第一次被读取时，从明细聚合为日聚合并删除明细与小时缓存；当天视图由「过去小时缓存 + 当前小时明细」合并，实例内缓存 12 秒。
+- **时区**：按站点 `tz`（默认 `Asia/Shanghai`）切分自然日与小时；事件时间以服务器接收时间为准。
+
+## 部署
+
+```bash
+# 推送到 CNB 仓库 main 分支，即触发 Makers 自动部署（.cnb.yml 的 notify → EdgeOne Makers webhook）
+git push origin main
+
+# 环境变量已在 Makers 项目（guanchao）生产环境配置：ADMIN_TOKEN、HASH_SALT
+# 如需修改（在已链接项目的目录中）：
+edgeone makers env set ADMIN_TOKEN "<管理口令>" -e production
+edgeone makers env set HASH_SALT "<随机盐>" -e production
+```
+
+> 本项目 Provider 为 Cnb，代码托管在 CNB 仓库 `code_free/guanchao`，由 `main` 分支 push 触发的 webhook 自动部署到 EdgeOne Makers；`edgeone makers deploy` 只适用于 Upload 型项目，不要对本项目使用。
+
+## 接入站点
+
+```html
+<script defer src="https://chao.imotao.com/t.js" data-site="站点编号"></script>
+```
+
+- 放到 `</head>` 或 `</body>` 前；`defer` 异步加载，不阻塞首屏。
+- 自定义事件：`guanchao.track("复制代码")`（事件名 ≤ 40 字）。
+- 单页应用：脚本自动监听 `history.pushState / replaceState / popstate`，路由变化补发浏览量。
+- 可选属性：`data-host="https://chao.imotao.com"` 覆盖上报地址；`data-dnt="off"` 不遵守 Do Not Track。
+- 本地 `localhost`、`127.0.0.1`、`*.local`、`file://` 不上报。
+
+## 隐私口径
+
+采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名。
+
+不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
+
+## 已知边界
+
+- 依赖 EdgeOne Makers Cloud Functions 与 Blob；每次看板读取会按日期读取日聚合（30 天 + 上一周期约 60 次读），首次结算某天会读取当天全部明细。
+- 当天实时视图按小时缓存，跨小时边界的会话会被拆成两段（日结算时按完整明细重算，不受影响）。
+- 实例内限流与实时缓存不跨实例；高并发下极少数事件可能因限流被丢弃。
+- 删除站点会清理该站点的明细、小时缓存与日聚合，不可恢复。
