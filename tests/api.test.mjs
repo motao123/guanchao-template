@@ -13,6 +13,7 @@ const { onRequestGet: captchaGet } = await import("../cloud-functions/api/captch
 const { onRequestPost: adminPost, onRequestGet: adminGet } = await import("../cloud-functions/api/admin.js");
 const { onRequestPost: collectPost, onRequestGet: collectGet } = await import("../cloud-functions/api/collect.js");
 const { onRequestGet: statsGet, onRequestOptions: statsOptions } = await import("../cloud-functions/api/stats.js");
+const { onRequestGet: badgeGet } = await import("../cloud-functions/api/badge.js");
 const { dateKeyInTz, shiftDate } = await import("../cloud-functions/api/_core.js");
 const { dropLiveCache } = await import("../cloud-functions/api/_agg.js");
 const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt } = await import("../cloud-functions/api/_auth.js");
@@ -641,4 +642,103 @@ test("页面标题采集、漏斗配置与统计接口联动", async () => {
 
   r = await callAdmin({ action: "sites.delete", id: "fn-api", token });
   assert.equal(r.status, 200);
+});
+
+test("阅读与加载性能事件：g/v 字段清洗入库、不计入浏览，统计接口返回 read/perf/flows", async () => {
+  dropLiveCache();
+  let r = await callAdmin({ action: "sites.create", id: "rp-api", name: "阅读性能测试", domains: "rp.test", public: true }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+
+  await collect({ s: "rp-api", k: "p", p: "/a", ti: "A 页", z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  // 阅读：sd/ed 越界会被截断；缺省按 0
+  await collect({ s: "rp-api", k: "g", p: "/a", sd: 120, ed: -5, z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+  await collect({ s: "rp-api", k: "g", p: "/a", sd: 60, ed: 42, z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "rp-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+  // 性能：正常值 + 缺 LCP 的一次；越界 ttfb 截断到 60 秒
+  await collect({ s: "rp-api", k: "v", p: "/a", ttfb: 150, dcl: 700, load: 1900, lcp: 2100, cls: 0.04, z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+  await collect({ s: "rp-api", k: "v", p: "/a", ttfb: 999999, dcl: 500, load: 1500, lcp: 0, cls: 0.06, z: "Asia/Shanghai" }, { origin: "https://rp.test", ip: "8.8.5.1" });
+
+  const raws = evKeys().map((k) => JSON.parse(db.store.get(k)));
+  const gs = raws.filter((e) => e.k === "g");
+  const vs = raws.filter((e) => e.k === "v");
+  assert.equal(gs.length, 2);
+  assert.deepEqual(gs.map((e) => [e.sd, e.ed]).sort((a, b) => a[1] - b[1]), [[100, 0], [60, 42]]);
+  assert.equal(vs.length, 2);
+  const vFull = vs.find((e) => e.lcp === 2100);
+  const vNoLcp = vs.find((e) => e.lcp === 0);
+  assert.ok(vFull && vNoLcp);
+  assert.equal(vFull.ttfb, 150);
+  assert.equal(vNoLcp.ttfb, 60000);
+  assert.equal(vNoLcp.cls, 0.06);
+  assert.equal("e" in gs[0], false);
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=rp-api&days=1&fresh=1", { method: "GET" }), env });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.range.pv, 2); // g/v 不计入浏览量
+  assert.equal(data.range.sessions, 1);
+  assert.equal(data.range.read.n, 2);
+  assert.equal(data.range.read.avgDepth, 80);
+  assert.equal(data.range.read.avgSec, 21);
+  assert.deepEqual(data.range.read.sdHist, [0, 0, 1, 0, 1]);
+  assert.deepEqual(data.range.read.edHist, [1, 0, 1, 0, 0]);
+  assert.equal(data.range.perf.n, 2);
+  assert.equal(data.range.perf.lcp, 2100);
+  assert.equal(data.range.perf.ttfb, 30075); // (150 + 60000 截断值) / 2
+  assert.equal(data.range.perf.dcl, 600);
+  assert.equal(data.range.perf.load, 1700);
+  assert.equal(data.range.perf.cls, 0.05);
+  assert.deepEqual(data.range.perf.lcpHist, [0, 1, 0, 0, 0]);
+  assert.deepEqual(data.range.perf.ttfbHist, [1, 0, 0, 0, 1]);
+  assert.deepEqual(data.range.perf.clsHist, [1, 1, 0, 0]);
+  assert.deepEqual(data.range.flows, [["/a", "/b", 1]]);
+  assert.equal(data.range.retention, null);
+
+  r = await callAdmin({ action: "sites.delete", id: "rp-api", token });
+  assert.equal(r.status, 200);
+});
+
+test("公开数据徽标：SVG 输出、公开站点直读、私有站点需分享令牌", async () => {
+  dropLiveCache();
+  let r = await callAdmin({ action: "sites.create", id: "badge-site", name: "徽标测试", domains: "badge.test", public: true }, { token });
+  assert.equal(r.status, 200);
+  await collect({ s: "badge-site", k: "p", p: "/", z: "Asia/Shanghai" }, { origin: "https://badge.test", ip: "8.8.6.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "badge-site", k: "p", p: "/", z: "Asia/Shanghai" }, { origin: "https://badge.test", ip: "8.8.6.2" });
+
+  let res = await badgeGet({ request: makeRequest("https://chao.test/api/badge?site=badge-site&days=1&metric=uv", { method: "GET" }), env });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") || "", /image\/svg\+xml/);
+  assert.match(res.headers.get("cache-control") || "", /max-age=60/);
+  let svg = await res.text();
+  assert.match(svg, /^<svg /);
+  assert.ok(svg.includes("观潮 · 今日访客"));
+  assert.ok(svg.includes(">2<"));
+  assert.equal(svg.includes("<script"), false);
+
+  // 非法参数与不存在站点
+  res = await badgeGet({ request: makeRequest("https://chao.test/api/badge?site=x", { method: "GET" }), env });
+  assert.equal(res.status, 400);
+  res = await badgeGet({ request: makeRequest("https://chao.test/api/badge?site=missing", { method: "GET" }), env });
+  assert.equal(res.status, 404);
+
+  // 私有站点：无令牌 401，带有效分享令牌 200，过期后 401
+  res = await badgeGet({ request: makeRequest("https://chao.test/api/badge?site=a-site&days=7", { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  r = await callAdmin({ action: "shares.create", site: "a-site", days: 7 }, { token });
+  assert.equal(r.status, 200);
+  const tk = r.data.share.token;
+  res = await badgeGet({ request: makeRequest(`https://chao.test/api/badge?site=a-site&days=7&metric=pv&share=${tk}`, { method: "GET" }), env });
+  assert.equal(res.status, 200);
+  svg = await res.text();
+  assert.ok(svg.includes("观潮 · 近 7 天浏览"));
+  const rec = JSON.parse(db.store.get(`meta/share/${tk}.json`));
+  rec.expiresAt = Date.now() - 1000;
+  db.store.set(`meta/share/${tk}.json`, JSON.stringify(rec));
+  res = await badgeGet({ request: makeRequest(`https://chao.test/api/badge?site=a-site&days=7&share=${tk}`, { method: "GET" }), env });
+  assert.equal(res.status, 401);
+
+  await callAdmin({ action: "sites.delete", id: "badge-site", token });
 });

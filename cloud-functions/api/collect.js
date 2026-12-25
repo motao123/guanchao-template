@@ -93,6 +93,12 @@ function cleanTitle(raw) {
   return String(raw).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
+function clampNum(raw, min, max) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(max, Math.max(min, n));
+}
+
 export async function onRequestPost({ request, env }) {
   try {
     const len = Number(request.headers.get("content-length") || 0);
@@ -128,7 +134,8 @@ export async function onRequestPost({ request, env }) {
     const ip = clientIp(request);
     if (throttled(ip, now)) return noContent();
 
-    const kind = body.k === "e" ? "e" : "p";
+    // p 页面浏览 / e 自定义事件 / g 阅读深度与时长 / v 加载性能
+    const kind = body.k === "e" ? "e" : body.k === "g" ? "g" : body.k === "v" ? "v" : "p";
     const campaign = utmOf(body.p);
     const path = normPath(body.p) || "/";
     if (isExcluded(site, path)) return noContent();
@@ -153,7 +160,7 @@ export async function onRequestPost({ request, env }) {
       t: now,
       k: kind,
       p: path,
-      r: refHost(body.r, site),
+      r: kind === "p" || kind === "e" ? refHost(body.r, site) : "",
       d: uaInfo.d,
       b: uaInfo.b,
       o: uaInfo.o,
@@ -161,12 +168,23 @@ export async function onRequestPost({ request, env }) {
       v: visitorHashWithSalt(salt, siteId, date.slice(0, 7), ip, ua),
     };
     if (title) ev.ti = title;
+    if (kind === "g") {
+      ev.sd = Math.round(clampNum(body.sd, 0, 100)); // 滚动深度百分比
+      ev.ed = Math.round(clampNum(body.ed, 0, 1800)); // 可见阅读时长（秒）
+    }
+    if (kind === "v") {
+      ev.ttfb = Math.round(clampNum(body.ttfb, 0, 60000));
+      ev.dcl = Math.round(clampNum(body.dcl, 0, 120000));
+      ev.load = Math.round(clampNum(body.load, 0, 300000));
+      ev.lcp = Math.round(clampNum(body.lcp, 0, 120000));
+      ev.cls = Math.round(clampNum(body.cls, 0, 100) * 1000) / 1000;
+    }
     if (name) {
       ev.e = name;
       const props = cleanProps(body.a);
       if (props) ev.a = props;
     }
-    if (country) ev.c = country;
+    if (country && (kind === "p" || kind === "e")) ev.c = country;
     if (kind === "p" && campaign) ev.u = campaign;
 
     const key = `ev/${siteId}/${date}/${String(hour).padStart(2, "0")}/${now.toString(36).padStart(9, "0")}-${rand4()}.json`;

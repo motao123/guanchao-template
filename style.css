@@ -659,6 +659,51 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .dq-row { grid-template-columns: 68px minmax(0, 1fr) 40px; gap: 6px; }
 }
 
+/* ============ 内容阅读 / 加载性能 / 回访留存 ============ */
+.read-sum { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-bottom: 14px; }
+.read-sum span { display: flex; flex-direction: column; gap: 2px; }
+.read-sum small { font-size: 11.5px; color: var(--ink-3); }
+.read-sum b { font-size: 20px; font-weight: 680; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.read-sum b i { font-style: normal; font-size: 12px; font-weight: 500; color: var(--ink-3); margin-left: 2px; }
+.perf-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 14px; }
+.perf-tile { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; padding: 9px 11px; border: 1px solid var(--line-2); border-radius: 11px; background: var(--surface-2); }
+.perf-tile small { flex: 1 1 100%; font-size: 11.5px; color: var(--ink-3); }
+.perf-tile b { font-size: 16px; font-weight: 680; color: var(--ink); font-variant-numeric: tabular-nums; line-height: 1.25; }
+.rate-badge { font-style: normal; font-size: 10.5px; font-weight: 600; line-height: 1; padding: 3px 6px; border-radius: 99px; white-space: nowrap; }
+.rate-badge.good { background: var(--good-soft); color: var(--good); }
+.rate-badge.mid { background: rgba(200, 130, 20, 0.14); color: #9a6408; }
+.rate-badge.bad { background: var(--bad-soft); color: var(--bad); }
+:root[data-theme="dark"] .rate-badge.mid { color: #f0c070; }
+.retention-card { margin-top: 16px; }
+.rt-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.rt-table { width: 100%; border-collapse: separate; border-spacing: 4px; min-width: 620px; font-size: 12px; }
+.rt-table th { padding: 2px 4px 4px; font-weight: 500; font-size: 11.5px; color: var(--ink-3); text-align: center; white-space: nowrap; }
+.rt-table th:first-child { text-align: left; }
+.rt-table th:nth-child(2) { text-align: right; }
+.rt-table td { padding: 6px 6px; text-align: center; border-radius: 7px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rt-cohort { text-align: left !important; color: var(--ink-2); font-size: 12px; }
+.rt-size { text-align: right !important; color: var(--ink); font-weight: 600; }
+.rt-na { color: var(--ink-4); }
+.rt-self { background: var(--surface-2); color: var(--ink-3); }
+.rt-cell.h0 { color: var(--ink-3); background: var(--surface-2); }
+.rt-cell.h1 { background: var(--aqua-soft); background: color-mix(in srgb, var(--aqua) 14%, transparent); color: var(--ink-2); }
+.rt-cell.h2 { background: var(--aqua-soft); background: color-mix(in srgb, var(--aqua) 26%, transparent); color: var(--ink); }
+.rt-cell.h3 { background: var(--aqua-soft); background: color-mix(in srgb, var(--aqua) 40%, transparent); color: var(--ink); }
+.rt-cell.h4 { background: var(--aqua-soft); background: color-mix(in srgb, var(--aqua) 56%, transparent); color: var(--ink); font-weight: 650; }
+@media (max-width: 640px) {
+  .perf-tiles { gap: 6px; }
+  .perf-tile { padding: 8px 9px; }
+  .perf-tile b { font-size: 15px; }
+  .read-sum { gap: 8px 22px; }
+}
+
+.badge-box { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 9px; }
+.badge-box h4 { font-size: 13px; font-weight: 650; color: var(--ink); }
+.badge-preview { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink-3); }
+.badge-preview img { display: block; }
+.badge-box .code-block { margin: 0; }
+.badge-box .code-block pre { font-size: 11.5px; white-space: pre-wrap; word-break: break-all; padding-right: 40px; }
+
 /* ============ 弹窗 / 提示 ============ */
 .modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; }
 .modal-scrim { position: absolute; inset: 0; background: rgba(5, 18, 28, 0.48); backdrop-filter: blur(2px); }

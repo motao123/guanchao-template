@@ -17,6 +17,16 @@ export const JOURNEY_MERGED_CAP = 8000;
 
 const DUR_BOUNDS = [10, 30, 60, 180]; // 秒：<10s / 10–29s / 30–59s / 1–3 分钟 / ≥3 分钟
 const DEPTH_BOUNDS = [2, 3, 6, 11]; // 页：1 / 2 / 3–5 / 6–10 / ≥11
+const LCP_BOUNDS = [1500, 2500, 4000, 6000]; // 毫秒：<1.5s / 1.5–2.5s / 2.5–4s / 4–6s / ≥6s
+const TTFB_BOUNDS = [300, 800, 1800, 3000]; // 毫秒：<0.3s / 0.3–0.8s / 0.8–1.8s / 1.8–3s / ≥3s
+const CLS_BOUNDS = [0.05, 0.1, 0.25]; // 布局偏移：<0.05 / 0.05–0.1 / 0.1–0.25 / ≥0.25
+export const RETENTION_WEEKS = 8;
+
+function clampNum(v, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(max, Math.max(min, n));
+}
 
 function bucketIndex(value, bounds) {
   for (let i = 0; i < bounds.length; i++) if (value < bounds[i]) return i;
@@ -75,6 +85,22 @@ export function emptyAgg(siteId, date, scope, hour) {
     jevents: [],
     journeys: [],
     journeySkipped: 0,
+    // 内容阅读（k:"g"）：滚动深度与可见阅读时长
+    engN: 0,
+    engSum: 0,
+    sdSum: 0,
+    engHist: [0, 0, 0, 0, 0],
+    sdHist: [0, 0, 0, 0, 0],
+    // 加载性能（k:"v"）：导航耗时、LCP 与 CLS
+    perfN: 0,
+    perfLcp: 0,
+    perfTtfb: 0,
+    perfDcl: 0,
+    perfLoad: 0,
+    perfCls: 0,
+    lcpHist: [0, 0, 0, 0, 0],
+    ttfbHist: [0, 0, 0, 0, 0],
+    clsHist: [0, 0, 0, 0],
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -126,6 +152,20 @@ function trimAgg(agg) {
   agg.jevents = Array.isArray(agg.jevents) ? agg.jevents.slice(0, JOURNEY_EVENTS_MAX) : [];
   agg.journeys = Array.isArray(agg.journeys) ? agg.journeys.slice(0, JOURNEY_MERGED_CAP) : [];
   agg.journeySkipped = Math.max(0, Math.round(agg.journeySkipped || 0));
+  agg.engN = Math.max(0, Math.round(agg.engN || 0));
+  agg.engSum = Math.max(0, Number(agg.engSum) || 0);
+  agg.sdSum = Math.max(0, Number(agg.sdSum) || 0);
+  agg.engHist = normHist(agg.engHist, 5);
+  agg.sdHist = normHist(agg.sdHist, 5);
+  agg.perfN = Math.max(0, Math.round(agg.perfN || 0));
+  agg.perfLcp = Math.max(0, Number(agg.perfLcp) || 0);
+  agg.perfTtfb = Math.max(0, Number(agg.perfTtfb) || 0);
+  agg.perfDcl = Math.max(0, Number(agg.perfDcl) || 0);
+  agg.perfLoad = Math.max(0, Number(agg.perfLoad) || 0);
+  agg.perfCls = Math.max(0, Number(agg.perfCls) || 0);
+  agg.lcpHist = normHist(agg.lcpHist, 5);
+  agg.ttfbHist = normHist(agg.ttfbHist, 5);
+  agg.clsHist = normHist(agg.clsHist, 4);
   return agg;
 }
 
@@ -136,7 +176,9 @@ function trimAgg(agg) {
  */
 export function aggregate(events, { siteId, date, scope = "day", hour = null }) {
   const agg = emptyAgg(siteId, date, scope, hour);
-  const list = events.filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e")).sort((a, b) => a.t - b.t);
+  const list = events
+    .filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e" || e.k === "g" || e.k === "v"))
+    .sort((a, b) => a.t - b.t);
   const open = new Map();
   const sessions = [];
   const seen = new Set();
@@ -164,6 +206,37 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
   };
 
   for (const ev of list) {
+    // 内容阅读：只做滚动深度/阅读时长分布，不计入浏览、会话与跳出
+    if (ev.k === "g") {
+      const ed = clampNum(ev.ed, 0, 1800);
+      const sd = clampNum(ev.sd, 0, 100);
+      agg.engN += 1;
+      agg.engSum += ed;
+      agg.sdSum += sd;
+      agg.engHist[bucketIndex(ed, DUR_BOUNDS)] += 1;
+      agg.sdHist[sd >= 100 ? 4 : Math.min(3, Math.floor(sd / 25))] += 1;
+      continue;
+    }
+    // 加载性能：只累加导航耗时、LCP 与 CLS
+    if (ev.k === "v") {
+      const ttfb = clampNum(ev.ttfb, 0, 60000);
+      const dcl = clampNum(ev.dcl, 0, 120000);
+      const load = clampNum(ev.load, 0, 300000);
+      const lcp = clampNum(ev.lcp, 0, 120000);
+      const cls = clampNum(ev.cls, 0, 100);
+      agg.perfN += 1;
+      agg.perfTtfb += ttfb;
+      agg.perfDcl += dcl;
+      agg.perfLoad += load;
+      agg.perfCls += cls;
+      agg.ttfbHist[bucketIndex(ttfb, TTFB_BOUNDS)] += 1;
+      agg.clsHist[bucketIndex(cls, CLS_BOUNDS)] += 1;
+      if (lcp > 0) {
+        agg.perfLcp += lcp;
+        agg.lcpHist[bucketIndex(lcp, LCP_BOUNDS)] += 1;
+      }
+      continue;
+    }
     if (ev.k === "e") {
       if (ev.e) {
         inc(agg.events, ev.e);
@@ -282,6 +355,20 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     if (Array.isArray(a.durHist)) for (let i = 0; i < 5; i++) out.durHist[i] += Number(a.durHist[i]) || 0;
     if (Array.isArray(a.depthHist)) for (let i = 0; i < 5; i++) out.depthHist[i] += Number(a.depthHist[i]) || 0;
     jSkip += Number(a.journeySkipped) || 0;
+    out.engN += a.engN || 0;
+    out.engSum += a.engSum || 0;
+    out.sdSum += a.sdSum || 0;
+    out.perfN += a.perfN || 0;
+    out.perfLcp += a.perfLcp || 0;
+    out.perfTtfb += a.perfTtfb || 0;
+    out.perfDcl += a.perfDcl || 0;
+    out.perfLoad += a.perfLoad || 0;
+    out.perfCls += a.perfCls || 0;
+    if (Array.isArray(a.engHist)) for (let i = 0; i < 5; i++) out.engHist[i] += Number(a.engHist[i]) || 0;
+    if (Array.isArray(a.sdHist)) for (let i = 0; i < 5; i++) out.sdHist[i] += Number(a.sdHist[i]) || 0;
+    if (Array.isArray(a.lcpHist)) for (let i = 0; i < 5; i++) out.lcpHist[i] += Number(a.lcpHist[i]) || 0;
+    if (Array.isArray(a.ttfbHist)) for (let i = 0; i < 5; i++) out.ttfbHist[i] += Number(a.ttfbHist[i]) || 0;
+    if (Array.isArray(a.clsHist)) for (let i = 0; i < 4; i++) out.clsHist[i] += Number(a.clsHist[i]) || 0;
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -399,6 +486,80 @@ export function topJourneys(agg, limit = 8) {
   const arr = Array.from(map.values());
   arr.sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || (a[0][0] < b[0][0] ? -1 : 1));
   return arr.slice(0, limit);
+}
+
+/** 合并聚合上的页面流向：相邻页面步骤的「从 A 到 B」次数，返回 [[from, to, count], ...] */
+export function topFlows(agg, limit = 8) {
+  if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length) return [];
+  const pages = Array.isArray(agg.jpages) ? agg.jpages : [];
+  const map = new Map();
+  for (const raw of agg.journeys) {
+    if (typeof raw !== "string") continue;
+    let prev = "";
+    for (const token of raw.split(",")) {
+      if (!token || token.charCodeAt(0) === 101) continue;
+      const p = pages[Number(token)];
+      if (typeof p !== "string" || !p || p === prev) continue;
+      if (prev) {
+        const key = prev + "\n" + p;
+        const hit = map.get(key);
+        if (hit) hit[2] += 1;
+        else map.set(key, [prev, p, 1]);
+      }
+      prev = p;
+    }
+  }
+  const arr = Array.from(map.values());
+  arr.sort((a, b) => b[2] - a[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : 1));
+  return arr.slice(0, limit);
+}
+
+/**
+ * 每周留存表：把最近 weeks 个 7 天滚动桶（桶 0 = 最近 7 天，含今天）按「首次出现的最早桶」分队列，
+ * 统计每个队列在随后各周（桶 c-1、c-2……）仍出现的访客占比。需要调用方传入至少 weeks×7 天的日聚合。
+ */
+export function buildRetention(aggByDate, today, weeks = RETENTION_WEEKS) {
+  const buckets = [];
+  for (let b = 0; b < weeks; b++) {
+    const set = new Set();
+    let days = 0;
+    for (let k = 0; k < 7; k++) {
+      const a = aggByDate.get(shiftDate(today, -(b * 7 + k)));
+      if (!a) continue;
+      days += 1;
+      if (Array.isArray(a.visitors)) for (const v of a.visitors) set.add(v);
+    }
+    buckets.push({ set, days });
+  }
+  if (buckets.every((b) => !b.set.size)) return null;
+  // 位掩码：第 b 位表示访客在桶 b 出现过；首次出现 = 最高的已设置位（最老的桶）
+  const masks = new Map();
+  for (let b = 0; b < weeks; b++) {
+    for (const v of buckets[b].set) masks.set(v, (masks.get(v) || 0) | (1 << b));
+  }
+  const size = new Array(weeks).fill(0);
+  const back = Array.from({ length: weeks }, () => new Array(weeks).fill(0));
+  for (const mask of masks.values()) {
+    let c = 0;
+    for (let b = weeks - 1; b >= 0; b--) {
+      if (mask & (1 << b)) { c = b; break; }
+    }
+    size[c] += 1;
+    for (let j = 0; j <= c; j++) if (mask & (1 << (c - j))) back[c][j] += 1;
+  }
+  const rows = [];
+  for (let c = 0; c < weeks; c++) {
+    if (!buckets[c].days) continue;
+    const rates = [];
+    for (let j = 0; j <= c; j++) rates.push(size[c] ? Math.round((back[c][j] / size[c]) * 1000) / 10 : 0);
+    rows.push({
+      start: shiftDate(today, -(c * 7 + 6)),
+      end: shiftDate(today, -c * 7),
+      size: size[c],
+      rates,
+    });
+  }
+  return { weeks, rows };
 }
 
 /* -------------------- 存储层 -------------------- */
@@ -698,6 +859,10 @@ function pairs(map, limit) {
 }
 
 function rangeShape(agg) {
+  const engN = Math.max(0, Math.round(agg.engN || 0));
+  const perfN = Math.max(0, Math.round(agg.perfN || 0));
+  const lcpHist = normHist(agg.lcpHist, 5);
+  const lcpN = lcpHist.reduce((a, b) => a + b, 0);
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -719,6 +884,24 @@ function rangeShape(agg) {
     durHist: normHist(agg.durHist, 5),
     depthHist: normHist(agg.depthHist, 5),
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
+    read: engN ? {
+      n: engN,
+      avgSec: Math.round((Number(agg.engSum) || 0) / engN),
+      avgDepth: Math.round((Number(agg.sdSum) || 0) / engN),
+      edHist: normHist(agg.engHist, 5),
+      sdHist: normHist(agg.sdHist, 5),
+    } : null,
+    perf: perfN ? {
+      n: perfN,
+      lcp: lcpN ? Math.round((Number(agg.perfLcp) || 0) / lcpN) : 0,
+      ttfb: Math.round((Number(agg.perfTtfb) || 0) / perfN),
+      dcl: Math.round((Number(agg.perfDcl) || 0) / perfN),
+      load: Math.round((Number(agg.perfLoad) || 0) / perfN),
+      cls: Math.round(((Number(agg.perfCls) || 0) / perfN) * 1000) / 1000,
+      lcpHist,
+      ttfbHist: normHist(agg.ttfbHist, 5),
+      clsHist: normHist(agg.clsHist, 4),
+    } : null,
   };
 }
 
@@ -866,6 +1049,17 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       prevCompleted,
       sampled,
     };
+  }
+
+  // 页面流向（相邻页面步骤）与每周留存表（仅近 30 / 90 天窗口足够 8 周）
+  rangeOut.flows = topFlows(range, 8);
+  if (days >= 30) {
+    const byDate = new Map();
+    for (let i = 0; i < dateList.length; i++) byDate.set(dateList[i], rangeAggs[i]);
+    for (let i = 0; i < prevList.length; i++) byDate.set(prevList[i], prevAggs[i]);
+    rangeOut.retention = buildRetention(byDate, today, RETENTION_WEEKS);
+  } else {
+    rangeOut.retention = null;
   }
 
   const value = {

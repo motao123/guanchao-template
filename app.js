@@ -797,6 +797,31 @@
     return (labels && labels[k]) || (titles && titles[k]) || k;
   }
 
+  /** 分布条：5 档（或 4 档）占比列表，用于停留/深度/阅读/性能分布 */
+  function distBlock(title, names, vals, unit) {
+    const arr = Array.isArray(vals) ? vals : [];
+    const sum = arr.reduce((a, b) => a + (Number(b) || 0), 0);
+    if (!sum) return "";
+    const max = Math.max(1, ...arr.map((v) => Number(v) || 0));
+    const rows = names.map((label, i) => {
+      const v = Number(arr[i]) || 0;
+      const pct = (v / sum) * 100;
+      return `<div class="dq-row"><span class="dq-label">${label}</span><div class="dq-bar"><i style="width:${v ? Math.max(3, (v / max) * 100) : 0}%"></i></div><b>${pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%"}</b></div>`;
+    }).join("");
+    return `<div class="dq-block"><h3>${title}<small>共 ${fmt(sum)} ${unit || "次访问"}</small></h3><div class="dq-rows">${rows}</div></div>`;
+  }
+  function msText(ms) {
+    const n = Math.max(0, Math.round(Number(ms) || 0));
+    if (n < 1000) return n + " 毫秒";
+    return (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, "") + " 秒";
+  }
+  function perfRating(kind, v) {
+    const n = Number(v) || 0;
+    if (kind === "lcp") return n <= 2500 ? ["good", "良好"] : n <= 4000 ? ["mid", "待改进"] : ["bad", "较差"];
+    if (kind === "ttfb") return n <= 800 ? ["good", "良好"] : n <= 1800 ? ["mid", "待改进"] : ["bad", "较差"];
+    return n <= 0.1 ? ["good", "良好"] : n <= 0.25 ? ["mid", "待改进"] : ["bad", "较差"];
+  }
+
   function paintSite(data, readOnly) {
     const s = data.site;
     const r = data.range;
@@ -821,6 +846,7 @@
     let pageTabs = [];
     let sourceTabs = [];
     let funnelEditSteps = [];
+    let journeyTabs = [];
 
     const sharedView = readOnly && state.shareToken;
     const banner = readOnly
@@ -994,16 +1020,32 @@
         </div>`;
 
       const journeys = Array.isArray(r.journeys) ? r.journeys : [];
-      const journeysBody = journeys.length
+      const pathSeq = (seq) => (seq || []).map((p) => `<span class="jr-step" title="${esc(p)}">${esc(pageName(p))}</span>`).join(`<span class="jr-arrow">${icon("chevron")}</span>`);
+      const journeysListHtml = journeys.length
         ? `<div class="jr-list">${journeys.map(([seq, n], i) => {
             const share = r.sessions ? (n / r.sessions) * 100 : 0;
-            const steps = (seq || []).map((p) => `<span class="jr-step" title="${esc(p)}">${esc(pageName(p))}</span>`).join(`<span class="jr-arrow">${icon("chevron")}</span>`);
-            return `<div class="jr-row"><span class="jr-idx">${i + 1}</span><span class="jr-steps">${steps}</span><span class="jr-num">${fmt(n)}<em>${share >= 10 ? Math.round(share) : share.toFixed(1)}%</em></span></div>`;
+            return `<div class="jr-row"><span class="jr-idx">${i + 1}</span><span class="jr-steps">${pathSeq(seq)}</span><span class="jr-num">${fmt(n)}<em>${share >= 10 ? Math.round(share) : share.toFixed(1)}%</em></span></div>`;
           }).join("")}</div>`
         : `<div class="empty-mini">还没有「连续看 2 个及以上页面」的访问路径。单页访问较多时，这里会保持为空。</div>`;
+      const flows = Array.isArray(r.flows) ? r.flows : [];
+      const flowsListHtml = flows.length
+        ? `<div class="jr-list">${flows.map(([from, to, n], i) => {
+            const share = r.sessions ? (n / r.sessions) * 100 : 0;
+            return `<div class="jr-row"><span class="jr-idx">${i + 1}</span><span class="jr-steps">${pathSeq([from, to])}</span><span class="jr-num">${fmt(n)}<em>${share >= 10 ? Math.round(share) : share.toFixed(1)}%</em></span></div>`;
+          }).join("")}</div>`
+        : `<div class="empty-mini">还没有页面之间的连续跳转记录。</div>`;
+      journeyTabs = [
+        { key: "paths", label: "常见路径", sub: "访客在一个会话里连续浏览的页面路线 · 按访问次数", html: journeysListHtml },
+        { key: "flows", label: "下一步去向", sub: "页面之后紧接着访问的下一个页面 · 按次数", html: flowsListHtml },
+      ];
       const journeysCard = `<div class="card journeys-card" id="journeysCard">
-          <div class="card-head"><div><h2 class="card-title">常见路径</h2><p class="card-sub">访客在一个会话里连续浏览的页面路线 · 按访问次数</p></div></div>
-          <div class="card-body">${journeysBody}</div>
+          <div class="card-head">
+            <div><h2 class="card-title">浏览路径</h2><p class="card-sub" id="journeysSub">${journeyTabs[0].sub}</p></div>
+            <div class="mini-tabs" role="tablist" aria-label="路径维度">
+              ${journeyTabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" class="${i === 0 ? "active" : ""}">${t.label}</button>`).join("")}
+            </div>
+          </div>
+          <div class="card-body" id="journeysBody">${journeysListHtml}</div>
         </div>`;
 
       /* ---------- 活跃时段热力图 ---------- */
@@ -1044,18 +1086,6 @@
       }
 
       /* ---------- 停留与访问深度分布 ---------- */
-      const distBlock = (title, names, vals) => {
-        const arr = Array.isArray(vals) ? vals : [];
-        const sum = arr.reduce((a, b) => a + (Number(b) || 0), 0);
-        if (!sum) return "";
-        const max = Math.max(1, ...arr.map((v) => Number(v) || 0));
-        const rows = names.map((label, i) => {
-          const v = Number(arr[i]) || 0;
-          const pct = (v / sum) * 100;
-          return `<div class="dq-row"><span class="dq-label">${label}</span><div class="dq-bar"><i style="width:${v ? Math.max(3, (v / max) * 100) : 0}%"></i></div><b>${pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%"}</b></div>`;
-        }).join("");
-        return `<div class="dq-block"><h3>${title}<small>共 ${fmt(sum)} 次访问</small></h3><div class="dq-rows">${rows}</div></div>`;
-      };
       const dqHtml = [
         distBlock("停留时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist),
         distBlock("访问深度", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist),
@@ -1063,6 +1093,66 @@
       const qualityCard = `<div class="card quality-card" id="qualityCard">
           <div class="card-head"><div><h2 class="card-title">停留与访问深度</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔</p></div></div>
           <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}</div>
+        </div>`;
+
+      /* ---------- 内容阅读（滚动深度 / 可见阅读时长） ---------- */
+      const read = r.read || null;
+      const readCard = `<div class="card read-card" id="readCard">
+          <div class="card-head"><div><h2 class="card-title">内容阅读</h2><p class="card-sub">${read ? `基于 ${fmt(read.n)} 次页面浏览 · 离开页面时上报` : "滚动深度与可见阅读时长 · 离开页面时上报"}</p></div></div>
+          <div class="card-body">${read
+            ? `<div class="read-sum">
+                 <span><small>平均读完</small><b>${read.avgDepth}<i>%</i></b></span>
+                 <span><small>平均阅读</small><b>${plainDur(read.avgSec)}</b></span>
+               </div>
+               <div class="dq-grid">
+                 ${distBlock("滚动深度", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], read.sdHist, "次浏览")}
+                 ${distBlock("阅读时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], read.edHist, "次浏览")}
+               </div>`
+            : `<div class="empty-mini">升级后新产生的页面浏览才会统计滚动深度与阅读时长。</div>`}</div>
+        </div>`;
+
+      /* ---------- 加载性能（LCP / TTFB / CLS） ---------- */
+      const perf = r.perf || null;
+      const perfTile = (label, value, rating) => `<div class="perf-tile"><small>${label}</small><b>${value}</b>${rating ? `<em class="rate-badge ${rating[0]}">${rating[1]}</em>` : ""}</div>`;
+      const perfCard = `<div class="card perf-card" id="perfCard">
+          <div class="card-head"><div><h2 class="card-title">加载性能</h2><p class="card-sub">${perf ? `真实访客浏览器加载 · 共 ${fmt(perf.n)} 次样本` : "首屏 LCP、首字节 TTFB 与布局偏移 CLS"}</p></div></div>
+          <div class="card-body">${perf
+            ? `<div class="perf-tiles">
+                 ${perfTile("首屏 LCP", perf.lcp ? msText(perf.lcp) : "—", perf.lcp ? perfRating("lcp", perf.lcp) : null)}
+                 ${perfTile("首字节 TTFB", msText(perf.ttfb), perfRating("ttfb", perf.ttfb))}
+                 ${perfTile("布局偏移 CLS", (Number(perf.cls) || 0).toFixed(3), perfRating("cls", perf.cls))}
+                 ${perfTile("完整加载", msText(perf.load), null)}
+               </div>
+               <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}</div>`
+            : `<div class="empty-mini">升级后新产生的页面加载才会统计性能（需要浏览器支持 Performance API）。</div>`}</div>
+        </div>`;
+
+      /* ---------- 回访留存（7 天滚动队列） ---------- */
+      const ret = r.retention || null;
+      let retentionBody = "";
+      if (days < 30) {
+        retentionBody = `<div class="empty-mini">切换到「近 30 天」或「近 90 天」，可查看最近 8 周的每周访客留存。</div>`;
+      } else if (!ret || !Array.isArray(ret.rows) || !ret.rows.length) {
+        retentionBody = `<div class="empty-mini">这个周期还没有足够的访客数据来计算留存。</div>`;
+      } else {
+        const wks = ret.weeks || 8;
+        const head = `<tr><th>访客队列（7 天）</th><th>人数</th>${Array.from({ length: wks }, (_, j) => `<th>第 ${j} 周</th>`).join("")}</tr>`;
+        const bodyRows = ret.rows.map((row) => {
+          const cells = Array.from({ length: wks }, (_, j) => {
+            if (j >= row.rates.length) return `<td class="rt-na">—</td>`;
+            const pct = Number(row.rates[j]) || 0;
+            if (j === 0) return `<td class="rt-cell rt-self" title="队列 ${fmt(row.size)} 人">100%</td>`;
+            const lvl = pct >= 60 ? "h4" : pct >= 30 ? "h3" : pct >= 10 ? "h2" : pct > 0 ? "h1" : "h0";
+            return `<td class="rt-cell ${lvl}" title="队列 ${fmt(row.size)} 人，第 ${j} 周回来 ${pct}%">${pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%"}</td>`;
+          }).join("");
+          return `<tr><td class="rt-cohort">${esc(row.start.slice(5))} ~ ${esc(row.end.slice(5))}</td><td class="rt-size">${fmt(row.size)}</td>${cells}</tr>`;
+        }).join("");
+        retentionBody = `<div class="rt-wrap"><table class="rt-table"><thead>${head}</thead><tbody>${bodyRows}</tbody></table></div>
+          <p class="fn-note">队列 = 窗口内首次出现的访客；第 0 周为当周，之后各周看回访占比。访客标识按月轮换，跨月不延续。</p>`;
+      }
+      const retentionCard = `<div class="card retention-card" id="retentionCard">
+          <div class="card-head"><div><h2 class="card-title">回访留存</h2><p class="card-sub">按 7 天滚动队列 · 最近 ${ret && ret.weeks ? ret.weeks : 8} 周 · 同一自然月内跨天识别回访</p></div></div>
+          <div class="card-body">${retentionBody}</div>
         </div>`;
 
       const alerts = computeHealthAlerts(data);
@@ -1074,6 +1164,8 @@
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
         ${heatCard}
+        <div class="grid-2">${readCard}${perfCard}</div>
+        ${retentionCard}
         <div class="grid-2">${recentCard}${qualityCard}</div>
         ${row4Html}`;
     }
@@ -1151,6 +1243,14 @@
     });
     $$("#funnelCard [data-funnel-edit]").forEach((btn) => {
       btn.addEventListener("click", () => openFunnelModal(s, funnelEditSteps, data));
+    });
+    bindMiniTabs("#journeysCard", journeyTabs, (key) => {
+      const t = journeyTabs.find((x) => x.key === key);
+      if (!t) return;
+      const sub = $("#journeysSub");
+      if (sub) sub.textContent = t.sub;
+      const jb = $("#journeysBody");
+      if (jb) jb.innerHTML = t.html;
     });
     const ebCopy = $("#ebCopy");
     if (ebCopy) {
@@ -1753,6 +1853,18 @@
     const body = $("#shareBox");
     if (!body) return;
     const apiExample = `${location.origin}/api/stats?site=${site.id}&days=7&share=<令牌>`;
+    const validShare = (shares || []).find((sh) => !sh.expired);
+    const badgeToken = site.public ? "" : validShare ? "&share=" + encodeURIComponent(validShare.token) : "";
+    const badgeUrl = `${location.origin}/api/badge?site=${encodeURIComponent(site.id)}&days=7&metric=uv${badgeToken}`;
+    const badgeHref = `${location.origin}${location.pathname}#/site/${encodeURIComponent(site.id)}?days=7${badgeToken}`;
+    const badgeSnip = `<a href="${badgeHref}" target="_blank" rel="noopener"><img src="${badgeUrl}" alt="观潮访客" height="20"></a>`;
+    const badgeHtml = site.public || validShare
+      ? `<div class="badge-box"><h4>公开数据徽标</h4>
+          <div class="badge-preview"><span>预览</span><img src="${esc(badgeUrl)}" alt="观潮访客" height="20" loading="lazy"></div>
+          <div class="code-block"><pre>${esc(badgeSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(badgeSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button></div>
+          <p class="modal-note" style="font-size:12.5px">放到网站页脚即可显示近 7 天访客数（每分钟更新）。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后徽标随之失效。"}</p>
+        </div>`
+      : `<div class="badge-box"><h4>公开数据徽标</h4><p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入网站的访客数徽标。</p></div>`;
     body.innerHTML = `<div class="share-box">
         <div class="share-create">
           <label class="field"><span class="field-label">备注（可选）</span>
@@ -1772,6 +1884,7 @@
         <p class="share-error form-error" id="shareError"${error ? "" : " hidden"}>${esc(error || "")}</p>
         <div class="share-list" id="shareList">${shareRowsHtml(site, shares)}</div>
         <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>；或带请求头 <span class="ic">X-Share-Token</span>；站点设置可配置跨域来源白名单（CORS）。</p>
+        ${badgeHtml}
       </div>`;
     const errEl = $("#shareError");
     const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
@@ -2114,7 +2227,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 3.1 KB（terser 压缩后，gzip 传输约 1.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 5.1 KB（terser 压缩后，gzip 传输约 2.3 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -2142,6 +2255,7 @@
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
+              <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
             </ul>
           </div>
           <div class="card">
@@ -2160,7 +2274,7 @@
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
               <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名与忽略路径；看板上可以设置转化漏斗</span></li>
-              <li>${icon("check")}<span>看板还提供常见路径、活跃时段热力图与停留/访问深度分布</span></li>
+              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能与每周留存</span></li>
               <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
@@ -2343,6 +2457,28 @@
     };
     distCsv("停留时长分布", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist);
     distCsv("访问深度分布", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist);
+    if (r.read) {
+      rows.push(["内容阅读", "平均读完", (r.read.avgDepth || 0) + "%", "平均阅读（秒）", r.read.avgSec || 0, "样本", r.read.n || 0]);
+      distCsv("滚动深度分布", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], r.read.sdHist);
+      distCsv("阅读时长分布", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.read.edHist);
+    }
+    if (r.perf) {
+      rows.push(["加载性能", "首屏 LCP（毫秒）", r.perf.lcp || 0, "首字节 TTFB（毫秒）", r.perf.ttfb || 0, "CLS", r.perf.cls || 0, "完整加载（毫秒）", r.perf.load || 0, "样本", r.perf.n || 0]);
+      distCsv("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], r.perf.lcpHist);
+    }
+    if (Array.isArray(r.flows) && r.flows.length) {
+      rows.push(["页面流向", "次数"]);
+      for (const [from, to, n] of r.flows) rows.push([labelOf(from) + " → " + labelOf(to), n]);
+      rows.push([]);
+    }
+    if (r.retention && Array.isArray(r.retention.rows) && r.retention.rows.length) {
+      const wks = r.retention.weeks || 8;
+      rows.push(["回访留存", "队列开始", "队列结束", "人数", ...Array.from({ length: wks }, (_, j) => "第 " + j + " 周")]);
+      for (const row of r.retention.rows) {
+        rows.push(["", row.start, row.end, row.size, ...Array.from({ length: wks }, (_, j) => (j < row.rates.length ? (row.rates[j] || 0).toFixed(1) + "%" : ""))]);
+      }
+      rows.push([]);
+    }
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     try {
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });

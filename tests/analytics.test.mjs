@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
 import { utmOf, parseExclude, parseGoal, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys } from "../cloud-functions/api/_agg.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -354,6 +354,7 @@ test("aggregate 记录页面标题、停留/深度分布与会话步骤序列", 
   assert.deepEqual(funnelCounts(agg, ["/b", "/a"]), [1, 0]); // 到过 /b，但之后没有再去 /a
   assert.deepEqual(funnelCounts(agg, ["/missing", "注册"]), [0, 0]);
   assert.deepEqual(topJourneys(agg), [[["/a", "/b"], 1]]);
+  assert.deepEqual(topFlows(agg), [["/a", "/b", 1]]);
 
   // 连续重复页面不会重复占步骤；缺字段的旧聚合不影响漏斗
   assert.deepEqual(funnelCounts({ journeys: ["0"], jpages: ["/a"] }, ["/a", "/a"]), [1, 0]);
@@ -440,6 +441,7 @@ test("buildStats：漏斗逐日统计、常见路径、标题、热力图与上�
   assert.equal(week.range.funnel.entered, 5);
   assert.equal(week.range.funnel.completed, 2);
   assert.equal(week.range.funnel.prevCompleted, 0); // 近 7 天的上一周期是 12-12 ~ 12-18，没有数据
+  assert.equal(week.range.retention, null); // 不足 30 天不计算留存表
   assert.deepEqual(week.range.funnel.steps.map((x) => x.count), [5, 3, 2]);
   assert.equal(week.range.funnel.rate, 40);
   assert.deepEqual(week.range.journeys, [[["/", "/signup"], 3]]);
@@ -453,4 +455,112 @@ test("buildStats：漏斗逐日统计、常见路径、标题、热力图与上�
   // 未设置漏斗时不返回 funnel 字段
   const noFunnel = await buildStats(db, { ...site, funnel: [] }, 1, now, { fresh: true });
   assert.equal("funnel" in noFunnel.range, false);
+
+  // 近 30 天：返回留存表（两天数据都在最近 7 天桶内 → 只有 1 行队列）
+  const month = await buildStats(db, site, 30, now, { fresh: true });
+  assert.equal(month.range.retention.weeks, 8);
+  assert.equal(month.range.retention.rows.length, 1);
+  assert.equal(month.range.retention.rows[0].size, 5);
+  assert.deepEqual(month.range.retention.rows[0].rates, [100]);
+  assert.equal(month.range.retention.rows[0].start, "2026-12-19");
+  assert.equal(month.range.retention.rows[0].end, "2026-12-25");
+});
+
+test("aggregate 记录阅读深度与加载性能，g/v 事件不进入浏览与会话", () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/", v: "v1", h: 10 }),
+    { t: t0 + 5000, k: "g", p: "/", v: "v1", h: 10, sd: 100, ed: 45 },
+    { t: t0 + 6000, k: "v", p: "/", v: "v1", h: 10, ttfb: 120, dcl: 800, load: 2100, lcp: 1800, cls: 0.04 },
+    { t: t0 + 7000, k: "g", p: "/", v: "v2", h: 10, sd: 50, ed: 5 },
+    { t: t0 + 8000, k: "v", p: "/", v: "v2", h: 10, ttfb: 5000, dcl: 7000, load: 9000, lcp: 7000, cls: 0.3 },
+    { t: t0 + 9000, k: "v", p: "/", v: "v2", h: 10, ttfb: 100, dcl: 300, load: 900, lcp: 0, cls: 0 },
+  ];
+  const agg = aggregate(events, { siteId: "s1", date: "2026-12-25", scope: "day" });
+  assert.equal(agg.pv, 1);
+  assert.equal(agg.sessions, 1);
+  assert.equal(agg.bounces, 1);
+  assert.equal(agg.engN, 2);
+  assert.equal(agg.engSum, 50);
+  assert.equal(agg.sdSum, 150);
+  assert.deepEqual(agg.engHist, [1, 0, 1, 0, 0]); // 5 秒 / 45 秒
+  assert.deepEqual(agg.sdHist, [0, 0, 1, 0, 1]); // 50% / 100%
+  assert.equal(agg.perfN, 3);
+  assert.equal(agg.perfLcp, 8800);
+  assert.equal(agg.perfTtfb, 5220);
+  assert.equal(agg.perfDcl, 8100);
+  assert.equal(agg.perfLoad, 12000);
+  assert.equal(Math.round(agg.perfCls * 1000) / 1000, 0.34);
+  assert.deepEqual(agg.lcpHist, [0, 1, 0, 0, 1]); // 缺 LCP 的那次不计入分布
+  assert.deepEqual(agg.ttfbHist, [2, 0, 0, 0, 1]);
+  assert.deepEqual(agg.clsHist, [2, 0, 0, 1]);
+
+  // 合并：阅读与性能计数、分布求和
+  const merged = mergeAggs([agg, agg], { siteId: "s1", date: "2026-12-25", scope: "range" });
+  assert.equal(merged.engN, 4);
+  assert.equal(merged.perfN, 6);
+  assert.deepEqual(merged.engHist, [2, 0, 2, 0, 0]);
+  assert.deepEqual(merged.lcpHist, [0, 2, 0, 0, 2]);
+  assert.deepEqual(merged.clsHist, [4, 0, 0, 2]);
+  assert.equal(merged.pv, 2);
+
+  // 旧聚合没有这些字段：补默认值，不报错
+  const old = { v: 1, pv: 2, sessions: 1, bounces: 0, dur: 5, visitors: ["x"], hours: new Array(24).fill(0), pages: { "/": 2 } };
+  const mergedOld = mergeAggs([old, agg], { siteId: "s1", date: "2026-12-25", scope: "range" });
+  assert.equal(mergedOld.engN, 2);
+  assert.equal(mergedOld.perfN, 3);
+});
+
+test("buildStats 返回阅读、性能与页面流向；buildRetention 按队列计算回访留存", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "rp-site", tz: TZ, domains: ["rp.test"], public: false };
+  const now = Date.UTC(2026, 11, 25, 4, 20, 0); // 北京时间 2026-12-25 12:20
+  const events = [
+    ev({ t: now - 40000, p: "/landing", v: "r1", h: 12, ti: "落地页" }),
+    { t: now - 35000, k: "g", p: "/landing", v: "r1", h: 12, sd: 80, ed: 25 },
+    { t: now - 34000, k: "v", p: "/landing", v: "r1", h: 12, ttfb: 200, dcl: 600, load: 1800, lcp: 2000, cls: 0.04 },
+    ev({ t: now - 30000, p: "/thanks", v: "r1", h: 12 }),
+    { t: now - 20000, k: "g", p: "/thanks", v: "r1", h: 12, sd: 100, ed: 35 },
+    { t: now - 19000, k: "v", p: "/thanks", v: "r1", h: 12, ttfb: 400, dcl: 900, load: 2600, lcp: 3000, cls: 0.1 },
+  ];
+  for (let i = 0; i < events.length; i++) await db.setJSON(`ev/rp-site/2026-12-25/12/000${i}.json`, events[i]);
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(st.range.pv, 2);
+  assert.equal(st.range.sessions, 1);
+  assert.equal(st.range.read.n, 2);
+  assert.equal(st.range.read.avgSec, 30);
+  assert.equal(st.range.read.avgDepth, 90);
+  assert.deepEqual(st.range.read.sdHist, [0, 0, 0, 1, 1]);
+  assert.deepEqual(st.range.read.edHist, [0, 1, 1, 0, 0]);
+  assert.equal(st.range.perf.n, 2);
+  assert.equal(st.range.perf.lcp, 2500);
+  assert.equal(st.range.perf.ttfb, 300);
+  assert.equal(st.range.perf.dcl, 750);
+  assert.equal(st.range.perf.load, 2200);
+  assert.equal(st.range.perf.cls, 0.07);
+  assert.deepEqual(st.range.perf.lcpHist, [0, 1, 1, 0, 0]);
+  assert.deepEqual(st.range.perf.ttfbHist, [1, 1, 0, 0, 0]);
+  assert.deepEqual(st.range.perf.clsHist, [1, 0, 1, 0]); // 0.04 良好；0.1 落在 0.1–0.25
+  assert.deepEqual(st.range.flows, [["/landing", "/thanks", 1]]);
+  assert.equal(st.range.retention, null);
+
+  // 留存：桶 0（12-19~12-25）a,b,c；桶 1（12-12~12-18）a,b,d；桶 2（12-05~12-11）a
+  const aggByDate = new Map();
+  const mk = (visitors) => ({ visitors });
+  aggByDate.set("2026-12-25", mk(["a", "b", "c"]));
+  aggByDate.set("2026-12-18", mk(["a", "b", "d"]));
+  aggByDate.set("2026-12-11", mk(["a"]));
+  const ret = buildRetention(aggByDate, "2026-12-25", 8);
+  assert.equal(ret.weeks, 8);
+  assert.equal(ret.rows.length, 3);
+  assert.deepEqual(ret.rows.map((r) => [r.start, r.end, r.size]), [
+    ["2026-12-19", "2026-12-25", 1],
+    ["2026-12-12", "2026-12-18", 2],
+    ["2026-12-05", "2026-12-11", 1],
+  ]);
+  assert.deepEqual(ret.rows[0].rates, [100]);
+  assert.deepEqual(ret.rows[1].rates, [100, 50]);
+  assert.deepEqual(ret.rows[2].rates, [100, 100, 100]);
+  assert.equal(buildRetention(new Map(), "2026-12-25", 8), null);
 });

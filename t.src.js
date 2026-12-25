@@ -31,8 +31,9 @@
   if (loc.protocol !== "http:" && loc.protocol !== "https:") return;
 
   var lastPath = "";
+  var perfPath = (loc.pathname || "/") + (loc.search || "");
 
-  function send(kind, name, isSpa, props) {
+  function send(kind, name, isSpa, props, extra, path) {
     try {
       var tz = "";
       try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (err) {}
@@ -40,7 +41,7 @@
         s: site,
         k: kind,
         e: name || "",
-        p: (loc.pathname || "/") + (loc.search || ""),
+        p: path || ((loc.pathname || "/") + (loc.search || "")),
         r: isSpa ? "" : (d.referrer || ""),
         z: tz
       };
@@ -50,6 +51,11 @@
         if (ti) payload.ti = ti;
       }
       if (props) payload.a = props;
+      if (extra) {
+        for (var k in extra) {
+          if (Object.prototype.hasOwnProperty.call(extra, k)) payload[k] = extra[k];
+        }
+      }
       var body = JSON.stringify(payload);
       if (nav.sendBeacon && !isSpa) {
         var blob = new Blob([body], { type: "text/plain;charset=UTF-8" });
@@ -68,11 +74,113 @@
     } catch (err) {}
   }
 
+  /* ---------- 内容阅读（滚动深度 / 可见阅读时长）与加载性能 ---------- */
+  var pageSent = false;
+  var engagedMs = 0;
+  var visibleSince = d.visibilityState === "hidden" ? 0 : Date.now();
+  var depth = 0;
+  var scrollTick = 0;
+
+  function curDepth() {
+    try {
+      var doc = d.documentElement, body = d.body || doc;
+      var top = w.pageYOffset || doc.scrollTop || body.scrollTop || 0;
+      var vh = w.innerHeight || doc.clientHeight || 0;
+      var full = Math.max(body.scrollHeight || 0, doc.scrollHeight || 0);
+      if (full <= vh + 4) return 100;
+      var pct = Math.round(((top + vh) / full) * 100);
+      return pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    } catch (err) { return 0; }
+  }
+  function takeEngaged() {
+    if (visibleSince) { engagedMs += Date.now() - visibleSince; visibleSince = Date.now(); }
+    return engagedMs;
+  }
+  // 每次页面浏览只上报一次阅读数据：切到后台、离开页面或 SPA 切换路由前
+  function flushRead(isSpa, path) {
+    if (pageSent) return;
+    pageSent = true;
+    var sec = Math.round(takeEngaged() / 1000);
+    var sd = curDepth();
+    if (sd > depth) depth = sd;
+    send("g", "", isSpa, null, { sd: depth, ed: sec > 1800 ? 1800 : sec < 0 ? 0 : sec }, path);
+  }
+  function resetRead() {
+    pageSent = false;
+    engagedMs = 0;
+    depth = 0;
+    visibleSince = d.visibilityState === "hidden" ? 0 : Date.now();
+  }
+
+  var lcpVal = 0;
+  var clsVal = 0;
+  var perfSent = false;
+  try {
+    if (w.PerformanceObserver) {
+      new w.PerformanceObserver(function (list) {
+        var es = list.getEntries(), e = es[es.length - 1];
+        if (e) lcpVal = Math.round(e.startTime || 0);
+      }).observe({ type: "largest-contentful-paint", buffered: true });
+    }
+  } catch (err) {}
+  try {
+    if (w.PerformanceObserver) {
+      new w.PerformanceObserver(function (list) {
+        var es = list.getEntries();
+        for (var i = 0; i < es.length; i++) if (!es[i].hadRecentInput) clsVal += es[i].value || 0;
+      }).observe({ type: "layout-shift", buffered: true });
+    }
+  } catch (err) {}
+  // 每次页面加载上报一次加载性能：load 后 1.5 秒、切到后台或离开页面时（取最早的一次）
+  function flushPerf() {
+    if (perfSent) return;
+    try {
+      var perf = w.performance;
+      if (!perf || !perf.getEntriesByType) return;
+      var list = perf.getEntriesByType("navigation");
+      var n = list && list[0];
+      if (!n || !(n.responseStart > 0)) return;
+      perfSent = true;
+      var dcl = Math.round(n.domContentLoadedEventEnd || 0);
+      var extra = {
+        ttfb: Math.round(n.responseStart),
+        dcl: dcl,
+        load: Math.round(n.loadEventEnd > 0 ? n.loadEventEnd : dcl),
+        cls: Math.round(clsVal * 1000) / 1000
+      };
+      if (lcpVal > 0) extra.lcp = lcpVal;
+      send("v", "", false, null, extra, perfPath);
+    } catch (err) {}
+  }
+  function onScroll() {
+    if (scrollTick) return;
+    scrollTick = setTimeout(function () {
+      scrollTick = 0;
+      var p = curDepth();
+      if (p > depth) depth = p;
+    }, 200);
+  }
+  w.addEventListener("scroll", onScroll, { passive: true });
+  d.addEventListener("visibilitychange", function () {
+    if (d.visibilityState === "hidden") {
+      flushRead(false);
+      if (d.readyState === "complete") flushPerf();
+      visibleSince = 0;
+    }
+  });
+  w.addEventListener("pagehide", function () {
+    flushRead(false);
+    flushPerf();
+  });
+  if (d.readyState === "complete") setTimeout(flushPerf, 1500);
+  else w.addEventListener("load", function () { setTimeout(flushPerf, 1500); });
+
   function pageview(isSpa) {
     var cur = (loc.pathname || "/") + (loc.search || "");
     if (isSpa) {
       if (cur === lastPath) return;
       lastPath = cur;
+      resetRead();
     } else {
       lastPath = cur;
     }
@@ -113,18 +221,26 @@
     }, true);
   }
 
-  // 单页应用：监听路由变化，自动补发浏览
+  // 单页应用：监听路由变化，自动补发浏览；切换前先上报上一页的阅读数据
   if (w.history && w.history.pushState) {
     var wrap = function (fn) {
       return function () {
+        var before = (loc.pathname || "/") + (loc.search || "");
         var ret = fn.apply(this, arguments);
-        setTimeout(function () { pageview(true); }, 0);
+        var after = (loc.pathname || "/") + (loc.search || "");
+        if (after !== before) {
+          flushRead(true, before);
+          setTimeout(function () { pageview(true); }, 0);
+        }
         return ret;
       };
     };
     w.history.pushState = wrap(w.history.pushState);
     w.history.replaceState = wrap(w.history.replaceState);
-    w.addEventListener("popstate", function () { pageview(true); });
+    w.addEventListener("popstate", function () {
+      flushRead(true, lastPath);
+      pageview(true);
+    });
   }
 
   // 事件属性：最多 5 个键值，键 ≤ 20 字、值 ≤ 40 字，只接受简单类型
