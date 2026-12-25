@@ -22,7 +22,7 @@ import {
 } from "./_core.js";
 import { dropLiveCache, dropPurgeCache, purgeExpired } from "./_agg.js";
 import { listShares, createShare, updateShareDays, deleteShare, publicShare, removeSiteShares } from "./_share.js";
-import { sendTestWebhook, dropNotifyCache } from "./_notify.js";
+import { sendTestWebhook, sendReport, dropNotifyCache } from "./_notify.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
    action: sites.list / sites.create / sites.update / sites.clear / sites.delete / debug */
@@ -254,6 +254,19 @@ export async function onRequestPost({ request, env }) {
       const target = site || { id: id || "site", name: cleanName(body.name) || id || "站点" };
       const res = await sendTestWebhook(target, hook);
       if (!res.ok) return json({ ok: false, error: "测试推送失败：" + (res.error || "目标没有返回成功") }, 502);
+      return json({ ok: true, type: res.type, status: res.status });
+    }
+
+    if (action === "hook.report") {
+      const id = String(body.site || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const site = await getSite(db, id, { refresh: true });
+      if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      if (!site.hook || !site.hook.url) return json({ ok: false, error: "站点还没有配置 Webhook 地址，请先到站点设置里填写。" }, 400);
+      const text = String(body.text || "").slice(0, 8000);
+      if (!text.trim()) return json({ ok: false, error: "报告内容为空。" }, 400);
+      const res = await sendReport(site, body.title, text);
+      if (!res.ok) return json({ ok: false, error: "推送失败：" + (res.error || "目标没有返回成功") }, 502);
       return json({ ok: true, type: res.type, status: res.status });
     }
 

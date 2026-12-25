@@ -181,3 +181,39 @@ export async function sendTestWebhook(site, hook) {
   const res = await postWebhook(hook.url, payload);
   return { ...res, type };
 }
+
+/** 按机器人类型拼装报告消息体（周报 / 月报文字，通用 JSON 的 event 为 report） */
+export function buildReportPayload(type, site, title, lines) {
+  const text = [title, ...lines].join("\n");
+  if (type === "wecom") {
+    return { msgtype: "markdown", markdown: { content: [`## ${title}`, ...lines.map((l) => `> ${l}`)].join("\n") } };
+  }
+  if (type === "feishu") return { msg_type: "text", content: { text } };
+  if (type === "dingtalk") return { msgtype: "markdown", markdown: { title, text: [`### ${title}`, "", ...lines].join("\n") } };
+  return {
+    source: "guanchao",
+    event: "report",
+    site: { id: site.id, name: site.name || site.id },
+    title,
+    text,
+    lines,
+    sentAt: new Date().toISOString(),
+  };
+}
+
+/** 把周报 / 月报文字推送到站点配置的 Webhook；返回 { ok, status, error?, type } */
+export async function sendReport(site, title, text) {
+  const hook = site && site.hook;
+  if (!hook || !hook.url) return { ok: false, error: "站点还没有配置 Webhook 地址。" };
+  const lines = String(text || "")
+    .split("\n")
+    .map((l) => l.replace(/\s+$/, ""))
+    .filter((l) => l.trim())
+    .slice(0, 80);
+  if (!lines.length) return { ok: false, error: "报告内容为空。" };
+  const type = detectHookType(hook.url, hook.type);
+  const payload = buildReportPayload(type, site, String(title || "观潮数据报告").slice(0, 80), lines);
+  const res = await postWebhook(hook.url, payload);
+  return { ...res, type };
+}
+

@@ -20,6 +20,8 @@
     siteTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
     trendMetric: localStorage.getItem("gc_metric") || "pvuv",
+    totpRequired: false,
+    totpSetup: null,
     siteId: "",
     siteReadOnly: false,
     shareToken: "",
@@ -379,6 +381,7 @@
         <p class="login-sub">输入账号、密码和验证码。</p>
         <label class="field" for="authUser"><span class="field-label">账号</span><input id="authUser" name="username" type="text" placeholder="请输入账号" autocomplete="username" spellcheck="false"></label>
         <label class="field" for="authPass"><span class="field-label">密码</span><input id="authPass" name="password" type="password" placeholder="请输入密码" autocomplete="current-password"></label>
+        ${state.totpRequired ? `<label class="field" for="authTotp"><span class="field-label">动态验证码</span><input id="authTotp" name="totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="输入验证器里的 6 位数字"></label>` : ""}
         ${authCaptchaField()}
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
@@ -405,8 +408,10 @@
       st = null;
     }
     if (st && st.ok) {
+      state.totpRequired = !!(st.initialized && st.totp);
       renderAuthForm(st.initialized ? "login" : "setup");
     } else {
+      state.totpRequired = false;
       renderAuthForm("login");
     }
     const err = $("#loginError");
@@ -465,6 +470,7 @@
     const pass = raw("#authPass");
     const pass2 = raw("#authPass2");
     const captcha = val("#authCaptcha");
+    const totp = val("#authTotp");
     const captchaId = state.captchaId;
 
     if (!user) { fail(mode === "setup" ? "请设置登录账号。" : "请输入账号。", "#authUser"); return; }
@@ -474,6 +480,7 @@
       if (pass !== pass2) { fail("两次输入的密码不一致。", "#authPass2"); return; }
     } else {
       if (!pass) { fail("请输入密码。", "#authPass"); return; }
+      if (state.totpRequired && !/^\d{6}$/.test(totp)) { fail("请输入验证器里的 6 位动态码。", "#authTotp"); return; }
     }
     if (!/^\d{4}$/.test(captcha)) { fail("请输入验证码图片上的 4 位数字。", "#authCaptcha"); return; }
     if (!captchaId) { fail("验证码还没加载出来，点一下验证码图片重试。"); return; }
@@ -481,6 +488,7 @@
     setLoginLoading(true);
     try {
       const payload = { action: mode === "setup" ? "setup" : "login", username: user, password: pass, captchaId, captchaAnswer: captcha };
+      if (mode === "login" && state.totpRequired) payload.totpCode = totp;
       const res = await api("/api/auth", { method: "POST", body: payload });
       saveSession(res.token, res.username || user);
       state.sites = null;
@@ -496,8 +504,11 @@
       fail(ex.message || "操作失败，请稍后再试。");
       const ci = $("#authCaptcha");
       if (ci) ci.value = "";
+      const ti = $("#authTotp");
+      if (ti) ti.value = "";
       loadCaptcha();
-      if (ex.message && /验证码/.test(ex.message) && ci) ci.focus();
+      if (ex.message && /动态验证码/.test(ex.message) && ti) ti.focus();
+      else if (ex.message && /验证码/.test(ex.message) && ci) ci.focus();
     }
   }
 
@@ -776,6 +787,87 @@
     return `<div class="ps-wrap"><table class="ps-table ps-utm"><thead><tr><th>来源</th><th>媒介</th><th>活动</th><th>浏览</th></tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
+  function quickActionsHtml(site, data, name, canEdit) {
+    if (!canEdit) return "";
+    const s = (data && data.site) || {};
+    const goals = Array.isArray(s.goals) && s.goals.length ? s.goals : (s.goal ? [s.goal] : []);
+    const funnel = Array.isArray(s.funnel) ? s.funnel : [];
+    const inGoal = goals.includes(name);
+    const inFunnel = funnel.includes(name);
+    let html = "";
+    if (inGoal) html += `<button class="btn btn-soft" type="button" disabled>已是转化目标</button>`;
+    else if (goals.length < 5) html += `<button class="btn btn-primary" type="button" data-quick-goal="${esc(name)}">设为转化目标</button>`;
+    if (inFunnel) html += `<button class="btn btn-soft" type="button" disabled>已在漏斗第 ${funnel.indexOf(name) + 1} 步</button>`;
+    else if (funnel.length >= 2 && funnel.length < 6) html += `<button class="btn btn-soft" type="button" data-quick-funnel="${esc(name)}">加入漏斗第 ${funnel.length + 1} 步</button>`;
+    return html ? `<div class="modal-actions md-actions">${html}</div>` : "";
+  }
+
+  async function applySiteUpdate(site, patch, okMsg) {
+    try {
+      await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, ...patch } });
+      toast(okMsg);
+      closeModal();
+      await refreshSite(site.id, state.siteReadOnly, { manual: true });
+    } catch (err) {
+      toast(err.message || "操作失败，请稍后再试");
+    }
+  }
+
+  function bindQuickActions(site, data, canEdit) {
+    if (!canEdit) return;
+    const s = (data && data.site) || {};
+    const goals = Array.isArray(s.goals) && s.goals.length ? s.goals.slice() : (s.goal ? [s.goal] : []);
+    const funnel = Array.isArray(s.funnel) ? s.funnel.slice() : [];
+    const gb = $("#modalBody [data-quick-goal]");
+    if (gb) gb.addEventListener("click", () => {
+      const name = gb.getAttribute("data-quick-goal");
+      if (goals.includes(name)) return;
+      if (goals.length >= 5) { toast("最多设置 5 个转化目标，请先在目标管理里调整"); return; }
+      applySiteUpdate(site, { goals: [...goals, name] }, "已设为转化目标");
+    });
+    const fb = $("#modalBody [data-quick-funnel]");
+    if (fb) fb.addEventListener("click", () => {
+      const name = fb.getAttribute("data-quick-funnel");
+      if (funnel.includes(name)) return;
+      if (funnel.length >= 6) { toast("漏斗最多 6 步，请先修改漏斗"); return; }
+      applySiteUpdate(site, { funnel: [...funnel, name] }, "已加入转化漏斗");
+    });
+  }
+
+  function sessionsHtml(data, site, stats) {
+    const list = Array.isArray(data.sessions) ? data.sessions : [];
+    if (!list.length) return `<div class="empty-mini">今天还没有产生页面浏览会话。当天的原始明细在结算后清空，明天会重新开始。</div>`;
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = stats && stats.range && stats.range.titles && typeof stats.range.titles === "object" ? stats.range.titles : {};
+    const rows = list.map((x) => {
+      const dt = new Date(x.t);
+      const hhmm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+      const meta = [DEVICE_NAMES[x.d] || x.d, BROWSER_NAMES[x.b] || x.b, x.o ? (OS_NAMES[x.o] || x.o) : "", x.c ? countryName(x.c) : "", prettySource(x.r)].filter(Boolean).join(" · ");
+      const pages = (x.pages || []).map((p) => `<span class="sess-page" title="${esc(p)}">${esc(pageDisplayName(labels, titles, p))}</span>`).join(`<span class="jr-arrow">${icon("chevron")}</span>`);
+      const more = x.n > (x.pages || []).length ? `<span class="sess-more">… 共 ${x.n} 页</span>` : "";
+      return `<div class="sess-item">
+          <div class="sess-top"><span class="sess-time">${hhmm}</span><span class="sess-dur">${x.n} 页 · 停留 ${esc(plainDur(x.dur))}</span><span class="sess-meta" title="${esc(meta)}">${esc(meta)}</span></div>
+          <div class="sess-pages">${pages}${more}</div>
+        </div>`;
+    }).join("");
+    return `<p class="detail-sub">今日最近 ${list.length} 个访问会话（同一访客 30 分钟内连续浏览算一次会话）· 不显示访客 IP</p><div class="sess-list">${rows}</div>`;
+  }
+
+  async function openSessionsModal(site) {
+    openModal(`${site.name || site.id} · 最近会话`, `<div id="sessionsBox"><div class="empty-mini">读取会话中…</div></div>`);
+    try {
+      const readOnly = !!state.siteReadOnly;
+      const share = readOnly ? state.shareToken : "";
+      const qs = `site=${encodeURIComponent(site.id)}&fresh=1${share ? `&share=${encodeURIComponent(share)}` : ""}`;
+      const data = await api(`/api/sessions?${qs}`, readOnly ? {} : { token: state.token });
+      const box = $("#sessionsBox");
+      if (box) box.innerHTML = sessionsHtml(data, site, state.lastStats);
+    } catch (err) {
+      const box = $("#sessionsBox");
+      if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "读取会话失败，请稍后再试。")}</p>`;
+    }
+  }
+
   /** 弹窗里的每日柱状图（复用实时柱图样式） */
   function detailBarsHtml(series, dates) {
     const vals = Array.isArray(series) ? series : [];
@@ -800,7 +892,7 @@
   }
 
   /** 事件详情弹窗：每日次数、上期 / 日均 / 占比与属性分布 */
-  function openEventModal(site, name, data) {
+  function openEventModal(site, name, data, canEdit) {
     const list = data && data.range && Array.isArray(data.range.eventDetail) ? data.range.eventDetail : [];
     const d = list.find((x) => x.name === name);
     if (!d) { toast("这个事件没有更多明细"); return; }
@@ -825,11 +917,13 @@
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <h4 class="md-title">属性分布 <small>Top ${props.length}</small></h4>
         ${propRows}
+        ${quickActionsHtml(site, data, name, canEdit)}
       </div>`);
+    bindQuickActions(site, data, canEdit);
   }
 
   /** 页面详情弹窗：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出 */
-  function openPageModal(site, page, data) {
+  function openPageModal(site, page, data, canEdit) {
     const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
     const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
     const list = data && data.range && Array.isArray(data.range.pageDetail) ? data.range.pageDetail : [];
@@ -851,7 +945,9 @@
         <h4 class="md-title">每日浏览量</h4>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
+        ${quickActionsHtml(site, data, page, canEdit)}
       </div>`);
+    bindQuickActions(site, data, canEdit);
   }
 
   /** 页面表现表：每页浏览量、访问次数、跳出率与平均停留 */
@@ -1144,6 +1240,7 @@
 
       const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
       const canEdit = !!state.token && !readOnly;
+      const canQuick = canEdit && !(typeof isDemoRole === "function" && isDemoRole());
       const insight = `<div class="card insight-card" aria-label="访客结构">
           <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
           <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${singleDay ? (isCustom ? "前一天也来过" : "昨天也来过") : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
@@ -1232,7 +1329,7 @@
       const recentCard = `<div class="card recent-card">
           <div class="card-head">
             <div><h2 class="card-title">最近访问</h2><p class="card-sub">${liveNow ? `今日最新 ${recent.length} 次页面浏览 · 不显示访客 IP` : "最近访问只在包含今天的统计区间显示"}</p></div>
-            ${recent.length ? `<span class="recent-live"><i></i>实时</span>` : ""}
+            <div class="recent-tools">${liveNow ? `<button class="btn btn-ghost btn-sm" id="sessionsBtn" type="button">查看会话</button>` : ""}${recent.length ? `<span class="recent-live"><i></i>实时</span>` : ""}</div>
           </div>
           <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">${liveNow ? "今天还没有页面访问" : "历史区间不显示最近访问"}</div>`}</div>
         </div>`;
@@ -1526,7 +1623,7 @@
         const row = ev.target.closest(".rank[data-rank-act='page'], .ps-row[data-page]");
         if (!row) return;
         const page = row.getAttribute("data-page") || row.getAttribute("data-key");
-        if (page) openPageModal(s, page, data);
+        if (page) openPageModal(s, page, data, canQuick);
       });
     }
     const eventsCardEl = $("#eventsCard");
@@ -1534,9 +1631,11 @@
       eventsCardEl.addEventListener("click", (ev) => {
         const row = ev.target.closest(".rank[data-rank-act='event']");
         if (!row) return;
-        openEventModal(s, row.getAttribute("data-key"), data);
+        openEventModal(s, row.getAttribute("data-key"), data, canQuick);
       });
     }
+    const sessionsBtnEl = $("#sessionsBtn");
+    if (sessionsBtnEl) sessionsBtnEl.addEventListener("click", () => openSessionsModal(s));
     bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
       const t = sourceTabs.find((x) => x.key === key);
       if (!t) return;
@@ -3014,11 +3113,12 @@
       <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
       ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
       <div class="modal-actions weekly-actions">
+        ${state.token && s.webhookOn ? `<button class="btn btn-soft" type="button" id="reportPush">推送到 Webhook</button>` : ""}
         <button class="btn btn-soft" type="button" data-close="1">关闭</button>
         <button class="btn btn-primary" type="button" data-copy="${esc(text)}">复制${reportDays === 30 ? "月报" : "周报"}文字</button>
       </div>
     </div>`;
-    return { html, text };
+    return { html, text, label: reportLabel };
   }
 
   async function openWeeklyReport(site, days) {
@@ -3042,7 +3142,23 @@
       const opts = state.token && (!state.siteReadOnly || demo) ? { token: state.token } : {};
       const data = await api(statsUrl(site.id, d, true, shareArg), opts);
       const box = $("#weeklyBox");
-      if (box) box.innerHTML = buildWeeklyReport(site, data, d).html;
+      const report = buildWeeklyReport(site, data, d);
+      if (box) box.innerHTML = report.html;
+      const pushBtn = $("#reportPush");
+      if (pushBtn) pushBtn.addEventListener("click", async () => {
+        const old = pushBtn.textContent;
+        pushBtn.disabled = true;
+        pushBtn.textContent = "推送中…";
+        try {
+          await api("/api/admin", { method: "POST", token: state.token, body: { action: "hook.report", site: site.id, title: `${site.name || site.id} · ${report.label}`, text: report.text } });
+          pushBtn.textContent = "已推送";
+          toast("已推送到 Webhook");
+        } catch (ex2) {
+          pushBtn.disabled = false;
+          pushBtn.textContent = old;
+          toast(ex2.message || "推送失败，请检查 Webhook 配置");
+        }
+      });
     } catch (err) {
       const box = $("#weeklyBox");
       if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "报告生成失败，请稍后再试。")}</p>`;
@@ -3174,6 +3290,10 @@
               <div class="settings-actions"><button type="submit" class="btn btn-primary" id="pwdBtn">保存新密码</button></div>
             </form>
           </div>
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">3</span><h3>两步验证</h3></div>
+            <div id="totpBox"><p class="muted" style="font-size:12.5px">读取两步验证状态…</p></div>
+          </div>
         </div>
         <aside class="guide-side">
           <div class="card">
@@ -3182,6 +3302,7 @@
               <li>${icon("check")}<span>密码只保存为加盐哈希，任何页面和接口都读不回原文</span></li>
               <li>${icon("check")}<span>登录状态 7 天有效，修改密码后其他设备立即失效</span></li>
               <li>${icon("check")}<span>忘记密码：在 Makers 控制台删除 Blob 中的 meta/auth.json 后重新设置</span></li>
+              <li>${icon("check")}<span>可开启两步验证（TOTP），用手机验证器生成 6 位动态码</span></li>
             </ul>
           </div>
           <div class="card">
@@ -3246,6 +3367,113 @@
     }
     const out = $("#settingsLogout");
     if (out) out.addEventListener("click", onLogout);
+    state.totpSetup = null;
+    loadTotpState();
+  }
+
+  async function loadTotpState() {
+    let on = false;
+    try {
+      const res = await api("/api/auth", { method: "POST", body: { action: "status" } });
+      on = !!res.totp;
+    } catch (err) {
+      on = false;
+    }
+    renderTotpBox(on);
+  }
+
+  function renderTotpBox(on) {
+    const box = $("#totpBox");
+    if (!box) return;
+    const showMsg = (text) => {
+      const m = $("#totpMsg");
+      if (m) { m.textContent = text; m.hidden = false; }
+    };
+    if (on) {
+      box.innerHTML = `<p class="totp-state">${icon("check")} 两步验证已开启：登录时除账号密码外，还需输入手机验证器里的 6 位动态码。</p>
+        <form id="totpDisableForm" class="settings-form" novalidate>
+          <label class="field" for="totpDisablePwd"><span class="field-label">当前密码</span><input id="totpDisablePwd" type="password" autocomplete="current-password" placeholder="输入当前密码后关闭两步验证"></label>
+          <div class="settings-actions"><button type="submit" class="btn btn-soft" id="totpDisableBtn">关闭两步验证</button></div>
+        </form>
+        <p id="totpMsg" class="form-error" role="alert" hidden></p>`;
+      const f = $("#totpDisableForm");
+      if (f) f.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const pwd = $("#totpDisablePwd").value;
+        if (!pwd) { showMsg("请输入当前密码。"); return; }
+        const btn = $("#totpDisableBtn");
+        btn.disabled = true;
+        btn.textContent = "正在关闭…";
+        try {
+          await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-disable", password: pwd } });
+          state.totpSetup = null;
+          toast("两步验证已关闭");
+          renderTotpBox(false);
+        } catch (ex) {
+          btn.disabled = false;
+          btn.textContent = "关闭两步验证";
+          if (ex.status === 401) { clearToken(); showLogin("登录已过期，请重新登录。"); return; }
+          showMsg(ex.message || "关闭失败，请稍后再试。");
+        }
+      });
+      return;
+    }
+    if (state.totpSetup && state.totpSetup.secret) {
+      const { secret, uri } = state.totpSetup;
+      box.innerHTML = `<p>用手机上的验证器（Google Authenticator、Microsoft Authenticator、腾讯身份验证器等）手动添加账号，或打开下面的链接：</p>
+        <div class="totp-secret"><span class="field-label">密钥（手动输入）</span><code id="totpSecret">${esc(secret)}</code><button class="btn btn-ghost btn-sm" type="button" id="totpCopy">复制</button></div>
+        <p class="muted" style="font-size:12.5px"><a href="${esc(uri)}">在验证器应用中打开</a> · 账号名 ${esc(state.user || "admin")} · 每 30 秒刷新一次动态码</p>
+        <form id="totpEnableForm" class="settings-form" novalidate>
+          <label class="field" for="totpCode"><span class="field-label">输入验证器里的 6 位动态码</span><input id="totpCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="例如 123456"></label>
+          <div class="settings-actions"><button type="submit" class="btn btn-primary" id="totpEnableBtn">确认开启</button><button type="button" class="btn btn-soft" id="totpCancelBtn">取消</button></div>
+        </form>
+        <p id="totpMsg" class="form-error" role="alert" hidden></p>`;
+      const copyBtn = $("#totpCopy");
+      if (copyBtn) copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(secret);
+        toast(ok ? "密钥已复制" : "复制失败，请手动选择复制");
+      });
+      const cancelBtn = $("#totpCancelBtn");
+      if (cancelBtn) cancelBtn.addEventListener("click", () => { state.totpSetup = null; loadTotpState(); });
+      const ef = $("#totpEnableForm");
+      if (ef) ef.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const code = $("#totpCode").value.replace(/\s+/g, "");
+        if (!/^\d{6}$/.test(code)) { showMsg("请输入验证器里的 6 位数字。"); return; }
+        const btn = $("#totpEnableBtn");
+        btn.disabled = true;
+        btn.textContent = "正在开启…";
+        try {
+          await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-enable", totpCode: code } });
+          state.totpSetup = null;
+          toast("两步验证已开启");
+          renderTotpBox(true);
+        } catch (ex) {
+          btn.disabled = false;
+          btn.textContent = "确认开启";
+          showMsg(ex.message || "开启失败，请稍后再试。");
+        }
+      });
+      return;
+    }
+    box.innerHTML = `<p>开启后，登录时除账号密码外还要输入验证器生成的 6 位动态码；验证器可以是 Google Authenticator、Microsoft Authenticator、腾讯身份验证器等，不需要短信或邮件。</p>
+      <div class="settings-actions"><button class="btn btn-primary" type="button" id="totpSetupBtn">开启两步验证</button></div>
+      <p id="totpMsg" class="form-error" role="alert" hidden></p>`;
+    const sb = $("#totpSetupBtn");
+    if (sb) sb.addEventListener("click", async () => {
+      sb.disabled = true;
+      sb.textContent = "正在生成密钥…";
+      try {
+        const res = await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-setup" } });
+        state.totpSetup = { secret: res.secret, uri: res.uri };
+        renderTotpBox(false);
+      } catch (ex) {
+        sb.disabled = false;
+        sb.textContent = "开启两步验证";
+        if (ex.status === 401) { clearToken(); showLogin("登录已过期，请重新登录。"); return; }
+        showMsg(ex.message || "生成密钥失败，请稍后再试。");
+      }
+    });
   }
 
   /* ================= 导出 CSV ================= */

@@ -11,6 +11,9 @@ import {
   baseSecret,
   makeSessionToken,
   checkCaptcha,
+  verifyTotp,
+  makeTotpSecret,
+  totpUri,
 } from "./_auth.js";
 
 /* 观潮 · 管理员账号与登录：POST /api/auth
@@ -58,7 +61,7 @@ export async function onRequestPost({ request, env }) {
   try {
     if (action === "status") {
       const auth = await readAuth(db, { refresh: true });
-      return json({ ok: true, initialized: !!auth });
+      return json({ ok: true, initialized: !!auth, totp: !!(auth && auth.totp && auth.totp.enabled) });
     }
 
     if (action === "setup") {
@@ -101,8 +104,57 @@ export async function onRequestPost({ request, env }) {
       const userOk = !!username && sameSecret(username, auth.username);
       const passOk = verifyPassword(password, auth.passSalt, auth.passHash);
       if (!userOk || !passOk) return bad("账号或密码不正确。", 401);
+      if (auth.totp && auth.totp.enabled) {
+        const code = String(body.totpCode || "").replace(/\s+/g, "");
+        if (!code) return bad("请输入两步验证的动态验证码。", 401);
+        if (!verifyTotp(auth.totp.secret, code, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 401);
+      }
       const token = makeSessionToken(auth, env, now);
       return json({ ok: true, token, username: auth.username });
+    }
+
+    if (action === "totp-setup") {
+      if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
+      const denied = await adminDenied(request, env, body.token);
+      if (denied) return bad(denied, 401);
+      const auth = await readAuth(db, { refresh: true });
+      if (!auth) return bad("管理员账号还没有设置。", 409);
+      if (auth.totp && auth.totp.enabled) return bad("两步验证已经开启。", 409);
+      const secret = makeTotpSecret();
+      const next = { ...auth, totp: { secret, enabled: false, createdAt: now }, updatedAt: now };
+      await db.setJSON(AUTH_KEY, next);
+      dropAuthCache();
+      return json({ ok: true, secret, uri: totpUri(secret, auth.username) });
+    }
+
+    if (action === "totp-enable") {
+      if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
+      const denied = await adminDenied(request, env, body.token);
+      if (denied) return bad(denied, 401);
+      const auth = await readAuth(db, { refresh: true });
+      if (!auth) return bad("管理员账号还没有设置。", 409);
+      if (auth.totp && auth.totp.enabled) return bad("两步验证已经开启。", 409);
+      if (!auth.totp || !auth.totp.secret) return bad("请先获取两步验证密钥。", 409);
+      if (!verifyTotp(auth.totp.secret, body.totpCode, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 400);
+      const next = { ...auth, totp: { ...auth.totp, enabled: true, enabledAt: now }, updatedAt: now };
+      await db.setJSON(AUTH_KEY, next);
+      dropAuthCache();
+      return json({ ok: true, totp: true });
+    }
+
+    if (action === "totp-disable") {
+      if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
+      const denied = await adminDenied(request, env, body.token);
+      if (denied) return bad(denied, 401);
+      const auth = await readAuth(db, { refresh: true });
+      if (!auth) return bad("管理员账号还没有设置。", 409);
+      if (!auth.totp || !auth.totp.enabled) return bad("两步验证还没有开启。", 409);
+      if (!verifyPassword(String(body.password || ""), auth.passSalt, auth.passHash)) return bad("当前密码不正确。", 400);
+      const next = { ...auth, updatedAt: now };
+      delete next.totp;
+      await db.setJSON(AUTH_KEY, next);
+      dropAuthCache();
+      return json({ ok: true, totp: false });
     }
 
     if (action === "change-password") {

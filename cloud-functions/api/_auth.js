@@ -206,6 +206,74 @@ export function checkCaptcha(secret, id, answer, now = Date.now()) {
   return String(answer == null ? "" : answer).trim() === String(payload.a);
 }
 
+/* ---------- 两步验证（TOTP，RFC 6238：SHA-1 / 30 秒 / 6 位，只依赖 node:crypto） ---------- */
+const B32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+export function base32Encode(buf) {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const b of buf) {
+    value = (value << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += B32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) out += B32_ALPHABET[(value << (5 - bits)) & 31];
+  return out;
+}
+
+export function base32Decode(str) {
+  const s = String(str || "").toUpperCase().replace(/[^A-Z2-7]/g, "");
+  let bits = 0;
+  let value = 0;
+  const out = [];
+  for (const ch of s) {
+    value = (value << 5) | B32_ALPHABET.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(out);
+}
+
+export function makeTotpSecret() {
+  return base32Encode(randomBytes(20));
+}
+
+export function totpCode(secret, step) {
+  const key = base32Decode(secret);
+  if (!key.length) return "";
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(step / 4294967296) >>> 0, 0);
+  buf.writeUInt32BE(step >>> 0, 4);
+  const mac = createHmac("sha1", key).update(buf).digest();
+  const off = mac[mac.length - 1] & 15;
+  const bin = ((mac[off] & 127) << 24) | (mac[off + 1] << 16) | (mac[off + 2] << 8) | mac[off + 3];
+  return String(bin % 1000000).padStart(6, "0");
+}
+
+/** 校验 6 位动态码，允许前后各 1 个 30 秒窗口（手机与服务器时钟偏差） */
+export function verifyTotp(secret, code, now = Date.now()) {
+  const s = String(code == null ? "" : code).replace(/\s+/g, "");
+  if (!/^\d{6}$/.test(s) || !secret) return false;
+  const step = Math.floor(now / 30000);
+  for (let d = -1; d <= 1; d++) {
+    const want = totpCode(secret, step + d);
+    if (want && want.length === s.length && timingSafeEqual(Buffer.from(want), Buffer.from(s))) return true;
+  }
+  return false;
+}
+
+export function totpUri(secret, label) {
+  const issuer = "观潮";
+  return `otpauth://totp/${encodeURIComponent(issuer + ":" + label)}?secret=${encodeURIComponent(secret)}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
+}
+
 /* 用于日志/调试的短哈希，不暴露原值 */
 export function shortHash(value) {
   return createHash("sha256").update(String(value)).digest("hex").slice(0, 8);

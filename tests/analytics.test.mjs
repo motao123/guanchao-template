@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
 import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources } from "../cloud-functions/api/_agg.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -901,4 +901,38 @@ test("新老访客逐日、事件/页面分析明细、漏斗每日完成与推�
   // 漏斗每日完整完成次数
   assert.deepEqual(st.range.funnel.series, [1, 0]);
   assert.equal(st.range.funnel.completed, 1);
+});
+
+test("recentSessions 按访客 30 分钟会话分组并返回最新会话", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "sess", tz: TZ, domains: ["sess.test"] };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const base = now - 3600000;
+  // 访客 va：/ → /b（8 秒）→ 40 分钟后 /c（新会话）；访客 vb：单页 /b；事件与阅读上报不算页面步骤
+  await db.setJSON("ev/sess/2026-12-25/12/0001.json", ev({ t: base, p: "/", r: "baidu.com", v: "va", h: 12 }));
+  await db.setJSON("ev/sess/2026-12-25/12/0002.json", ev({ t: base + 8000, p: "/b", v: "va", h: 12 }));
+  await db.setJSON("ev/sess/2026-12-25/12/0003.json", ev({ t: base + 9000, p: "/b", v: "vb", d: "mobile", h: 12 }));
+  await db.setJSON("ev/sess/2026-12-25/12/0004.json", ev({ t: base + 10000, k: "e", e: "注册", p: "/b", v: "va", h: 12 }));
+  await db.setJSON("ev/sess/2026-12-25/12/0005.json", ev({ t: base + 12000, k: "g", p: "/b", v: "va", h: 12, sd: 80, ed: 30 }));
+  await db.setJSON("ev/sess/2026-12-25/12/0006.json", ev({ t: base + 40 * 60000, p: "/c", v: "va", h: 12 }));
+  const list = await recentSessions(db, site, now, { fresh: true });
+  assert.equal(list.length, 3);
+  assert.equal(list[0].e, "/c");
+  assert.equal(list[0].n, 1);
+  assert.equal(list[0].dur, 0);
+  assert.equal(list[1].e, "/b");
+  assert.equal(list[1].d, "mobile");
+  assert.equal(list[1].n, 1);
+  assert.equal(list[2].e, "/");
+  assert.equal(list[2].x, "/b");
+  assert.equal(list[2].n, 2);
+  assert.equal(list[2].dur, 8);
+  assert.deepEqual(list[2].pages, ["/", "/b"]);
+  assert.equal(list[2].r, "baidu.com");
+  assert.equal("v" in list[0], false);
+  // 限制条数
+  const one = await recentSessions(db, site, now, { fresh: true, limit: 1 });
+  assert.equal(one.length, 1);
+  assert.equal(one[0].e, "/c");
 });

@@ -898,6 +898,9 @@ export function dropLiveCache(siteId) {
   for (const k of Array.from(statsCache.keys())) {
     if (!siteId || k.startsWith(siteId + "|")) statsCache.delete(k);
   }
+  for (const k of Array.from(sessionsCache.keys())) {
+    if (!siteId || k.startsWith(siteId + "|")) sessionsCache.delete(k);
+  }
 }
 
 /* 并发上限：防止一次看板请求同时打满 Blob */
@@ -941,6 +944,67 @@ async function recentVisits(db, rawKeys, limit = RECENT_LIMIT) {
 }
 
 /** 今天：未结束的小时用缓存聚合，当前小时直接读原始事件；返回合并后的 agg、最近 5 分钟实时数与最近访问 */
+/* 最近会话：读取当天最近最多 maxEvents 条原始页面浏览，按访客 30 分钟会话分组，返回最新会话（不包含访客哈希与 IP） */
+const sessionsCache = new Map();
+export async function recentSessions(db, site, now = Date.now(), { limit = 12, maxEvents = 120, fresh = false } = {}) {
+  const tz = site.tz || DEFAULT_TZ;
+  const date = dateKeyInTz(now, tz);
+  const ck = `${site.id}|${date}`;
+  const hit = sessionsCache.get(ck);
+  if (!fresh && hit && now - hit.at < 15 * 1000) return hit.value;
+  const keys = await listJsonKeys(db, rawDayPrefix(site.id, date)).catch(() => []);
+  const take = keys.slice().sort().slice(-maxEvents);
+  const events = (await fetchEvents(db, take))
+    .filter((e) => e && e.k === "p" && Number.isFinite(e.t))
+    .sort((a, b) => a.t - b.t);
+  const byVisitor = new Map();
+  for (const ev of events) {
+    const vid = ev.v || "anonymous";
+    let arr = byVisitor.get(vid);
+    if (!arr) byVisitor.set(vid, (arr = []));
+    arr.push(ev);
+  }
+  const all = [];
+  for (const arr of byVisitor.values()) {
+    let cur = null;
+    for (const ev of arr) {
+      const p = ev.p || "/";
+      if (!cur || ev.t - cur.last > SESSION_GAP_MS) {
+        if (cur) all.push(cur);
+        cur = {
+          t: ev.t, last: ev.t, n: 0, e: p, x: p,
+          r: ev.r || "direct", d: ev.d || "other", b: ev.b || "other", o: ev.o || "other",
+          c: ev.c || "", u: ev.u || "", pages: [],
+        };
+      }
+      cur.last = ev.t;
+      cur.x = p;
+      cur.n += 1;
+      if (cur.pages.length < 8 && cur.pages[cur.pages.length - 1] !== p) cur.pages.push(p);
+    }
+    if (cur) all.push(cur);
+  }
+  all.sort((a, b) => b.last - a.last || b.t - a.t);
+  const value = all.slice(0, limit).map((x) => ({
+    t: x.t,
+    end: x.last,
+    e: x.e,
+    x: x.x,
+    n: x.n,
+    dur: Math.max(0, Math.round((x.last - x.t) / 1000)),
+    r: x.r,
+    d: x.d,
+    b: x.b,
+    o: x.o,
+    c: x.c,
+    u: x.u,
+    pages: x.pages,
+  }));
+  if (sessionsCache.size > 300) sessionsCache.clear();
+  sessionsCache.set(ck, { at: now, value });
+  return value;
+}
+
 export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}) {
   const tz = site.tz || DEFAULT_TZ;
   const date = dateKeyInTz(now, tz);

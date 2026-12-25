@@ -14,9 +14,10 @@ const { onRequestPost: adminPost, onRequestGet: adminGet } = await import("../cl
 const { onRequestPost: collectPost, onRequestGet: collectGet } = await import("../cloud-functions/api/collect.js");
 const { onRequestGet: statsGet, onRequestOptions: statsOptions } = await import("../cloud-functions/api/stats.js");
 const { onRequestGet: badgeGet } = await import("../cloud-functions/api/badge.js");
+const { onRequestGet: sessionsGet } = await import("../cloud-functions/api/sessions.js");
 const { dateKeyInTz, shiftDate } = await import("../cloud-functions/api/_core.js");
 const { dropLiveCache } = await import("../cloud-functions/api/_agg.js");
-const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt } = await import("../cloud-functions/api/_auth.js");
+const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt, totpCode } = await import("../cloud-functions/api/_auth.js");
 
 async function freshCaptcha() {
   const auth = await readAuth(db, { refresh: true });
@@ -1096,4 +1097,122 @@ test("统计接口返回新老访客逐日、事件 / 页面分析明细、漏�
   assert.equal(data.series[0].newUv, 2);
   assert.equal(data.series[0].returningUv, 0);
   await callAdmin({ action: "sites.delete", id: "detail-api" }, { token });
+});
+
+test("最近会话接口：鉴权、会话分组与分享令牌", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "sess-api", name: "会话接口", domains: "sess.test", public: false }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://sess.test" };
+  await collect({ s: "sess-api", k: "p", p: "/a", z: "Asia/Shanghai" }, { ...O, ip: "7.5.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "sess-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.5.1.1" });
+  await collect({ s: "sess-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.5.1.2" });
+
+  // 未登录 401；登录后返回 2 个会话（多页会话 + 单页会话）
+  let res = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=sess-api", { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  res = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=sess-api&fresh=1", { method: "GET", token }), env });
+  let data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  assert.equal(data.sessions.length, 2);
+  assert.ok(data.today);
+  const multi = data.sessions.find((x) => x.n === 2);
+  assert.ok(multi, JSON.stringify(data.sessions));
+  assert.equal(multi.e, "/a");
+  assert.equal(multi.x, "/b");
+  assert.deepEqual(multi.pages, ["/a", "/b"]);
+  assert.equal("v" in multi, false);
+
+  // 分享令牌可读；公开站点免登录
+  r = await callAdmin({ action: "shares.create", site: "sess-api", days: 7 }, { token });
+  const share = r.data.share.token;
+  res = await sessionsGet({ request: makeRequest(`https://chao.test/api/sessions?site=sess-api&share=${share}`, { method: "GET" }), env });
+  data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.sessions.length, 2);
+  await callAdmin({ action: "sites.update", id: "sess-api", public: true }, { token });
+  res = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=sess-api", { method: "GET" }), env });
+  assert.equal(res.status, 200);
+  res = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=Bad_ID", { method: "GET" }), env });
+  assert.equal(res.status, 400);
+  res = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=no-such-site", { method: "GET" }), env });
+  assert.equal(res.status, 404);
+  await callAdmin({ action: "sites.delete", id: "sess-api" }, { token });
+});
+
+test("两步验证（TOTP）：开启、登录校验与关闭", async () => {
+  let r = await callAuth({ action: "status" });
+  assert.equal(r.data.totp, false);
+  r = await callAuth({ action: "totp-setup" });
+  assert.equal(r.status, 401);
+  r = await callAuth({ action: "totp-setup", token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(r.data.secret, /^[A-Z2-7]+$/);
+  assert.ok(r.data.uri.startsWith("otpauth:" + "//" + "totp/"));
+  const secret = r.data.secret;
+
+  const code = totpCode(secret, Math.floor(Date.now() / 30000));
+  r = await callAuth({ action: "totp-enable", token, totpCode: "000000" });
+  assert.equal(r.status, 400);
+  r = await callAuth({ action: "totp-enable", token, totpCode: code });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await callAuth({ action: "status" });
+  assert.equal(r.data.totp, true);
+  r = await callAuth({ action: "totp-setup", token });
+  assert.equal(r.status, 409);
+
+  // 登录：不带动态码 / 错误动态码都失败，带正确动态码成功
+  let c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer });
+  assert.equal(r.status, 401);
+  assert.match(r.data.error, /动态验证码/);
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: "111111" });
+  assert.equal(r.status, 401);
+  c = await freshCaptcha();
+  const code2 = totpCode(secret, Math.floor(Date.now() / 30000));
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: code2 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.token);
+  // 已有会话不受影响
+  r = await callAdmin({ action: "sites.list", token });
+  assert.equal(r.status, 200);
+
+  // 关闭：密码错误 400，密码正确 200
+  r = await callAuth({ action: "totp-disable", token, password: "wrong" });
+  assert.equal(r.status, 400);
+  r = await callAuth({ action: "totp-disable", token, password: "NewPass-2026" });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal((await callAuth({ action: "status" })).data.totp, false);
+});
+
+test("报告推送 Webhook：发送周报文字并校验站点配置", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "report-api", name: "报告测试", domains: "report.test", webhookUrl: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=report-key" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ errcode: 0, errmsg: "ok" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    r = await callAdmin({ action: "hook.report", site: "report-api", title: "报告测试 · 近 7 天周报", text: "浏览量：321\n访客：123" }, { token });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal(r.data.type, "wecom");
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /key=report-key/);
+    assert.match(calls[0].body.markdown.content, /近 7 天周报/);
+    assert.match(calls[0].body.markdown.content, /浏览量：321/);
+    r = await callAdmin({ action: "hook.report", site: "report-api", title: "x", text: "  " }, { token });
+    assert.equal(r.status, 400);
+    r = await callAdmin({ action: "hook.report", site: "no-such-site", title: "x", text: "y" }, { token });
+    assert.equal(r.status, 404);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  await callAdmin({ action: "sites.create", id: "report-api2", name: "无钩子", domains: "report2.test" }, { token });
+  r = await callAdmin({ action: "hook.report", site: "report-api2", title: "x", text: "y" }, { token });
+  assert.equal(r.status, 400);
+  await callAdmin({ action: "sites.delete", id: "report-api" }, { token });
+  await callAdmin({ action: "sites.delete", id: "report-api2" }, { token });
 });
