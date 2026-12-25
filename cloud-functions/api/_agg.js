@@ -1,4 +1,4 @@
-import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, DEFAULT_TZ } from "./_core.js";
+import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, DEFAULT_TZ } from "./_core.js";
 
 /* 观潮 · 聚合与读取：事件（ev/…）→ 小时/日聚合（hour/agg/…）→ 接口返回 */
 
@@ -53,6 +53,7 @@ const MAP_LIMITS = {
   campaigns: 40,
   langs: 30,
   screens: 12,
+  channels: 12,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -82,12 +83,15 @@ export function emptyAgg(siteId, date, scope, hour) {
     campaigns: {},
     langs: {},
     screens: {},
+    channels: {},
     titles: {},
     durHist: [0, 0, 0, 0, 0],
     depthHist: [0, 0, 0, 0, 0],
     jpages: [],
     jevents: [],
     journeys: [],
+    jrefList: [],
+    jrefIdx: [],
     journeySkipped: 0,
     // 内容阅读（k:"g"）：滚动深度与可见阅读时长
     engN: 0,
@@ -186,6 +190,16 @@ function trimAgg(agg) {
   agg.jpages = Array.isArray(agg.jpages) ? agg.jpages.slice(0, JOURNEY_TOKENS_MAX) : [];
   agg.jevents = Array.isArray(agg.jevents) ? agg.jevents.slice(0, JOURNEY_EVENTS_MAX) : [];
   agg.journeys = Array.isArray(agg.journeys) ? agg.journeys.slice(0, JOURNEY_MERGED_CAP) : [];
+  // 会话入口来源：jrefList 为去重后的来源列表，jrefIdx 与 journeys 一一对应（旧聚合没有这两个字段时置空）
+  agg.jrefList = Array.isArray(agg.jrefList) ? agg.jrefList.filter((x) => typeof x === "string" && x).slice(0, 160) : [];
+  if (Array.isArray(agg.jrefIdx) && agg.jrefIdx.length >= agg.journeys.length) {
+    agg.jrefIdx = agg.journeys.map((_, i) => {
+      const v = Number(agg.jrefIdx[i]);
+      return Number.isInteger(v) && v >= 0 && v < agg.jrefList.length ? v : -1;
+    });
+  } else {
+    agg.jrefIdx = [];
+  }
   agg.journeySkipped = Math.max(0, Math.round(agg.journeySkipped || 0));
   agg.engN = Math.max(0, Math.round(agg.engN || 0));
   agg.engSum = Math.max(0, Number(agg.engSum) || 0);
@@ -229,9 +243,11 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     agg.durHist[bucketIndex(sec, DUR_BOUNDS)] += 1;
     agg.depthHist[bucketIndex(s.n, DEPTH_BOUNDS)] += 1;
     inc(agg.exits, s.exitPath);
+    // 流量渠道按「访问」的入口来源归类（站内后续页面浏览不重复计入渠道）
+    inc(agg.channels, channelOf(s.ref, s.campaign));
   };
   const begin = (vid, ev, p) => {
-    const s = { start: ev.t, last: ev.t, n: 1, exitPath: p, seq: [p] };
+    const s = { start: ev.t, last: ev.t, n: 1, exitPath: p, seq: [p], ref: ev.r || "direct", campaign: ev.u || "" };
     open.set(vid, s);
     sessions.push(s);
     inc(agg.entries, p);
@@ -340,6 +356,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
   // 会话步骤编码：页面 → 数字索引（如 "0"），事件 → "e" + 索引；按会话建立顺序最多保留 JOURNEY_CAP 个
   const pageIdx = new Map();
   const eventIdx = new Map();
+  const refIdx = new Map();
   for (const s of sessions) {
     if (agg.journeys.length >= JOURNEY_CAP) break;
     const tokens = [];
@@ -365,7 +382,21 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
         tokens.push(String(idx));
       }
     }
-    if (tokens.length) agg.journeys.push(tokens.join(","));
+    if (!tokens.length) continue;
+    agg.journeys.push(tokens.join(","));
+    // 记录这个会话的入口来源（与 journeys 同下标），用于转化来源归因
+    const rv = s.ref || "direct";
+    let ri = refIdx.get(rv);
+    if (ri === undefined) {
+      if (agg.jrefList.length < 160) {
+        ri = agg.jrefList.length;
+        agg.jrefList.push(rv);
+        refIdx.set(rv, ri);
+      } else {
+        ri = -1;
+      }
+    }
+    agg.jrefIdx.push(ri);
   }
   agg.journeySkipped = Math.max(0, sessions.length - agg.journeys.length);
 
@@ -388,6 +419,7 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
   let overflow = 0;
   const pageOut = new Map();
   const eventOut = new Map();
+  const refOut = new Map();
   let jSeen = 0;
   let jSkip = 0;
   let seed = 20261225;
@@ -465,7 +497,24 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
       }
       eTo.push(oi);
     }
-    for (const raw of a.journeys) {
+    // 会话入口来源索引改写到合并后的来源表（旧聚合没有 jref 字段时全部记为 -1）
+    const rFrom = Array.isArray(a.jrefList) ? a.jrefList : [];
+    const rTo = [];
+    for (const ref of rFrom) {
+      let oi = refOut.get(ref);
+      if (oi === undefined) {
+        if (out.jrefList.length >= 160) oi = -1;
+        else {
+          oi = out.jrefList.length;
+          out.jrefList.push(ref);
+          refOut.set(ref, oi);
+        }
+      }
+      rTo.push(oi);
+    }
+    const rIdxFrom = Array.isArray(a.jrefIdx) ? a.jrefIdx : [];
+    for (let ji = 0; ji < a.journeys.length; ji++) {
+      const raw = a.journeys[ji];
       if (typeof raw !== "string" || !raw) continue;
       const next = [];
       for (const tk of raw.split(",")) {
@@ -480,12 +529,19 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
       }
       if (!next.length) continue;
       const s = next.join(",");
+      const srcRef = Number(rIdxFrom[ji]);
+      const ri = Number.isInteger(srcRef) && srcRef >= 0 && srcRef < rTo.length ? rTo[srcRef] : -1;
       jSeen += 1;
-      if (out.journeys.length < JOURNEY_MERGED_CAP) out.journeys.push(s);
-      else {
+      if (out.journeys.length < JOURNEY_MERGED_CAP) {
+        out.journeys.push(s);
+        out.jrefIdx.push(ri);
+      } else {
         // 长周期跨日均匀抽样，避免只保留最早几天
         const pick = rand() % jSeen;
-        if (pick < JOURNEY_MERGED_CAP) out.journeys[pick] = s;
+        if (pick < JOURNEY_MERGED_CAP) {
+          out.journeys[pick] = s;
+          out.jrefIdx[pick] = ri;
+        }
       }
     }
   }
@@ -514,6 +570,63 @@ export function funnelCounts(agg, steps) {
     for (let i = 0; i < k; i++) counts[i] += 1;
   }
   return counts;
+}
+
+/** 把漏斗步骤映射为会话步骤 token；有步骤在会话序列里没出现时返回 null */
+function funnelTokens(agg, steps) {
+  const pageIndex = new Map();
+  (agg.jpages || []).forEach((p, i) => pageIndex.set(p, String(i)));
+  const eventIndex = new Map();
+  (agg.jevents || []).forEach((e, i) => eventIndex.set(e, "e" + i));
+  const want = steps.map((step) => (step[0] === "/" ? pageIndex.get(step) : eventIndex.get(step)) || null);
+  return want.some((w) => w === null) ? null : want;
+}
+
+function countRefsBySessions(agg, match, limit) {
+  const refs = Array.isArray(agg.jrefList) ? agg.jrefList : [];
+  const idx = Array.isArray(agg.jrefIdx) ? agg.jrefIdx : [];
+  const map = new Map();
+  let total = 0;
+  for (let j = 0; j < agg.journeys.length; j++) {
+    const raw = agg.journeys[j];
+    if (typeof raw !== "string" || !raw) continue;
+    if (!match(raw.split(","))) continue;
+    total += 1;
+    const ri = idx[j];
+    const ref = Number.isInteger(ri) && ri >= 0 && typeof refs[ri] === "string" ? refs[ri] : "";
+    if (!ref) continue;
+    map.set(ref, (map.get(ref) || 0) + 1);
+  }
+  const arr = Array.from(map.entries());
+  arr.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return { total, refs: arr.slice(0, limit) };
+}
+
+/** 完成整个漏斗的会话按入口来源计数（只统计带来源记录的会话） */
+export function funnelSources(agg, steps, limit = 6) {
+  if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length || !Array.isArray(steps) || steps.length < 2) return { total: 0, refs: [] };
+  const want = funnelTokens(agg, steps);
+  if (!want) return { total: 0, refs: [] };
+  return countRefsBySessions(agg, (tokens) => {
+    let k = 0;
+    for (const token of tokens) if (k < want.length && token === want[k]) k += 1;
+    return k >= want.length;
+  }, limit);
+}
+
+/** 包含某个转化目标（页面或事件）的会话按入口来源计数 */
+export function goalSources(agg, goal, limit = 6) {
+  if (!agg || !goal || !Array.isArray(agg.journeys) || !agg.journeys.length) return { total: 0, refs: [] };
+  let token = null;
+  if (goal[0] === "/") {
+    const i = (agg.jpages || []).indexOf(goal);
+    if (i >= 0) token = String(i);
+  } else {
+    const i = (agg.jevents || []).indexOf(goal);
+    if (i >= 0) token = "e" + i;
+  }
+  if (token === null) return { total: 0, refs: [] };
+  return countRefsBySessions(agg, (tokens) => tokens.includes(token), limit);
 }
 
 /** 合并聚合上的常见路径：只看页面步骤，返回 [[页面数组, 次数], ...]（单页会话不算路径） */
@@ -620,6 +733,17 @@ export function buildRetention(aggByDate, today, weeks = RETENTION_WEEKS) {
 
 function pad2(n) {
   return String(n).padStart(2, "0");
+}
+
+/** 站点时区下的当前分钟（0–59）；只用于判断近 30 分钟窗口是否跨小时 */
+function minuteInTz(ts, tz) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: tz, minute: "2-digit" }).formatToParts(new Date(ts));
+    const m = parts.find((p) => p.type === "minute");
+    return m ? Number(m.value) : new Date(ts).getUTCMinutes();
+  } catch (err) {
+    return new Date(ts).getUTCMinutes();
+  }
 }
 
 export function rawHourPrefix(siteId, date, hour) {
@@ -834,7 +958,10 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
   const curKeys = rawByHour.get(curHour) || [];
   const eventsP = curKeys.length ? fetchEvents(db, curKeys).catch(() => []) : Promise.resolve([]);
   const recentP = recentVisits(db, rawKeys).catch(() => []);
-  const [pastAggs, events, recent] = await Promise.all([Promise.all(tasks), eventsP, recentP]);
+  // 近 30 分钟窗口跨到上一个小时时，再读上一个小时的原始明细（当天明细在日结算前都还在）
+  const prevHourKeys = curHour > 0 && minuteInTz(now, tz) < 30 ? (rawByHour.get(curHour - 1) || []) : [];
+  const prevEventsP = prevHourKeys.length ? fetchEvents(db, prevHourKeys).catch(() => []) : Promise.resolve([]);
+  const [pastAggs, events, recent, prevEvents] = await Promise.all([Promise.all(tasks), eventsP, recentP, prevEventsP]);
   for (const a2 of pastAggs) if (a2) past.push(a2);
   const partials = past;
   if (events.length) {
@@ -854,7 +981,26 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
     pv5 += 1;
     if (ev.v) seen5.add(ev.v);
   }
-  const value = { agg, realtime: { pv: pv5, uv: seen5.size }, recent };
+  // 近 30 分钟：按分钟分桶的浏览量与访客数，以及窗口内浏览最多的页面
+  const nowMinute = Math.floor(now / 60000) * 60000;
+  const minutes = [];
+  for (let i = 29; i >= 0; i--) minutes.push({ t: nowMinute - i * 60000, pv: 0, uv: 0 });
+  const minSeen = minutes.map(() => new Set());
+  const pageCount = new Map();
+  const winStart = nowMinute - 29 * 60000;
+  const winEnd = nowMinute + 60000;
+  for (const ev of prevEvents.concat(events)) {
+    if (!ev || ev.k !== "p" || ev.t < winStart || ev.t >= winEnd) continue;
+    const idx = Math.floor((ev.t - winStart) / 60000);
+    if (idx < 0 || idx >= 30) continue;
+    minutes[idx].pv += 1;
+    if (ev.v) minSeen[idx].add(ev.v);
+    const p = ev.p || "/";
+    pageCount.set(p, (pageCount.get(p) || 0) + 1);
+  }
+  for (let i = 0; i < 30; i++) minutes[i].uv = minSeen[i].size;
+  const livePages = Array.from(pageCount.entries()).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 6);
+  const value = { agg, realtime: { pv: pv5, uv: seen5.size, minutes, pages: livePages }, recent };
   liveCache.set(ck, { at: now, value });
   return value;
 }
@@ -942,6 +1088,7 @@ function rangeShape(agg) {
     exits: pairs(agg.exits, 20),
     refs: pairs(agg.refs, 30),
     campaigns: pairs(agg.campaigns, 20),
+    channels: pairs(agg.channels, 8),
     devices: pairs(agg.devices, 6),
     browsers: pairs(agg.browsers, 12),
     os: pairs(agg.os, 12),
@@ -1057,6 +1204,18 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
 
   const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev", journeys: false });
 
+  // 上一周期逐日序列（与当前周期按天对齐），用于趋势图「对比上期」
+  const prevSeries = [];
+  for (let i = 0; i < days; i++) {
+    const a = prevAggs[days - 1 - i];
+    prevSeries.push({
+      d: shiftDate(startDate, -(days - i)),
+      pv: a ? a.pv : 0,
+      uv: a ? uvOf(a) : 0,
+      sessions: a ? a.sessions : 0,
+    });
+  }
+
   // 新访客 / 回访访客：当前周期出现 2 天及以上，或上一周期也出现过，计为回访
   const prevSeen = new Set();
   for (const a of prevAggs) {
@@ -1074,21 +1233,27 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   rangeOut.returningUv = returningUv;
   rangeOut.newUv = Math.max(0, rangeOut.uv - returningUv);
 
-  // 轻量目标：事件名或页面路径的转化次数与转化率（转化次数 ÷ 访问次数）
-  const goal = site.goal || "";
-  if (goal) {
-    const countGoal = (agg) => {
+  // 转化目标（最多 5 个，兼容旧的单个 goal）：事件名或页面路径的转化次数与转化率（转化次数 ÷ 访问次数）
+  const goals = (Array.isArray(site.goals) && site.goals.length ? site.goals : (site.goal ? [site.goal] : [])).slice(0, 5);
+  if (goals.length) {
+    const countGoal = (agg, name) => {
       if (!agg) return 0;
-      if (goal[0] === "/") return (agg.pages && agg.pages[goal]) || 0;
-      return (agg.events && agg.events[goal]) || 0;
+      if (name[0] === "/") return (agg.pages && agg.pages[name]) || 0;
+      return (agg.events && agg.events[name]) || 0;
     };
-    const conversions = countGoal(range);
-    rangeOut.goal = {
-      name: goal,
-      conversions,
-      rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
-      prevConversions: countGoal(prevAgg),
-    };
+    rangeOut.goals = goals.map((name) => {
+      const conversions = countGoal(range, name);
+      const src = goalSources(range, name, 6);
+      return {
+        name,
+        conversions,
+        rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
+        prevConversions: countGoal(prevAgg, name),
+        sources: src.refs,
+        sourceTotal: src.total,
+      };
+    });
+    rangeOut.goal = rangeOut.goals[0];
   }
 
   // 活跃热力图：周一至周日 × 24 小时（来自各日聚合的 hours）
@@ -1134,6 +1299,10 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       prevCompleted,
       sampled,
     };
+    // 完成漏斗的会话按入口来源归因
+    const fs = funnelSources(range, funnelSteps, 6);
+    rangeOut.funnel.sources = fs.refs;
+    rangeOut.funnel.sourceTotal = fs.total;
   }
 
   // 页面流向（相邻页面步骤）与每周留存表（仅近 30 / 90 天窗口足够 8 周）
@@ -1158,6 +1327,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     from: startDate,
     to: endDate,
     series,
+    prevSeries,
     range: rangeOut,
     prev: {
       pv: prevAgg.pv,

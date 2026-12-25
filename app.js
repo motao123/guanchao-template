@@ -18,6 +18,7 @@
     siteDays: 7,
     siteFrom: "",
     siteTo: "",
+    cmpOn: localStorage.getItem("gc_cmp") === "1",
     siteId: "",
     siteReadOnly: false,
     shareToken: "",
@@ -144,6 +145,8 @@
     }
     return c || "未知";
   }
+  const CHANNEL_NAMES = { direct: "直接访问", search: "搜索引擎", social: "社交媒体", paid: "付费推广", email: "邮件营销", referral: "外部链接" };
+  function channelName(code) { return CHANNEL_NAMES[code] || code || "其他"; }
   const COUNTRY_NAMES = {
     CN: "中国", HK: "中国香港", MO: "中国澳门", TW: "中国台湾", US: "美国", JP: "日本", SG: "新加坡", GB: "英国",
     DE: "德国", CA: "加拿大", AU: "澳大利亚", KR: "韩国", FR: "法国", RU: "俄罗斯", IN: "印度", MY: "马来西亚",
@@ -887,7 +890,9 @@
     let pageTabs = [];
     let sourceTabs = [];
     let funnelEditSteps = [];
+    let goalEditSteps = [];
     let journeyTabs = [];
+    let outboundTabs = [];
 
     const sharedView = readOnly && state.shareToken;
     const banner = readOnly
@@ -928,7 +933,7 @@
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
             <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            ${singleDay ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span></div>`}
+            ${singleDay ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span><span class="cmp-legend"${state.cmpOn ? "" : " hidden"}><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"${state.cmpOn ? "" : " hidden"}><i class="uv prev"></i>上期访客</span><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>`}
           </div>
           <div class="chart-wrap" id="trendChart"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
@@ -945,6 +950,7 @@
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
+        { key: "channels", label: "渠道归类", sub: "按访问次数 · 按入口来源与 utm 媒介自动归类", list: r.channels || [], total: r.sessions, nameFn: channelName, cls: "bars-sea", empty: '还没有渠道数据<div class="empty-tip">来源会按搜索引擎 / 社交媒体 / 付费推广 / 邮件营销等自动归类</div>' },
         { key: "campaigns", label: "推广渠道", sub: "带 utm 参数的访问 · 按浏览量", list: r.campaigns || [], total: r.pv, empty: '还没有推广渠道数据<div class="empty-tip">在链接后加 <span class="ic">utm_source=wechat</span> 等参数，访问会自动归类到这里</div>' },
       ];
       const miniTabsHtml = (label, tabs) => `<div class="mini-tabs" role="tablist" aria-label="${label}">
@@ -985,6 +991,25 @@
         const knownTotal = countries.reduce((a, b) => a + b[1], 0);
         row4.push(card("地区", "按访客所在国家或地区", `<div class="card-body">${rankList(countries, { total: knownTotal, limit: 6, nameFn: countryName, cls: "bars-sea" })}</div>`));
       }
+      // 外链点击与文件下载从自动事件里拆出来单独展示
+      const outboundEvents = Array.isArray(r.events) ? r.events : [];
+      const outboundList = outboundEvents.filter(([k]) => k.indexOf("外链 · ") === 0).map(([k, v]) => [k.slice(5), v]);
+      const downloadList = outboundEvents.filter(([k]) => k.indexOf("下载 · ") === 0).map(([k, v]) => [k.slice(5), v]);
+      if (outboundList.length || downloadList.length) {
+        const outTotal = outboundList.reduce((a, b) => a + b[1], 0);
+        const dlTotal = downloadList.reduce((a, b) => a + b[1], 0);
+        outboundTabs = [
+          { key: "out", label: "外链点击", sub: "点击站外链接 · 按次数", list: outboundList, total: outTotal, empty: "还没有外链点击" },
+          { key: "dl", label: "文件下载", sub: "下载常见文件类型 · 按次数", list: downloadList, total: dlTotal, empty: "还没有文件下载" },
+        ];
+        row4.push(`<div class="card" id="outboundCard">
+            <div class="card-head">
+              <div><h2 class="card-title">外链与下载</h2><p class="card-sub" id="outboundSub">${outboundTabs[0].sub}</p></div>
+              ${miniTabsHtml("外链与下载", outboundTabs)}
+            </div>
+            <div class="card-body" id="outboundBody">${rankList(outboundTabs[0].list, { total: outboundTabs[0].total, limit: 6, cls: "bars-coral", empty: outboundTabs[0].empty }).replace(/<em>[^<]*<\/em>/g, "")}</div>
+          </div>`);
+      }
       if (r.events && r.events.length) {
         const evTotal = r.events.reduce((a, b) => a + b[1], 0);
         row4.push(card("自定义事件", "由 guanchao.track 记录", `<div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
@@ -997,16 +1022,82 @@
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
       const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
-      const goal = r.goal || null;
-      const goalItem = goal
-        ? `<div class="insight-item"><small>目标转化</small><b>${fmt(goal.conversions)}</b><span title="${esc(goal.name)}">${esc(goal.name)} · 转化率 ${(goal.rate || 0).toFixed(1)}%${goal.prevConversions ? ` · 上期 ${fmt(goal.prevConversions)}` : ""}</span></div>`
-        : "";
-      const insight = `<div class="card insight-card${goal ? " cols-4" : ""}" aria-label="访客结构">
+      const canEdit = !!state.token && !readOnly;
+      const insight = `<div class="card insight-card" aria-label="访客结构">
           <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
           <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${singleDay ? (isCustom ? "前一天也来过" : "昨天也来过") : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
           <div class="insight-item"><small>访问深度</small><b>${depth ? depth.toFixed(1) : "0"}<i>页/次</i></b><span>浏览量 ÷ 访问次数</span></div>
-          ${goalItem}
         </div>`;
+
+      /* ---------- 转化目标（最多 5 个）与转化来源 ---------- */
+      const goalsList = Array.isArray(r.goals) ? r.goals : (r.goal ? [r.goal] : []);
+      const configuredGoals = Array.isArray(s.goals) && s.goals.length ? s.goals : (s.goal ? [s.goal] : []);
+      goalEditSteps = goalsList.length ? goalsList.map((g) => g.name) : configuredGoals;
+      let goalBody = "";
+      if (goalsList.length) {
+        goalBody = `<div class="goal-grid">${goalsList.map((g) => {
+          const isPage = g.name[0] === "/";
+          const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
+          const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
+          const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
+          return `<div class="goal-item">
+              <div class="goal-top"><em class="fn-tag${isPage ? "" : " is-event"}">${isPage ? "页面" : "事件"}</em><span class="goal-name" title="${esc(g.name)}">${esc(pageName(g.name))}</span></div>
+              <div class="goal-num"><b>${fmt(g.conversions)}</b><i>次</i><em>转化率 ${(g.rate || 0).toFixed(1)}%</em></div>
+              <div class="goal-meta">${prevTxt}${srcTxt ? ` · ${esc(srcTxt)}` : ""}</div>
+            </div>`;
+        }).join("")}</div>`;
+      } else if (configuredGoals.length) {
+        goalBody = `<div class="fn-empty">
+            <p>当前周期内还没有命中转化目标的页面浏览或事件。设置后需要新的访问才会出现数据。</p>
+            ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-goal-edit>${icon("edit")}<span>管理目标</span></button>` : ""}
+          </div>`;
+      } else {
+        goalBody = `<div class="fn-empty">
+            <p>设置最多 5 个转化目标（页面路径或自定义事件），看板会显示每个目标的转化次数、转化率与主要来源。</p>
+            ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-goal-edit>${icon("plus")}<span>设置转化目标</span></button>` : `<span class="fn-hint">站长还没有设置转化目标</span>`}
+          </div>`;
+      }
+      const goalCard = (goalsList.length || configuredGoals.length || canEdit) ? `<div class="card goal-card" id="goalCard">
+          <div class="card-head">
+            <div><h2 class="card-title">转化目标</h2><p class="card-sub">${goalsList.length ? `共 ${goalsList.length} 个目标 · 转化率 = 转化次数 ÷ 访问次数 · 来源按完成会话数` : "设置事件名或页面路径，跟踪关键动作"}</p></div>
+            ${canEdit && (goalsList.length || configuredGoals.length) ? `<button class="btn btn-ghost btn-sm" type="button" data-goal-edit>${icon("edit")}<span>管理目标</span></button>` : ""}
+          </div>
+          <div class="card-body">${goalBody}</div>
+        </div>` : "";
+
+      /* ---------- 实时动态（近 30 分钟每分钟 + 正在浏览的页面） ---------- */
+      const rt = data.realtime || {};
+      const liveMins = Array.isArray(rt.minutes) ? rt.minutes : [];
+      let liveCard = "";
+      if (liveNow && liveMins.length) {
+        const maxPv = Math.max(1, ...liveMins.map((m) => Number(m.pv) || 0));
+        const sumPv = liveMins.reduce((a, m) => a + (Number(m.pv) || 0), 0);
+        const hm = (t) => { const d = new Date(t); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
+        const bars = liveMins.map((m) => {
+          const pv = Number(m.pv) || 0;
+          const h = pv ? Math.max(8, Math.round((pv / maxPv) * 100)) : 3;
+          return `<i class="${pv ? "" : "is-zero"}" style="height:${h}%" title="${hm(m.t)} · ${pv} 次浏览 · ${Number(m.uv) || 0} 位访客"></i>`;
+        }).join("");
+        const livePages = Array.isArray(rt.pages) ? rt.pages : [];
+        const pageHtml = livePages.length
+          ? livePages.map(([p, n]) => `<div class="live-page"><span title="${esc(p)}">${esc(pageName(p))}</span><b>${fmt(n)}</b></div>`).join("")
+          : `<div class="empty-mini">近 30 分钟还没有页面浏览</div>`;
+        liveCard = `<div class="card live-card" id="liveCard">
+            <div class="card-head">
+              <div><h2 class="card-title">实时动态</h2><p class="card-sub">最近 5 分钟 ${fmt(rt.pv || 0)} 次浏览 · ${fmt(rt.uv || 0)} 位访客 · 近 30 分钟共 ${fmt(sumPv)} 次</p></div>
+              <span class="recent-live"><i></i>实时</span>
+            </div>
+            <div class="card-body">
+              <div class="live-grid">
+                <div class="live-chart-wrap">
+                  <div class="live-bars" role="img" aria-label="近 30 分钟每分钟浏览量">${bars}</div>
+                  <div class="live-axis"><span>${hm(liveMins[0].t)}</span><span>每分钟浏览量</span><span>${hm(liveMins[liveMins.length - 1].t)}</span></div>
+                </div>
+                <div class="live-pages"><h4>正在浏览的页面</h4>${pageHtml}</div>
+              </div>
+            </div>
+          </div>`;
+      }
       const recentRows = recent.map((v) => {
         const dt = new Date(v.t);
         const time = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
@@ -1022,7 +1113,6 @@
         </div>`;
 
       /* ---------- 转化漏斗 / 常见路径 ---------- */
-      const canEdit = !!state.token && !readOnly;
       const funnel = r.funnel && Array.isArray(r.funnel.steps) ? r.funnel : null;
       const configuredFunnel = Array.isArray(s.funnel) && s.funnel.length >= 2 ? s.funnel : null;
       funnelEditSteps = funnel ? funnel.steps.map((x) => x.step) : (configuredFunnel || []);
@@ -1050,6 +1140,7 @@
             <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
             ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
           </div>
+          ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
           ${funnel.sampled ? `<p class="fn-note">访问量较大时，按每日最多 4000 次访问的步骤序列统计，结果为样本估算。</p>` : ""}`;
       } else if (configuredFunnel) {
         funnelBody = `<div class="fn-empty">
@@ -1215,7 +1306,7 @@
       const alertHtml = alerts.length
         ? `<div class="alert-strip" role="status">${alerts.map((a) => `<div class="alert-item ${a.level}">${icon("shield")}<span>${esc(a.text)}</span></div>`).join("")}</div>`
         : "";
-      body = `${alertHtml}${kpis}${insight}
+      body = `${alertHtml}${kpis}${insight}${goalCard}${liveCard}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
@@ -1247,7 +1338,7 @@
           </div>
           <button class="icon-btn bordered${isCustom ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom ? `自定义区间：${periodLabel}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
           ${state.token && !readOnly ? `<button class="icon-btn bordered" id="utmBtn" type="button" title="推广链接生成" aria-label="推广链接生成">${icon("tag")}</button>` : ""}
-          <button class="icon-btn bordered" id="weeklyBtn" type="button" title="近 7 天周报" aria-label="近 7 天周报">${icon("calendar")}</button>
+          <button class="icon-btn bordered" id="weeklyBtn" type="button" title="周报与月报" aria-label="周报与月报">${icon("calendar")}</button>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
           <button class="icon-btn bordered" id="exportBtn" type="button" title="导出 CSV" aria-label="导出 CSV">${icon("download")}</button>
         </div>
@@ -1308,6 +1399,30 @@
     $$("#funnelCard [data-funnel-edit]").forEach((btn) => {
       btn.addEventListener("click", () => openFunnelModal(s, funnelEditSteps, data));
     });
+    $$("#goalCard [data-goal-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => openGoalsModal(s, goalEditSteps, data));
+    });
+    const cmpBtn = $("#cmpBtn");
+    if (cmpBtn) {
+      cmpBtn.addEventListener("click", () => {
+        state.cmpOn = !state.cmpOn;
+        try { localStorage.setItem("gc_cmp", state.cmpOn ? "1" : "0"); } catch (err) { /* ignore */ }
+        cmpBtn.classList.toggle("active", state.cmpOn);
+        cmpBtn.setAttribute("aria-pressed", state.cmpOn ? "true" : "false");
+        $$(".cmp-legend").forEach((el) => { el.hidden = !state.cmpOn; });
+        repaintCharts();
+      });
+    }
+    if (outboundTabs.length) {
+      bindMiniTabs("#outboundCard", outboundTabs, (key) => {
+        const t = outboundTabs.find((x) => x.key === key);
+        if (!t) return;
+        const sub = $("#outboundSub");
+        if (sub) sub.textContent = t.sub;
+        const ob = $("#outboundBody");
+        if (ob) ob.innerHTML = rankList(t.list, { total: t.total, limit: 6, cls: "bars-coral", empty: t.empty }).replace(/<em>[^<]*<\/em>/g, "");
+      });
+    }
     bindMiniTabs("#journeysCard", journeyTabs, (key) => {
       const t = journeyTabs.find((x) => x.key === key);
       if (!t) return;
@@ -1340,6 +1455,8 @@
     const days = data.days;
     if (days === 1) { renderHours(el, data.range.hours || [], data); return; }
     const series = data.series || [];
+    const prevSeries = Array.isArray(data.prevSeries) && data.prevSeries.length === series.length ? data.prevSeries : null;
+    const cmp = !!(state.cmpOn && prevSeries);
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
@@ -1347,7 +1464,7 @@
     const pad = { l: 36, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
-    const maxV = Math.max(1, ...series.map((d) => Math.max(d.pv, d.uv)));
+    const maxV = Math.max(1, ...series.map((d) => Math.max(d.pv, d.uv)), ...(cmp ? prevSeries.map((d) => Math.max(d.pv, d.uv)) : []));
     const nice = niceMax(maxV, 4);
 
     const x = (i) => (series.length === 1 ? pad.l + iw / 2 : pad.l + (iw * i) / (series.length - 1));
@@ -1402,6 +1519,14 @@
       ? ptsPv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cAqua}" stroke-width="2"/>`).join("") +
         ptsUv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cCoral}" stroke-width="2"/>`).join("")
       : "";
+    // 对比上期：用虚线画上一周期同位置的浏览量 / 访客
+    let cmpPaths = "";
+    if (cmp) {
+      const prevPvLine = smoothPath(prevSeries.map((d, i) => ({ x: x(i), y: y(d.pv) })), 0.17);
+      const prevUvLine = smoothPath(prevSeries.map((d, i) => ({ x: x(i), y: y(d.uv) })), 0.17);
+      cmpPaths = `<path d="${prevPvLine}" fill="none" stroke="${cAqua}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>
+        <path d="${prevUvLine}" fill="none" stroke="${cCoral}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+    }
 
     el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图">
         <defs>
@@ -1416,6 +1541,7 @@
         <path d="${pvArea}" fill="url(#${uid})"/>
         <path d="${pvLine}" fill="none" stroke="${cAqua}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="${uvLine}" fill="none" stroke="${cCoral}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        ${cmpPaths}
         ${dots}
         <line id="hoverLine" x1="0" y1="${pad.t}" x2="0" y2="${pad.t + ih}" stroke="${cInk3}" stroke-width="1" stroke-dasharray="4 4" visibility="hidden"/>
         <circle id="hoverPv" r="4.5" fill="${cAqua}" stroke="${cSurface}" stroke-width="2" visibility="hidden"/>
@@ -1450,6 +1576,7 @@
         <div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
         <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
         <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>
+        ${cmp ? `<div class="row prev"><span>上期浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>上期访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>` : ""}
         ${noteMap.has(p.d) ? `<div class="row note"><span>标注</span><em>${esc(noteMap.get(p.d))}</em></div>` : ""}`;
       tip.classList.add("show");
       const tw = tip.offsetWidth || 140;
@@ -1856,6 +1983,7 @@
     const retentionOpts = [[0, "永久保留"], [90, "90 天"], [180, "180 天"], [365, "365 天"], [730, "730 天"], [1825, "1825 天（5 年）"]];
     if (retention && !retentionOpts.some(([d]) => d === retention)) retentionOpts.push([retention, retention + " 天"]);
     const corsText = site && Array.isArray(site.cors) ? site.cors.join("\n") : "";
+    const goalsText = site && Array.isArray(site.goals) && site.goals.length ? site.goals.join("\n") : (site && site.goal ? site.goal : "");
     const notesText = site && Array.isArray(site.notes) ? site.notes.map((n) => `${n.d} = ${n.t}`).join("\n") : "";
     const hook = site && site.webhook ? site.webhook : null;
     const hookTypes = [["auto", "自动识别（按域名）"], ["wecom", "企业微信机器人"], ["feishu", "飞书机器人"], ["dingtalk", "钉钉机器人"], ["json", "通用 JSON Webhook"]];
@@ -1876,8 +2004,8 @@
           <span class="field-hint">每行一条，也可以用逗号分隔；<span class="ic">/admin</span> 会忽略 /admin 及其下的页面，支持 <span class="ic">*</span> 通配符。命中的访问不会记入统计。</span>
         </label>
         <label class="field"><span class="field-label">转化目标（可选）</span>
-          <input id="sfGoal" type="text" maxlength="40" placeholder="例如：复制代码 或 /signup" value="${esc(site && site.goal ? site.goal : "")}" spellcheck="false">
-          <span class="field-hint">填事件名（<span class="ic">guanchao.track</span> 记录的名称）或以 <span class="ic">/</span> 开头的页面路径；看板会显示转化次数与转化率（转化次数 ÷ 访问次数）。</span>
+          <textarea id="sfGoals" placeholder="复制代码&#10;/signup" spellcheck="false">${esc(goalsText)}</textarea>
+          <span class="field-hint">每行一个，最多 5 个：事件名（<span class="ic">guanchao.track</span> 记录的名称）或以 <span class="ic">/</span> 开头的页面路径；看板会显示每个目标的转化次数、转化率与主要来源。</span>
         </label>
         <label class="field"><span class="field-label">页面别名（可选）</span>
           <textarea id="sfLabels" placeholder="/pricing = 价格方案&#10;/download = 下载页" spellcheck="false">${esc(labelsText)}</textarea>
@@ -1965,7 +2093,7 @@
       const id = editing ? site.id : $("#sfId").value.trim().toLowerCase();
       const domains = $("#sfDomains").value.trim();
       const exclude = $("#sfExclude").value.trim();
-      const goal = $("#sfGoal").value.trim();
+      const goals = $("#sfGoals").value.trim();
       const labels = $("#sfLabels").value.trim();
       const retentionVal = Number($("#sfRetention").value) || 0;
       const cors = $("#sfCors").value.trim();
@@ -1982,7 +2110,7 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels, retention: retentionVal, cors, notes, webhookUrl, webhookType };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goals, labels, retention: retentionVal, cors, notes, webhookUrl, webhookType };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -2271,6 +2399,123 @@
     build();
   }
 
+  /* ================= 转化目标配置 ================= */
+
+  function openGoalsModal(site, goals, data) {
+    const current = Array.isArray(goals) ? goals.slice(0, 5) : [];
+    const r = (data && data.range) || {};
+    const labels = site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
+    const opts = [];
+    const seen = new Set();
+    const addOpt = (v) => { if (v && !seen.has(v)) { seen.add(v); opts.push(v); } };
+    current.forEach(addOpt);
+    (r.pages || []).forEach(([k]) => addOpt(k));
+    (r.events || []).forEach(([k]) => addOpt(k));
+    const datalist = `<datalist id="glList">${opts.map((v) => {
+      const nm = pageDisplayName(labels, titles, v);
+      const hint = nm && nm !== v ? nm : (v[0] === "/" ? "页面路径" : "自定义事件");
+      return `<option value="${esc(v)}">${esc(hint)}</option>`;
+    }).join("")}</datalist>`;
+    const rowHtml = (val, i) => `<div class="fn-field" data-gl-row>
+        <span class="fn-field-no">${i + 1}</span>
+        <input type="text" list="glList" maxlength="160" data-gl-input placeholder="${i === 0 ? "事件名或页面路径，例如 复制代码 或 /signup" : "再添加一个目标（可留空）"}" value="${esc(val || "")}" spellcheck="false" autocomplete="off">
+        <button class="icon-btn fn-del" type="button" data-gl-del title="删除这个目标" aria-label="删除这个目标">${icon("close")}</button>
+      </div>`;
+    const rowsInit = current.length ? current : [""];
+    openModal("设置转化目标", `<form class="modal-form fn-form" id="glForm" novalidate>
+        <p class="modal-note">最多 5 个目标：以 <span class="ic">/</span> 开头的是页面路径（按浏览量计数），其余按自定义事件名匹配（按事件次数计数）。转化率 = 转化次数 ÷ 访问次数；可手动输入，也可以从下拉建议里选。</p>
+        <div class="fn-fields" id="glFields">${rowsInit.map(rowHtml).join("")}</div>
+        <button class="btn btn-soft btn-sm fn-add" id="glAdd" type="button"${rowsInit.length >= 5 ? " disabled" : ""}>${icon("plus")}<span>添加目标</span></button>
+        ${datalist}
+        <p class="form-error" id="glError" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-soft" data-close="1">取消</button>
+          ${current.length ? `<button type="button" class="btn btn-ghost danger-text" id="glClear">清除目标</button>` : ""}
+          <button type="submit" class="btn btn-primary" id="glSave">保存目标</button>
+        </div>
+      </form>`);
+    const form = $("#glForm");
+    const fields = $("#glFields");
+    const errEl = $("#glError");
+    const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
+    const renumber = () => {
+      const rows = $$("[data-gl-row]", fields);
+      rows.forEach((row, i) => { const n = $(".fn-field-no", row); if (n) n.textContent = String(i + 1); });
+      const add = $("#glAdd");
+      if (add) add.disabled = rows.length >= 5;
+    };
+    if (fields) {
+      fields.addEventListener("click", (ev) => {
+        const del = ev.target.closest("[data-gl-del]");
+        if (!del) return;
+        const rows = $$("[data-gl-row]", fields);
+        if (rows.length <= 1) {
+          const inp = $("[data-gl-input]", rows[0]);
+          if (inp) inp.value = "";
+          return;
+        }
+        del.closest("[data-gl-row]").remove();
+        renumber();
+      });
+    }
+    const addBtn = $("#glAdd");
+    if (addBtn) {
+      addBtn.addEventListener("click", () => {
+        const rows = $$("[data-gl-row]", fields);
+        if (rows.length >= 5) return;
+        fields.insertAdjacentHTML("beforeend", rowHtml("", rows.length));
+        renumber();
+        const inputs = $$("[data-gl-input]", fields);
+        const last = inputs[inputs.length - 1];
+        if (last) last.focus();
+      });
+    }
+    const saveGoals = async (list, okMsg) => {
+      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, goals: list } });
+      state.sites = null;
+      if (res && res.site) {
+        site.goals = Array.isArray(res.site.goals) ? res.site.goals : [];
+        site.goal = res.site.goal || "";
+      }
+      closeModal();
+      toast(okMsg);
+      if (state.route.name === "site" && state.route.id === site.id) await refreshSite(site.id, state.siteReadOnly, { manual: true });
+    };
+    if (form) {
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (errEl) errEl.hidden = true;
+        const vals = $$("[data-gl-input]", fields).map((el) => el.value.trim()).filter(Boolean);
+        const uniq = Array.from(new Set(vals));
+        if (!uniq.length) return fail("至少填写 1 个转化目标（事件名或页面路径）。");
+        if (uniq.length > 5) return fail("最多设置 5 个转化目标。");
+        if (uniq.some((v) => v[0] !== "/" && v.length > 40)) return fail("事件名最多 40 个字。");
+        if (uniq.some((v) => v.length > 160)) return fail("页面路径太长了。");
+        const btn = $("#glSave");
+        if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+        try {
+          await saveGoals(uniq, "转化目标已保存");
+        } catch (err) {
+          if (btn) { btn.disabled = false; btn.textContent = "保存目标"; }
+          fail(err.message || "保存失败，请稍后再试。");
+        }
+      });
+    }
+    const clearBtn = $("#glClear");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", async () => {
+        clearBtn.disabled = true;
+        try {
+          await saveGoals([], "转化目标已清除");
+        } catch (err) {
+          clearBtn.disabled = false;
+          fail(err.message || "清除失败，请稍后再试。");
+        }
+      });
+    }
+  }
+
   /* ================= 转化漏斗配置 ================= */
 
   function openFunnelModal(site, steps, data) {
@@ -2442,10 +2687,13 @@
     return out.slice(0, 3);
   }
 
-  function buildWeeklyReport(site, data) {
+  function buildWeeklyReport(site, data, days) {
     const s = data.site || site || {};
     const r = data.range || {};
     const prev = data.prev || {};
+    const reportDays = Number(days) === 30 ? 30 : 7;
+    const reportLabel = reportDays === 30 ? "近 30 天月报" : "近 7 天周报";
+    const cmpLabel = reportDays === 30 ? "前 30 天" : "前 7 天";
     const labels = s.labels && typeof s.labels === "object" ? s.labels : {};
     const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
     const series = data.series || [];
@@ -2464,8 +2712,9 @@
       ["平均停留", plainDur(avgDur), prev.sessions && prevDur > 0 ? pctText(avgDur, prevDur) : ""],
       ["访客结构", `新 ${fmt(r.newUv || 0)} / 回访 ${fmt(r.returningUv || 0)}`, `访问深度 ${depth.toFixed(1)} 页/次`],
     ];
-    if (r.goal) {
-      metrics.push(["目标转化 · " + r.goal.name, fmt(r.goal.conversions || 0) + " 次", `转化率 ${(r.goal.rate || 0).toFixed(1)}%${r.goal.prevConversions ? ` · 上期 ${fmt(r.goal.prevConversions)} 次` : ""}`]);
+    const goals = Array.isArray(r.goals) && r.goals.length ? r.goals : (r.goal ? [r.goal] : []);
+    for (const g of goals) {
+      metrics.push(["目标转化 · " + g.name, fmt(g.conversions || 0) + " 次", `转化率 ${(g.rate || 0).toFixed(1)}%${g.prevConversions ? ` · 上期 ${fmt(g.prevConversions)} 次` : ""}`]);
     }
     if (r.funnel) {
       metrics.push(["转化漏斗", `完成 ${fmt(r.funnel.completed || 0)} 次`, `整体转化率 ${(r.funnel.rate || 0).toFixed(1)}%${r.funnel.prevCompleted ? ` · 上期 ${fmt(r.funnel.prevCompleted)} 次` : ""}`]);
@@ -2480,38 +2729,52 @@
     const blocks = [
       top("热门页面", r.pages, labelOf),
       top("来源", r.refs, prettySource),
+      top("渠道归类", r.channels, channelName),
       top("推广渠道", r.campaigns),
       top("自定义事件", r.events),
     ].filter((b) => b.html);
 
-    const lines = [`${s.name || s.id || ""} · 近 7 天周报（${period}）`, ""];
+    const lines = [`${s.name || s.id || ""} · ${reportLabel}（${period}）`, ""];
     for (const [k, v, sub] of metrics) lines.push(`${k}：${v}${sub ? `（${sub}）` : ""}`);
     for (const b of blocks) lines.push("", ...b.lines);
     const text = lines.join("\n");
     const html = `<div class="weekly">
-      <p class="weekly-sub">${esc(s.name || s.id || "")} · 统计区间 ${esc(period)}（对比前 7 天）</p>
+      <p class="weekly-sub">${esc(s.name || s.id || "")} · ${reportLabel} · 统计区间 ${esc(period)}（对比${cmpLabel}）</p>
       <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
       ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
       <div class="modal-actions weekly-actions">
         <button class="btn btn-soft" type="button" data-close="1">关闭</button>
-        <button class="btn btn-primary" type="button" data-copy="${esc(text)}">复制周报文字</button>
+        <button class="btn btn-primary" type="button" data-copy="${esc(text)}">复制${reportDays === 30 ? "月报" : "周报"}文字</button>
       </div>
     </div>`;
     return { html, text };
   }
 
-  async function openWeeklyReport(site) {
-    openModal(`${site.name || site.id} · 近 7 天周报`, `<div id="weeklyBox"><div class="empty-mini">生成周报中…</div></div>`);
+  async function openWeeklyReport(site, days) {
+    const d = Number(days) === 30 ? 30 : 7;
+    const label = d === 30 ? "近 30 天月报" : "近 7 天周报";
+    openModal(`${site.name || site.id} · ${label}`, `<div class="mini-tabs report-tabs" role="tablist" aria-label="报告周期">
+        <button type="button" role="tab" data-report-days="7" aria-selected="${d === 7}" class="${d === 7 ? "active" : ""}">近 7 天周报</button>
+        <button type="button" role="tab" data-report-days="30" aria-selected="${d === 30}" class="${d === 30 ? "active" : ""}">近 30 天月报</button>
+      </div>
+      <div id="weeklyBox"><div class="empty-mini">生成报告中…</div></div>`);
+    $$("#modalBody [data-report-days]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const nd = Number(b.getAttribute("data-report-days")) === 30 ? 30 : 7;
+        if (nd === d) return;
+        openWeeklyReport(site, nd);
+      });
+    });
     try {
       const demo = typeof isDemoRole === "function" && isDemoRole();
       const shareArg = state.siteReadOnly && !state.token ? state.shareToken : "";
       const opts = state.token && (!state.siteReadOnly || demo) ? { token: state.token } : {};
-      const data = await api(statsUrl(site.id, 7, true, shareArg), opts);
+      const data = await api(statsUrl(site.id, d, true, shareArg), opts);
       const box = $("#weeklyBox");
-      if (box) box.innerHTML = buildWeeklyReport(site, data).html;
+      if (box) box.innerHTML = buildWeeklyReport(site, data, d).html;
     } catch (err) {
       const box = $("#weeklyBox");
-      if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "周报生成失败，请稍后再试。")}</p>`;
+      if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "报告生成失败，请稍后再试。")}</p>`;
     }
   }
 
@@ -2591,7 +2854,9 @@
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
               <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗</span></li>
               <li>${icon("check")}<span>看板右上角可以选自定义日期区间、生成带 utm 参数的推广链接；总览页有跨站点趋势与站点排行</span></li>
-              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能、慢页面与每周留存</span></li>
+              <li>${icon("check")}<span>看板顶部有实时动态（近 30 分钟每分钟浏览与正在浏览的页面）；访问趋势可开启「对比上期」</span></li>
+              <li>${icon("check")}<span>来源卡片支持按搜索引擎 / 社交媒体 / 付费推广等渠道归类；可设置最多 5 个转化目标并查看完成来源</span></li>
+              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能、慢页面与回访留存</span></li>
               <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
@@ -2725,7 +2990,22 @@
     const rows = [];
     rows.push(["观潮流量报表"]);
     rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.from && data.to ? `${data.from} ~ ${data.to}（${data.days} 天）` : data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
-    if (r.goal) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
+    if (r.goal && !Array.isArray(r.goals)) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
+    const labelOf = (k) => {
+      const alias = s.labels && s.labels[k];
+      const title = r.titles && r.titles[k];
+      if (alias) return alias + "（" + k + "）";
+      if (title && title !== k) return title + "（" + k + "）";
+      return k;
+    };
+    const csvGoals = Array.isArray(r.goals) && r.goals.length ? r.goals : (r.goal ? [r.goal] : []);
+    if (csvGoals.length) {
+      rows.push(["转化目标", "转化次数", "转化率", "上期次数", "主要来源"]);
+      for (const g of csvGoals) {
+        const src = Array.isArray(g.sources) && g.sources.length ? g.sources.map(([ref, n]) => `${prettySource(ref)} ${n}`).join("；") : "";
+        rows.push([labelOf(g.name), g.conversions, (g.rate || 0).toFixed(1) + "%", g.prevConversions || 0, src]);
+      }
+    }
     rows.push([]);
     rows.push(["日期", "浏览量", "访客数", "访问次数"]);
     for (const d of data.series || []) rows.push([d.d, d.pv, d.uv, d.sessions]);
@@ -2737,17 +3017,11 @@
       for (const [k, v] of list) rows.push([nameFn ? nameFn(k) : k, v]);
       rows.push([]);
     };
-    const labelOf = (k) => {
-      const alias = s.labels && s.labels[k];
-      const title = r.titles && r.titles[k];
-      if (alias) return alias + "（" + k + "）";
-      if (title && title !== k) return title + "（" + k + "）";
-      return k;
-    };
     block("热门页面", "pages", labelOf);
     block("入口页面", "entries", labelOf);
     block("退出页面", "exits", labelOf);
     block("来源", "refs", prettySource);
+    block("渠道归类（按访问次数）", "channels", channelName);
     block("推广渠道", "campaigns");
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
     block("浏览器", "browsers", (k) => BROWSER_NAMES[k] || k);
@@ -2757,10 +3031,27 @@
     block("地区", "countries", countryName);
     block("自定义事件", "events");
     block("事件属性", "props");
+    const csvOutEvents = Array.isArray(r.events) ? r.events : [];
+    const csvOut = csvOutEvents.filter(([k]) => k.indexOf("外链 · ") === 0).map(([k, v]) => [k.slice(5), v]);
+    const csvDl = csvOutEvents.filter(([k]) => k.indexOf("下载 · ") === 0).map(([k, v]) => [k.slice(5), v]);
+    if (csvOut.length) {
+      rows.push(["外链点击", "次数"]);
+      for (const [k, v] of csvOut) rows.push([k, v]);
+      rows.push([]);
+    }
+    if (csvDl.length) {
+      rows.push(["文件下载", "次数"]);
+      for (const [k, v] of csvDl) rows.push([k, v]);
+      rows.push([]);
+    }
     if (r.funnel && Array.isArray(r.funnel.steps)) {
       rows.push(["转化漏斗", "到达次数", "到达率", "较上一步流失"]);
       r.funnel.steps.forEach((st, i) => rows.push([`${i + 1}. ` + labelOf(st.step), st.count, (st.rate || 0).toFixed(1) + "%", i > 0 ? (st.drop || 0).toFixed(1) + "%" : ""]));
       rows.push(["完整完成", r.funnel.completed || 0, "整体转化率 " + (r.funnel.rate || 0).toFixed(1) + "%"]);
+      if (Array.isArray(r.funnel.sources) && r.funnel.sources.length) {
+        rows.push(["完成来源", "完成会话数"]);
+        for (const [ref, n] of r.funnel.sources) rows.push([prettySource(ref), n]);
+      }
       rows.push([]);
     }
     if (Array.isArray(r.journeys) && r.journeys.length) {

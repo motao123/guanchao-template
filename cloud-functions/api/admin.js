@@ -8,6 +8,7 @@ import {
   parseDomains,
   parseExclude,
   parseGoal,
+  parseGoals,
   parseLabels,
   parseFunnel,
   parseRetention,
@@ -97,7 +98,8 @@ export async function onRequestPost({ request, env }) {
       const existing = await db.get(siteKey(id), { type: "json", consistency: "strong" }).catch(() => null);
       if (existing) return json({ ok: false, error: `站点编号「${id}」已被使用。` }, 409);
       const exclude = parseExclude(body.exclude);
-      const goal = parseGoal(body.goal);
+      const goals = parseGoals(body.goals !== undefined ? body.goals : body.goal);
+      const goal = goals[0] || "";
       const labels = parseLabels(body.labels);
       const funnel = parseFunnel(body.funnel);
       const retention = parseRetention(body.retention);
@@ -109,7 +111,7 @@ export async function onRequestPost({ request, env }) {
         hook = parseHook(hookRaw, body.webhookType);
         if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
       }
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, funnel, retention, cors, notes, createdAt: now, updatedAt: now };
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, goals, labels, funnel, retention, cors, notes, createdAt: now, updatedAt: now };
       if (hook) site.hook = hook;
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
@@ -137,7 +139,11 @@ export async function onRequestPost({ request, env }) {
       }
       if (body.public !== undefined) next.public = !!body.public;
       if (body.exclude !== undefined) next.exclude = parseExclude(body.exclude);
-      if (body.goal !== undefined) next.goal = parseGoal(body.goal);
+      if (body.goals !== undefined || body.goal !== undefined) {
+        const goals = parseGoals(body.goals !== undefined ? body.goals : body.goal);
+        next.goals = goals;
+        next.goal = goals[0] || "";
+      }
       if (body.labels !== undefined) next.labels = parseLabels(body.labels);
       if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);

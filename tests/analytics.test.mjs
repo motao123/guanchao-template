@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention } from "../cloud-functions/api/_agg.js";
+import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf } from "../cloud-functions/api/_core.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -120,7 +120,17 @@ test("buildStats 返回入口/退出/推广渠道，结算过去日并兼容旧�
   const camp = Object.fromEntries(stats.range.campaigns);
   assert.equal(camp["zhihu / referral / 天气页"], 1);
   assert.equal(camp["wechat / social / launch"], 1);
-  assert.deepEqual(stats.realtime, { pv: 2, uv: 2 });
+  assert.equal(stats.realtime.pv, 2);
+  assert.equal(stats.realtime.uv, 2);
+  assert.equal(stats.realtime.minutes.length, 30);
+  assert.equal(stats.realtime.minutes.reduce((a, m) => a + m.pv, 0), 2);
+  assert.equal(stats.realtime.minutes[25].pv, 1); // now - 4 分钟
+  assert.equal(stats.realtime.minutes[28].uv, 1); // now - 1 分钟
+  assert.deepEqual(stats.realtime.pages, [["/today", 1], ["/today-b", 1]]);
+  // 上一周期逐日序列（与当前 7 天按天对齐）
+  assert.equal(stats.prevSeries.length, 7);
+  assert.equal(stats.prevSeries[0].d, "2026-12-12");
+  assert.equal(stats.prevSeries[6].d, "2026-12-18");
   assert.equal(stats.range.newUv, 4);
   assert.equal(stats.range.returningUv, 0);
   assert.equal(stats.recent.length, 2);
@@ -688,4 +698,92 @@ test("自定义日期区间：from/to 统计、对比前一段等长区间、校
   assert.equal(single.days, 1);
   assert.equal(single.range.pv, 20);
   assert.equal(single.prev.pv, 10);
+});
+
+test("流量渠道归类、会话来源记录与多目标归因", () => {
+  assert.equal(channelOf("baidu.com", ""), "search");
+  assert.equal(channelOf("www.google.com", ""), "search");
+  assert.equal(channelOf("news.google.co.jp", ""), "search");
+  assert.equal(channelOf("zhihu.com", ""), "social");
+  assert.equal(channelOf("mp.weixin.qq.com", ""), "social");
+  assert.equal(channelOf("github.com", ""), "referral");
+  assert.equal(channelOf("direct", ""), "direct");
+  assert.equal(channelOf("", ""), "direct");
+  assert.equal(channelOf("", "wechat / social / 年终回顾"), "social");
+  assert.equal(channelOf("baidu.com", "baidu / cpc / 品牌词"), "paid");
+  assert.equal(channelOf("", "mail / email / 周报"), "email");
+  assert.equal(channelOf("direct", "zhihu / referral / 天气页"), "referral");
+  assert.deepEqual(parseGoals("复制代码\n/signup; 复制代码\n\n" + "x".repeat(60) + "\n/a\n/b\n/c"), ["复制代码", "/signup", "x".repeat(40), "/a", "/b"]);
+
+  const t0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  const agg = aggregate([
+    ev({ t: t0, p: "/", r: "baidu.com", v: "v1", u: "baidu / cpc / 品牌词" }),
+    ev({ t: t0 + 60000, p: "/thanks", r: "", v: "v1" }),
+    { t: t0 + 120000, k: "e", e: "注册", p: "/thanks", r: "", v: "v1", h: 12 },
+    ev({ t: t0 + 180000, p: "/", r: "zhihu.com", v: "v2" }),
+    ev({ t: t0 + 240000, p: "/blog", r: "", v: "v2" }),
+  ], { siteId: "ch-site", date: "2026-12-25", scope: "day" });
+  // 渠道按访问的入口来源归类：v1 付费推广、v2 社交媒体（站内后续浏览不重复计入）
+  assert.deepEqual(agg.channels, { paid: 1, social: 1 });
+  assert.deepEqual(agg.jrefList, ["baidu.com", "zhihu.com"]);
+  assert.deepEqual(agg.jrefIdx, [0, 1]);
+  assert.deepEqual(goalSources(agg, "注册"), { total: 1, refs: [["baidu.com", 1]] });
+  assert.deepEqual(goalSources(agg, "/thanks"), { total: 1, refs: [["baidu.com", 1]] });
+  assert.deepEqual(goalSources(agg, "不存在"), { total: 0, refs: [] });
+  assert.deepEqual(funnelSources(agg, ["/", "/thanks", "注册"]), { total: 1, refs: [["baidu.com", 1]] });
+  assert.deepEqual(funnelSources(agg, ["/", "/blog", "注册"]), { total: 0, refs: [] });
+
+  // 合并时来源索引跟着重映射
+  const merged = mergeAggs([agg, agg], { siteId: "ch-site", date: "2026-12-25", scope: "range" });
+  assert.deepEqual(merged.jrefList, ["baidu.com", "zhihu.com"]);
+  assert.equal(merged.jrefIdx.length, merged.journeys.length);
+  assert.deepEqual(goalSources(merged, "注册"), { total: 2, refs: [["baidu.com", 2]] });
+  // 旧聚合没有 jref 字段时归因为空，不报错
+  const oldAgg = { ...agg, jrefList: undefined, jrefIdx: undefined };
+  assert.deepEqual(goalSources(oldAgg, "注册"), { total: 1, refs: [] });
+});
+
+test("多转化目标、完成来源与上一周期逐日序列", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const t0 = now - 3600000;
+  const y0 = Date.UTC(2026, 11, 24, 4, 0, 0);
+  const todayEvents = [
+    ev({ t: t0, p: "/", r: "baidu.com", v: "a1", u: "baidu / cpc / 品牌词" }),
+    ev({ t: t0 + 60000, p: "/thanks", r: "", v: "a1" }),
+    { t: t0 + 120000, k: "e", e: "注册", p: "/thanks", r: "", v: "a1", h: 12 },
+    ev({ t: t0 + 180000, p: "/", r: "zhihu.com", v: "a2" }),
+  ];
+  for (let i = 0; i < todayEvents.length; i++) {
+    await db.setJSON(`ev/goal-site/2026-12-25/12/${String(i).padStart(4, "0")}.json`, todayEvents[i]);
+  }
+  const yEvents = [
+    ev({ t: y0, p: "/", r: "direct", v: "b1", h: 12 }),
+    ev({ t: y0 + 60000, p: "/thanks", r: "", v: "b1", h: 12 }),
+  ];
+  for (let i = 0; i < yEvents.length; i++) {
+    await db.setJSON(`ev/goal-site/2026-12-24/12/${String(i).padStart(4, "0")}.json`, yEvents[i]);
+  }
+  const site = { id: "goal-site", tz: TZ, domains: ["goal.test"], goals: ["注册", "/thanks", "不存在"], funnel: ["/", "/thanks", "注册"] };
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(st.range.goals.length, 3);
+  assert.equal(st.range.goals[0].name, "注册");
+  assert.equal(st.range.goals[0].conversions, 1);
+  assert.equal(st.range.goals[0].rate, 50); // 2 个会话
+  assert.equal(st.range.goals[0].prevConversions, 0);
+  assert.deepEqual(st.range.goals[0].sources, [["baidu.com", 1]]);
+  assert.equal(st.range.goals[1].name, "/thanks");
+  assert.equal(st.range.goals[1].conversions, 1);
+  assert.equal(st.range.goals[1].prevConversions, 1);
+  assert.equal(st.range.goals[2].conversions, 0);
+  assert.deepEqual(st.range.goal, st.range.goals[0]); // 兼容旧字段
+  assert.equal(st.range.funnel.completed, 1);
+  assert.deepEqual(st.range.funnel.sources, [["baidu.com", 1]]);
+  assert.equal(st.range.funnel.sourceTotal, 1);
+  assert.deepEqual(st.range.channels, [["paid", 1], ["social", 1]]);
+  assert.equal(st.prevSeries.length, 1);
+  assert.equal(st.prevSeries[0].d, "2026-12-24");
+  assert.equal(st.prevSeries[0].pv, 2);
+  assert.equal(st.prevSeries[0].uv, 1);
 });

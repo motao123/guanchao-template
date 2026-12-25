@@ -902,3 +902,59 @@ test("异常提醒：读取看板时触发 Webhook 推送并当天去重，公�
   }
   await callAdmin({ action: "sites.delete", id: "alert-site", token });
 });
+
+test("多转化目标、渠道归类与转化来源归因接口联动", async () => {
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "goal-api",
+    name: "目标接口",
+    domains: "goal-api.test",
+    goals: "复制代码\n/thanks\n/a\n/b\n/c\n/d",
+    funnel: ["/", "/thanks", "注册"],
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.goals, ["复制代码", "/thanks", "/a", "/b", "/c"]);
+  assert.equal(r.data.site.goal, "复制代码");
+
+  // 旧字段 goal 仍兼容，写入时同步成单目标
+  r = await callAdmin({ action: "sites.update", id: "goal-api", goal: "/signup" }, { token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.goals, ["/signup"]);
+  assert.equal(r.data.site.goal, "/signup");
+  r = await callAdmin({ action: "sites.update", id: "goal-api", goals: ["注册", "/thanks"], funnel: ["/", "/thanks", "注册"] }, { token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.goals, ["注册", "/thanks"]);
+
+  await collect({ s: "goal-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { origin: "https://goal-api.test", ip: "7.7.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "goal-api", k: "p", p: "/thanks", z: "Asia/Shanghai" }, { origin: "https://goal-api.test", ip: "7.7.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "goal-api", k: "e", e: "注册", p: "/thanks", z: "Asia/Shanghai" }, { origin: "https://goal-api.test", ip: "7.7.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "goal-api", k: "p", p: "/", r: "https://www.zhihu.com/question/1", z: "Asia/Shanghai" }, { origin: "https://goal-api.test", ip: "7.7.1.2" });
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=goal-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.range.goals.length, 2);
+  assert.equal(data.range.goals[0].name, "注册");
+  assert.equal(data.range.goals[0].conversions, 1);
+  assert.equal(data.range.goals[0].prevConversions, 0);
+  assert.deepEqual(data.range.goals[0].sources, [["baidu.com", 1]]);
+  assert.equal(data.range.goals[1].name, "/thanks");
+  assert.equal(data.range.goals[1].conversions, 1);
+  assert.deepEqual(data.range.goals[1].sources, [["baidu.com", 1]]);
+  assert.equal(data.range.funnel.completed, 1);
+  assert.deepEqual(data.range.funnel.sources, [["baidu.com", 1]]);
+  const ch = Object.fromEntries(data.range.channels);
+  assert.equal(ch.search, 1); // 百度
+  assert.equal(ch.social, 1); // 知乎
+  assert.equal(data.range.channels.length, 2);
+  const today = dateKeyInTz(Date.now(), "Asia/Shanghai");
+  assert.equal(data.prevSeries.length, 1);
+  assert.equal(data.prevSeries[0].d, shiftDate(today, -1));
+  assert.equal(data.realtime.minutes.length, 30);
+  assert.ok(data.realtime.pages.some(([p, n]) => p === "/" && n === 2));
+
+  await callAdmin({ action: "sites.delete", id: "goal-api", token });
+});

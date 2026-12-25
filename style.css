@@ -877,3 +877,53 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .trend-notes { padding: 0 16px 14px; }
   .rp-meta { white-space: normal; text-align: right; }
 }
+
+/* ============ 实时动态 / 对比上期 / 转化目标与来源 / 外链下载 ============ */
+.legend { flex-wrap: wrap; align-items: center; }
+.legend .cmp-legend { display: inline-flex; align-items: center; gap: 6px; }
+.legend .cmp-legend[hidden] { display: none; }
+.legend i.prev { opacity: 0.45; }
+.cmp-btn { margin-left: 6px; padding: 4px 10px; height: 26px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-3); font-size: 11.5px; line-height: 1; font-family: inherit; cursor: pointer; transition: all 0.15s; }
+.cmp-btn:hover { border-color: var(--ink-4); color: var(--ink); }
+.cmp-btn.active { border-color: var(--aqua); color: var(--aqua); background: var(--aqua-soft); font-weight: 600; }
+.chart-tip .row.prev em { color: #C9D8E0; font-weight: 500; }
+
+.goal-card .card-body { padding-top: 8px; }
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.goal-item { min-width: 0; padding: 11px 13px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface-2); }
+.goal-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.goal-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.goal-num { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; margin-top: 6px; }
+.goal-num b { font-size: 22px; font-weight: 680; color: var(--ink); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.goal-num i { font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.goal-num em { font-style: normal; font-size: 12px; font-weight: 600; color: var(--aqua); margin-left: auto; font-variant-numeric: tabular-nums; }
+.goal-meta { margin-top: 6px; font-size: 11.5px; line-height: 1.6; color: var(--ink-3); overflow-wrap: anywhere; }
+
+.live-card .card-body { padding-top: 8px; }
+.live-grid { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+.live-chart-wrap { display: flex; flex-direction: column; min-width: 0; }
+.live-bars { display: flex; align-items: flex-end; gap: 3px; height: 96px; padding: 6px 2px 0; border-bottom: 1px solid var(--line-2); }
+.live-bars i { flex: 1 1 0; min-width: 3px; border-radius: 4px 4px 2px 2px; background: linear-gradient(180deg, var(--aqua-2), var(--aqua)); transition: opacity 0.15s; }
+.live-bars i:hover { opacity: 0.75; }
+.live-bars i.is-zero { background: var(--line); }
+.live-axis { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.live-pages { min-width: 0; padding-left: 18px; border-left: 1px solid var(--line-2); }
+.live-pages h4 { font-size: 12px; font-weight: 650; color: var(--ink-2); margin-bottom: 6px; }
+.live-page { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; }
+.live-page:first-of-type { border-top: 0; }
+.live-page span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.live-page b { flex: none; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.fn-sources { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line-2); }
+.fn-src-title { font-size: 11.5px; color: var(--ink-3); margin-right: 2px; }
+.fn-sources em { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 99px; background: var(--surface-3); color: var(--ink-2); font-style: normal; font-size: 11.5px; line-height: 1.5; }
+.fn-sources b { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.report-tabs { margin-bottom: 12px; }
+
+@media (max-width: 640px) {
+  .live-grid { grid-template-columns: 1fr; gap: 14px; }
+  .live-pages { padding-left: 0; border-left: 0; padding-top: 12px; border-top: 1px solid var(--line-2); }
+  .goal-grid { grid-template-columns: 1fr; }
+  .cmp-btn { margin-left: 0; }
+}

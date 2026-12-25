@@ -146,6 +146,9 @@ export function parseDomains(input) {
 }
 
 export function publicSite(site) {
+  const goals = Array.isArray(site.goals) && site.goals.length
+    ? site.goals.slice(0, 5)
+    : (site.goal ? [site.goal] : []);
   return {
     id: site.id,
     name: site.name,
@@ -153,7 +156,8 @@ export function publicSite(site) {
     tz: site.tz || DEFAULT_TZ,
     public: !!site.public,
     exclude: site.exclude || [],
-    goal: site.goal || "",
+    goal: site.goal || goals[0] || "",
+    goals,
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
     funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
     retention: Number(site.retention) || 0,
@@ -206,6 +210,19 @@ export function parseGoal(input) {
   if (!s) return "";
   if (s[0] === "/") return normPath(s, 160) || "";
   return s.slice(0, 40);
+}
+
+/** 多个转化目标：数组或按行 / 分号分隔的文本，最多 5 个，自动去重 */
+export function parseGoals(input) {
+  const arr = Array.isArray(input) ? input : String(input == null ? "" : input).split(/[\n\r;；]+/);
+  const out = [];
+  for (const raw of arr) {
+    const g = parseGoal(raw);
+    if (!g || out.includes(g)) continue;
+    out.push(g);
+    if (out.length >= 5) break;
+  }
+  return out;
 }
 
 /** 转化漏斗：2–6 步，每步是事件名或以 / 开头的页面路径；不足 2 步则视为未设置 */
@@ -367,6 +384,33 @@ export function cleanLang(raw) {
   const s = String(raw).trim().toLowerCase().replace(/_/g, "-").slice(0, 16);
   if (!/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(s)) return "";
   return s;
+}
+
+/* ---------- 流量渠道归类（按来源与 utm 媒介） ---------- */
+
+const SEARCH_HOSTS = ["baidu.com", "bing.com", "sogou.com", "so.com", "sm.cn", "duckduckgo.com", "yandex.ru", "yandex.com", "search.brave.com", "ecosia.org", "naver.com", "yahoo.com", "startpage.com"];
+const SOCIAL_HOSTS = ["zhihu.com", "weibo.com", "weibo.cn", "xiaohongshu.com", "xhslink.com", "douyin.com", "tiktok.com", "mp.weixin.qq.com", "weixin.qq.com", "t.me", "telegram.me", "twitter.com", "x.com", "facebook.com", "instagram.com", "reddit.com", "bilibili.com", "douban.com", "linkedin.com", "youtube.com", "juejin.cn", "csdn.net"];
+
+function hostIn(host, list) {
+  for (const h of list) if (host === h || host.endsWith("." + h)) return true;
+  return false;
+}
+
+/** 把一次页面浏览归到渠道：direct 直接访问 / search 搜索引擎 / social 社交媒体 / paid 付费推广 / email 邮件营销 / referral 外部链接 */
+export function channelOf(ref, campaign) {
+  const r = String(ref || "").toLowerCase();
+  const c = String(campaign || "").toLowerCase();
+  if (c) {
+    if (/(^|[\s/])(cpc|ppc|paid|paidsearch|paid_search|display|banner|sem)([\s/]|$)/.test(c)) return "paid";
+    if (/(^|[\s/])(email|newsletter|邮件)([\s/]|$)/.test(c)) return "email";
+    if (/(^|[\s/])social([\s/]|$)/.test(c)) return "social";
+    if (/(^|[\s/])referral([\s/]|$)/.test(c) && (!r || r === "direct")) return "referral";
+  }
+  if (!r || r === "direct") return "direct";
+  const host = r.replace(/^www\./, "");
+  if (hostIn(host, SEARCH_HOSTS) || /(^|\.)google\.[a-z.]+$/.test(host)) return "search";
+  if (hostIn(host, SOCIAL_HOSTS)) return "social";
+  return "referral";
 }
 
 /* ---------- 请求来源、IP、UA ---------- */
