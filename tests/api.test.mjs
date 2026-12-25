@@ -141,6 +141,38 @@ test("站点新增、校验与列表", async () => {
   assert.equal(r.data.site.name, "公开站 2");
 });
 
+test("忽略路径：创建、修改与采集过滤", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "excl-site", name: "忽略测试", domains: "excl.test", exclude: "/admin\n/preview/*" }, { token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.exclude, ["/admin", "/preview/*"]);
+
+  const before = evKeys().length;
+  let res = await collect({ s: "excl-site", k: "p", p: "/admin", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.1" });
+  assert.equal(res.status, 204);
+  res = await collect({ s: "excl-site", k: "p", p: "/admin/users?tab=1", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.1" });
+  assert.equal(res.status, 204);
+  res = await collect({ s: "excl-site", k: "p", p: "/preview/123", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.1" });
+  assert.equal(res.status, 204);
+  res = await collect({ s: "excl-site", k: "p", p: "/administrator", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.1" });
+  assert.equal(res.status, 204);
+  assert.equal(evKeys().length, before + 1);
+  const keep = evKeys()[evKeys().length - 1];
+  assert.equal(JSON.parse(db.store.get(keep)).p, "/administrator");
+
+  r = await callAdmin({ action: "sites.update", id: "excl-site", exclude: "/blog", token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.exclude, ["/blog"]);
+  res = await collect({ s: "excl-site", k: "p", p: "/blog/post", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.2" });
+  assert.equal(res.status, 204);
+  assert.equal(evKeys().length, before + 1);
+  res = await collect({ s: "excl-site", k: "p", p: "/admin", z: "Asia/Shanghai" }, { origin: "https://excl.test", ip: "6.6.6.2" });
+  assert.equal(res.status, 204);
+  assert.equal(evKeys().length, before + 2);
+
+  r = await callAdmin({ action: "sites.delete", id: "excl-site", token });
+  assert.equal(r.status, 200);
+});
+
 test("登录与修改密码：验证码、错误密码、旧 token 失效", async () => {
   let c = await freshCaptcha();
   let r = await callAuth({ action: "login", username: "admin", password: PASSWORD, captchaId: "x", captchaAnswer: "0000" });
@@ -208,8 +240,10 @@ test("采集：路径去 utm、解析推广渠道、按初始化盐做访客哈�
   // 自定义事件：只记事件名，不记推广渠道
   const evRes = await collect({ s: "a-site", k: "e", e: "复制代码", p: "/post?utm_source=wechat", z: "Asia/Shanghai" }, { ip: "1.2.3.5" });
   assert.equal(evRes.status, 204);
+  const autoEv = await collect({ s: "a-site", k: "e", e: "外链 · github.com", p: "/post", z: "Asia/Shanghai" }, { ip: "1.2.3.7" });
+  assert.equal(autoEv.status, 204);
   keys = evKeys();
-  const evt = keys.map((k) => JSON.parse(db.store.get(k))).find((e) => e.k === "e");
+  const evt = keys.map((k) => JSON.parse(db.store.get(k))).find((e) => e.k === "e" && e.e === "复制代码");
   assert.equal(evt.k, "e");
   assert.equal(evt.e, "复制代码");
   assert.equal(evt.u, undefined);
@@ -248,6 +282,13 @@ test("看板接口：返回入口/退出/推广渠道；公开免登录、私有
   assert.deepEqual(data.range.entries, [["/landing", 1]]);
   assert.deepEqual(data.range.exits, [["/next", 1]]);
   assert.deepEqual(data.range.campaigns, [["zhihu / launch", 1]]);
+  assert.equal(data.range.newUv, 1);
+  assert.equal(data.range.returningUv, 0);
+  assert.equal(data.recent.length, 2);
+  assert.equal(data.recent[0].p, "/next");
+  assert.equal(data.recent[1].p, "/landing");
+  assert.equal("v" in data.recent[0], false);
+  assert.ok(data.recent[0].t >= data.recent[1].t);
 
   // 90 天
   res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=pub-site&days=90", { method: "GET" }), env });
@@ -264,6 +305,7 @@ test("看板接口：返回入口/退出/推广渠道；公开免登录、私有
   data = await res.json();
   assert.equal(data.range.pv, 1);
   assert.equal(data.range.campaigns[0][0], "wechat / social / launch");
+  assert.ok(data.range.events.some(([name]) => name === "外链 · github.com"));
 
   res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=missing&days=1", { method: "GET" }), env });
   assert.equal(res.status, 404);

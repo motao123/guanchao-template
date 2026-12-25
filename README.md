@@ -2,7 +2,7 @@
 
 > 看见每一次到访，不打扰每一位访客。
 
-给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本不到 3 KB，接上就能用。
+给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后不到 2 KB，接上就能用。
 
 - 线上地址：https://chao.imotao.com/
 - Makers 项目：`guanchao`（`makers-9zmr1slllfm2`，Provider Cnb，绑定 CNB 仓库 `code_free/guanchao`，push 到 main 自动部署）
@@ -18,10 +18,11 @@
 
 ## 功能
 
-- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；页面（热门 / 入口 / 退出）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件；支持导出 CSV。
+- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度）、最近访问明细；页面（热门 / 入口 / 退出，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件；支持导出 CSV。
 - **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
-- **实时**：最近 5 分钟浏览量与访客数。
-- **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免登录只读查看，看板右上角可一键复制分享链接。
+- **实时**：最近 5 分钟浏览量与访客数；今日最近 15 次页面访问明细（时间、页面、来源、设备、地区，不显示访客 IP）。
+- **事件**：自定义事件 `guanchao.track(name)`；外链点击与常见文件下载由脚本自动记为 `外链 · 域名`、`下载 · 文件名`（可在 script 上关掉）。
+- **多站点**：一个控制台管理多个站点；每个站点有独立编号、允许域名与忽略路径（例如 `/admin`、`/preview/*`）；可设为「公开看板」免登录只读查看，看板右上角可一键复制分享链接。
 - **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；不需要配置任何环境变量。忘记密码可在 Makers 控制台删除 Blob 存储里的 `meta/auth.json` 后重新设置。
 - **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 日期|站点|IP|UA)` 截断 14 位，按天换盐；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
 - **界面**：浅色 / 深色双主题；桌面侧边栏 + 移动端抽屉；390px 无横向溢出；无任何外部依赖与第三方字体。
@@ -33,7 +34,7 @@ tests/                  自动化测试（node:test + 内存 Blob）：聚合、
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
-t.js                    统计脚本（约 2.9 KB 未压缩，无依赖）
+t.js                    统计脚本（约 4.5 KB 未压缩、gzip 后约 1.9 KB，无依赖）
 manifest.json / robots.txt / favicon.ico
 brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
@@ -68,13 +69,15 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 ```
 
 - `s` 站点编号；`k` 为 `p`（浏览）或 `e`（自定义事件，`e` 为事件名，≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）。
+- 忽略路径：站点配置的 `exclude` 规则在入库前匹配规范化路径，命中的上报直接丢弃（返回 `204`，不写入）；自定义事件同样按当前页路径匹配。
 - 推广渠道：服务端会从 `p` 的查询串里解析 `utm_source`、`utm_medium`、`utm_campaign`，按「来源 / 媒介 / 活动」拼成标签（每段最多 40 字、整体最多 96 字）存进事件字段 `u`，仅页面浏览记录该字段；`p` 入库前仍会去掉 `utm_*` 参数。
 - 校验：站点存在、`Origin`/`Referer` 主机在站点允许域名内（支持 `*.example.com` 与 `*`）、UA 非机器人、非预取；同一 IP 每分钟最多 120 次（实例内）。
 - 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
+- `exclude` 规则：每条以 `/` 开头、最多 80 字、最多 30 条；不含 `*` 时按前缀匹配（`/admin` 命中 `/admin`、`/admin/x`、`/admin?tab=1`，不命中 `/administrator`）；含 `*` 时按通配符整串匹配。
 
 ### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1]`
 
-返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
+返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/newUv/returningUv）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签；`newUv` / `returningUv` 为新访客与回访访客（当前周期出现 ≥2 天或上一周期也出现过算回访）；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
 
 ### `GET /api/captcha`
 
@@ -100,15 +103,15 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 | action | 参数 | 说明 |
 | --- | --- | --- |
 | `sites.list` | — | 站点列表 |
-| `sites.create` | `id, name, domains, public?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线 |
-| `sites.update` | `id, name?, domains?, public?, tz?` | 修改站点 |
+| `sites.create` | `id, name, domains, public?, exclude?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 为忽略路径 |
+| `sites.update` | `id, name?, domains?, public?, tz?, exclude?` | 修改站点 |
 | `sites.delete` | `id` | 删除站点并清理其明细、小时缓存与日聚合 |
 | `debug` | — | 返回本次请求的头部名称与 IP/地区相关头部（用于核对平台头） |
 
 ## 存储模型
 
 ```
-meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, createdAt, updatedAt }
+meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, createdAt, updatedAt }
 meta/auth.json                          管理员账号：用户名、scrypt 盐与哈希、自动生成的访客哈希盐
 ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
 hour/<site>/<YYYY-MM-DD>/<HH>.json      过去小时的聚合缓存（当天结算后清理）
@@ -119,6 +122,8 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 - **UV**：按天加盐哈希去重；跨天范围 UV 为各日 visitor 集合的并集。单日最多保存 5000 个访客哈希，超出部分计入 `visitorsOverflow`（近似值）。
 - **结算**：过去某天第一次被读取时，从明细聚合为日聚合并删除明细与小时缓存；当天视图由「过去小时缓存 + 当前小时明细」合并，实例内缓存 12 秒。
 - **时区**：按站点 `tz`（默认 `Asia/Shanghai`）切分自然日与小时；事件时间以服务器接收时间为准。
+- **最近访问**：读取时从当天原始明细取最新 15 条页面浏览（不额外存储，结算后随明细一并清理）。
+- **新老访客**：按范围内各日聚合的访客哈希集合推导，回访 = 当前周期出现 ≥2 天或上一周期也出现过；单日超过 5000 访客时为近似值。
 
 ## 从零部署（控制台操作）
 
@@ -157,13 +162,16 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 - 放到 `</head>` 或 `</body>` 前；`defer` 异步加载，不阻塞首屏。
 - 自定义事件：`guanchao.track("复制代码")`（事件名 ≤ 40 字）。
+- 自动事件：点击站外链接记为 `外链 · 域名`；点击常见文件类型（pdf、zip、docx 等）或带 `download` 属性的链接记为 `下载 · 文件名`；不记录完整目标地址。单个链接加 `data-no-track` 可跳过，script 标签加 `data-clicks="off"` 可关闭外链与下载自动记录。
 - 单页应用：脚本自动监听 `history.pushState / replaceState / popstate`，路由变化补发浏览量。
 - 可选属性：`data-host="https://chao.imotao.com"` 覆盖上报地址；`data-dnt="off"` 不遵守 Do Not Track。
 - 本地 `localhost`、`127.0.0.1`、`*.local`、`file://` 不上报。
+- 忽略路径在站点设置里配置，命中后服务端直接丢弃；历史已记录的数据不受影响。
+- 与 EdgeOne Makers 控制台「指标分析」互补：控制台看请求数、状态码、URL、Referer 与终端排行（无 UV 去重、会话与事件）；观潮看访客去重、会话、跳出、入口/退出、事件与推广渠道。
 
 ## 隐私口径
 
-采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名。
+采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名（含自动记录的外链域名 / 下载文件名，不存完整目标地址）。
 
 不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
 
@@ -174,3 +182,5 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 实例内限流与实时缓存不跨实例；高并发下极少数事件可能因限流被丢弃。
 - 删除站点会清理该站点的明细、小时缓存与日聚合，不可恢复。
 - 推广渠道依赖链接中携带 `utm_*` 参数；升级前已结算的历史日聚合没有 `campaigns` 字段，读取时按空值兼容，不会报错。
+- 最近访问依赖当天原始明细：当天结算前才有数据，跨天会清空；新老访客依赖访客哈希集合，超过去重上限（5000/天）时为近似值。
+- 外链与下载自动事件计入「自定义事件」维度，事件名上限 40 字，过长会被截断。

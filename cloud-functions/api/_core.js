@@ -152,9 +152,45 @@ export function publicSite(site) {
     domains: site.domains || [],
     tz: site.tz || DEFAULT_TZ,
     public: !!site.public,
+    exclude: site.exclude || [],
     createdAt: site.createdAt || 0,
     updatedAt: site.updatedAt || 0,
   };
+}
+
+/** 忽略路径规则：按行 / 逗号分隔，最多 30 条、每条 80 字；自动补开头的 /，支持 * 通配符 */
+export function parseExclude(input) {
+  const arr = Array.isArray(input) ? input : String(input == null ? "" : input).split(/[\n\r,，;；]+/);
+  const out = [];
+  for (const raw of arr) {
+    let p = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!p) continue;
+    if (p[0] !== "/") p = "/" + p;
+    if (p.length > 80) p = p.slice(0, 80);
+    if (!out.includes(p)) out.push(p);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+const excludeRegex = new Map();
+function excludeRe(pattern) {
+  let re = excludeRegex.get(pattern);
+  if (re) return re;
+  const esc = pattern.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  re = new RegExp("^" + esc + (pattern.includes("*") ? "$" : "(?:$|[/?#])"));
+  if (excludeRegex.size > 500) excludeRegex.clear();
+  excludeRegex.set(pattern, re);
+  return re;
+}
+
+/** 判断规范化后的页面路径是否命中站点忽略规则 */
+export function isExcluded(site, path) {
+  const list = site && Array.isArray(site.exclude) ? site.exclude : [];
+  if (!list.length) return false;
+  const p = String(path || "/");
+  for (const pattern of list) if (excludeRe(pattern).test(p)) return true;
+  return false;
 }
 
 /* ---------- 请求来源、IP、UA ---------- */

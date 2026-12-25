@@ -5,6 +5,7 @@ import { dateKeyInTz, hourInTz, shiftDate, DEFAULT_TZ } from "./_core.js";
 export const SESSION_GAP_MS = 30 * 60 * 1000;
 export const VISITOR_CAP = 5000;
 export const RANGE_DAYS_MAX = 90;
+export const RECENT_LIMIT = 15;
 
 const MAP_LIMITS = {
   pages: 80,
@@ -260,7 +261,29 @@ async function mapLimit(items, limit, fn) {
 }
 
 
-/** 今天：未结束的小时用缓存聚合，当前小时直接读原始事件；返回合并后的 agg 与最近 5 分钟实时数 */
+/* 今日最近页面访问：从当天原始事件按时间倒序取最新若干条，不包含访客哈希 / IP */
+async function recentVisits(db, rawKeys, limit = RECENT_LIMIT) {
+  if (!rawKeys || !rawKeys.length) return [];
+  const keys = rawKeys.slice().sort().slice(-Math.min(rawKeys.length, limit + 5)).reverse();
+  const rows = await mapLimit(keys, 16, (k) => db.get(k, { type: "json", consistency: "strong" }));
+  const out = [];
+  for (const r of rows) {
+    if (!r || r.k !== "p" || !Number.isFinite(r.t)) continue;
+    out.push({
+      t: r.t,
+      p: r.p || "/",
+      r: r.r || "",
+      d: r.d || "other",
+      b: r.b || "other",
+      o: r.o || "other",
+      c: r.c || "",
+    });
+  }
+  out.sort((a, b) => b.t - a.t);
+  return out.slice(0, limit);
+}
+
+/** 今天：未结束的小时用缓存聚合，当前小时直接读原始事件；返回合并后的 agg、最近 5 分钟实时数与最近访问 */
 export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}) {
   const tz = site.tz || DEFAULT_TZ;
   const date = dateKeyInTz(now, tz);
@@ -323,7 +346,8 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
   }
   const curKeys = rawByHour.get(curHour) || [];
   const eventsP = curKeys.length ? fetchEvents(db, curKeys).catch(() => []) : Promise.resolve([]);
-  const [pastAggs, events] = await Promise.all([Promise.all(tasks), eventsP]);
+  const recentP = recentVisits(db, rawKeys).catch(() => []);
+  const [pastAggs, events, recent] = await Promise.all([Promise.all(tasks), eventsP, recentP]);
   for (const a2 of pastAggs) if (a2) past.push(a2);
   const partials = past;
   if (events.length) {
@@ -343,7 +367,7 @@ export async function liveDay(db, site, now = Date.now(), { fresh = false } = {}
     pv5 += 1;
     if (ev.v) seen5.add(ev.v);
   }
-  const value = { agg, realtime: { pv: pv5, uv: seen5.size } };
+  const value = { agg, realtime: { pv: pv5, uv: seen5.size }, recent };
   liveCache.set(ck, { at: now, value });
   return value;
 }
@@ -485,13 +509,31 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const range = mergeAggs(rangeAggs, { siteId: site.id, date: today, scope: "range" });
   delete range.hour;
 
-  const prevAgg = mergeAggs(dayAggs.slice(pastDates.length), { siteId: site.id, date: today, scope: "prev" });
+  const prevAggs = dayAggs.slice(pastDates.length);
+  const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev" });
+
+  // 新访客 / 回访访客：当前周期出现 2 天及以上，或上一周期也出现过，计为回访
+  const prevSeen = new Set();
+  for (const a of prevAggs) {
+    if (a && Array.isArray(a.visitors)) for (const v of a.visitors) prevSeen.add(v);
+  }
+  const dayCount = new Map();
+  for (const a of rangeAggs) {
+    if (!a || !Array.isArray(a.visitors)) continue;
+    for (const v of new Set(a.visitors)) dayCount.set(v, (dayCount.get(v) || 0) + 1);
+  }
+  let returning = 0;
+  for (const [v, n] of dayCount) if (n >= 2 || prevSeen.has(v)) returning += 1;
+  const rangeOut = rangeShape(range);
+  const returningUv = Math.min(returning, rangeOut.uv);
+  rangeOut.returningUv = returningUv;
+  rangeOut.newUv = Math.max(0, rangeOut.uv - returningUv);
 
   const value = {
     today,
     days,
     series,
-    range: rangeShape(range),
+    range: rangeOut,
     prev: {
       pv: prevAgg.pv,
       uv: uvOf(prevAgg),
@@ -500,6 +542,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       dur: Math.round(prevAgg.dur),
     },
     realtime: live.realtime,
+    recent: live.recent || [],
   };
   if (statsCache.size > 200) statsCache.clear();
   statsCache.set(sk, { at: now, value });

@@ -11,6 +11,7 @@ import {
   normPath,
   refHost,
   utmOf,
+  isExcluded,
   cleanEventName,
   dateKeyInTz,
   hourInTz,
@@ -107,6 +108,7 @@ export async function onRequestPost({ request, env }) {
     const kind = body.k === "e" ? "e" : "p";
     const campaign = utmOf(body.p);
     const path = normPath(body.p) || "/";
+    if (isExcluded(site, path)) return noContent();
     let name = "";
     if (kind === "e") {
       name = cleanEventName(body.e);

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>观潮 · 轻量网站流量统计</title>
-  <meta name="description" content="观潮：给独立站点用的轻量流量统计。不用 Cookie、不存原始 IP，脚本不到 2 KB，数据存在自己的 EdgeOne 账号里。">
+  <meta name="description" content="观潮：给独立站点用的轻量流量统计。不用 Cookie、不存原始 IP，脚本轻量、无外部依赖，数据存在自己的 EdgeOne 账号里。">
   <meta name="keywords" content="网站流量统计,访问统计,无Cookie统计,轻量统计,自托管统计,观潮">
   <meta name="theme-color" content="#0E4C66">
   <meta name="robots" content="noindex,nofollow">
@@ -33,7 +33,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./style.css?v=8">
+  <link rel="stylesheet" href="./style.css?v=9">
 </head>
 <body>
   <!-- 图标库 -->
@@ -77,11 +77,11 @@
         <div class="login-copy">
           <p class="login-eyebrow">给独立站点的流量统计</p>
           <h1>看见每一次到访<br><em>不打扰每一位访客</em></h1>
-          <p class="login-lead">不用 Cookie，不存访客原始 IP，数据留在自己的 EdgeOne 账号里。小脚本不到 2 KB，接上就能用。</p>
+          <p class="login-lead">不用 Cookie，不存访客原始 IP，数据留在自己的 EdgeOne 账号里。脚本 gzip 后不到 2 KB，接上就能用。</p>
         </div>
         <ul class="login-points">
           <li><i><svg><use href="#i-shield"/></svg></i><div><b>无 Cookie 统计</b><p>访客标识按天加盐哈希，第二天自动换新。</p></div></li>
-          <li><i><svg><use href="#i-download"/></svg></i><div><b>脚本不到 2 KB</b><p>异步加载不阻塞页面，不拖慢打开速度。</p></div></li>
+          <li><i><svg><use href="#i-download"/></svg></i><div><b>脚本 gzip 后不到 2 KB</b><p>异步加载不阻塞页面，不拖慢打开速度。</p></div></li>
           <li><i><svg><use href="#i-layers"/></svg></i><div><b>数据自己拿着</b><p>存储、统计都在自己的 EdgeOne 项目里，随时可迁走。</p></div></li>
         </ul>
         <p class="login-art-foot">观潮 · 自托管流量统计</p>
@@ -138,6 +138,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=8"></script>
+  <script src="./app.js?v=9"></script>
 </body>
 </html>

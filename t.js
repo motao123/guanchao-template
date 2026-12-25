@@ -74,6 +74,38 @@
 
   pageview(false);
 
+  // 外链与文件下载：点击时自动记为事件，可用 data-clicks="off" 关闭；单个链接可加 data-no-track 跳过
+  var DOWNLOAD_RE = /\.(pdf|zip|rar|7z|gz|tgz|tar|docx?|xlsx?|pptx?|csv|txt|rtf|epub|apk|dmg|exe|msi|mp3|wav|flac|mp4|mov|webm|avi|png|jpe?g|gif|svg|webp)$/i;
+  function trackClick(a, ev) {
+    if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+    if (a.hasAttribute("data-no-track")) return;
+    var href = a.getAttribute("href") || "";
+    if (!href || href.charAt(0) === "#") return;
+    var u;
+    try { u = new URL(a.href, loc.href); } catch (err) { return; }
+    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    var name = "";
+    if (a.hasAttribute("download") || DOWNLOAD_RE.test(u.pathname)) {
+      var base = "";
+      try { base = decodeURIComponent(u.pathname.split("/").pop() || ""); } catch (err) { base = u.pathname.split("/").pop() || ""; }
+      var fname = String(a.getAttribute("download") || "").trim() || base || "文件";
+      name = "下载 · " + fname;
+    } else if (u.hostname.replace(/^www\./, "") !== String(loc.hostname || "").replace(/^www\./, "")) {
+      name = "外链 · " + u.hostname;
+    }
+    name = name.trim().slice(0, 40);
+    if (name) send("e", name, false);
+  }
+  if (s.getAttribute("data-clicks") !== "off") {
+    d.addEventListener("click", function (ev) {
+      var el = ev.target;
+      while (el && el !== d) {
+        if (el.tagName && el.tagName.toLowerCase() === "a") { trackClick(el, ev); return; }
+        el = el.parentNode;
+      }
+    }, true);
+  }
+
   // 单页应用：监听路由变化，自动补发浏览
   if (w.history && w.history.pushState) {
     var wrap = function (fn) {

@@ -729,8 +729,8 @@
     items.slice(0, maxShown).forEach(([k, v], i) => {
       const label = (opt.nameFn || ((x) => x))(k);
       const w = Math.max(2, Math.round((v / max) * 100));
-      const pct = total > 0 ? (v / total) * 100 : 0;
-      const pctTxt = pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
+      const pct = opt.pctFn ? opt.pctFn(k, v) : (total > 0 ? (v / total) * 100 : 0);
+      const pctTxt = pct == null ? "" : pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
       rows.push(`<div class="rank${i >= limit ? " extra" : ""}">
         <div class="rank-line">
           <span class="rank-name" title="${esc(label)}"><span class="rank-idx">${i + 1}</span>${esc(label)}</span>
@@ -794,6 +794,13 @@
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
     const prevAvg = prev.sessions ? (prev.dur || 0) / prev.sessions : 0;
     const empty = r.pv === 0 && (!r.events || r.events.length === 0);
+    const pageMap = {};
+    for (const [k, v] of (r.pages || [])) pageMap[k] = v;
+    const totalUv = r.uv || 0;
+    const newUv = r.newUv != null ? r.newUv : 0;
+    const returningUv = r.returningUv != null ? r.returningUv : 0;
+    const depth = r.sessions ? r.pv / r.sessions : 0;
+    const recent = Array.isArray(data.recent) ? data.recent : [];
     let pageTabs = [];
     let sourceTabs = [];
 
@@ -846,7 +853,7 @@
       pageTabs = [
         { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问" },
         { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据" },
-        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 按访问次数", list: r.exits || [], total: r.sessions, empty: "还没有退出页面数据" },
+        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据" },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
@@ -889,9 +896,30 @@
       const row4Cls = row4.length === 4 ? "grid-4" : row4.length === 2 ? "grid-2" : "grid-3";
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
-      body = `${kpis}
+      const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
+      const insight = `<div class="card insight-card" aria-label="访客结构">
+          <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
+          <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${days === 1 ? "昨天也来过" : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
+          <div class="insight-item"><small>访问深度</small><b>${depth ? depth.toFixed(1) : "0"}<i>页/次</i></b><span>浏览量 ÷ 访问次数</span></div>
+        </div>`;
+      const recentRows = recent.map((v) => {
+        const dt = new Date(v.t);
+        const time = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
+        const meta = [prettySource(v.r || "direct"), DEVICE_NAMES[v.d] || "其他设备", BROWSER_NAMES[v.b] || v.b || "", v.c ? countryName(v.c) : ""].filter(Boolean).join(" · ");
+        return `<div class="recent-row"><div class="recent-top"><span class="recent-time">${time}</span><span class="recent-path" title="${esc(v.p)}">${esc(v.p)}</span></div><span class="recent-meta" title="${esc(meta)}">${esc(meta)}</span></div>`;
+      }).join("");
+      const recentCard = `<div class="card recent-card">
+          <div class="card-head">
+            <div><h2 class="card-title">最近访问</h2><p class="card-sub">今日最新 ${recent.length} 次页面浏览 · 不显示访客 IP</p></div>
+            ${recent.length ? `<span class="recent-live"><i></i>实时</span>` : ""}
+          </div>
+          <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">今天还没有页面访问</div>`}</div>
+        </div>`;
+
+      body = `${kpis}${insight}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
+        ${recentCard}
         ${row4Html}`;
     }
 
@@ -951,7 +979,7 @@
       const sub = $("#pagesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#pagesBody");
-      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty });
+      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn });
     });
     bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
       const t = sourceTabs.find((x) => x.key === key);
@@ -1454,6 +1482,10 @@
           <textarea id="sfDomains" placeholder="tools.imotao.com&#10;*.imotao.com" spellcheck="false">${esc((site && site.domains ? site.domains : []).join("\n"))}</textarea>
           <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。</span>
         </label>
+        <label class="field"><span class="field-label">忽略路径（可选）</span>
+          <textarea id="sfExclude" placeholder="/admin&#10;/preview/*" spellcheck="false">${esc((site && site.exclude ? site.exclude : []).join("\n"))}</textarea>
+          <span class="field-hint">每行一条，也可以用逗号分隔；<span class="ic">/admin</span> 会忽略 /admin 及其下的页面，支持 <span class="ic">*</span> 通配符。命中的访问不会记入统计。</span>
+        </label>
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
         </label>
@@ -1473,6 +1505,7 @@
       const name = $("#sfName").value.trim();
       const id = editing ? site.id : $("#sfId").value.trim().toLowerCase();
       const domains = $("#sfDomains").value.trim();
+      const exclude = $("#sfExclude").value.trim();
       const isPublic = $("#sfPublic").checked;
       if (!name) return fail("请填写站点名称。");
       if (!editing && !/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(id)) return fail("站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。");
@@ -1482,7 +1515,7 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -1515,7 +1548,7 @@
         <div class="guide-steps">
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">1</span><h3>新建站点，拿到站点编号</h3></div>
-            <p>到「站点」页新建站点，填写站点名称和允许的域名（例如 <span class="ic">tools.imotao.com</span>）。每个站点有一个短编号（例如 <span class="ic">tools</span>），统计脚本靠它区分数据。</p>
+            <p>到「站点」页新建站点，填写站点名称和允许的域名（例如 <span class="ic">tools.imotao.com</span>）。每个站点有一个短编号（例如 <span class="ic">tools</span>），统计脚本靠它区分数据；不想统计的页面（如 <span class="ic">/admin</span>）可以填进「忽略路径」。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">2</span><h3>把统计脚本放进网页</h3>${selector}</div>
@@ -1524,10 +1557,11 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本不到 2 KB，只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本未压缩约 4.5 KB（gzip 后约 1.9 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
+            <p>外链点击与常见文件下载（pdf、zip、docx 等）会由脚本自动记为事件，例如 <span class="ic">外链 · github.com</span>、<span class="ic">下载 · report.pdf</span>，不需要额外代码；给 script 标签加 <span class="ic">data-clicks="off"</span> 可关闭，给单个链接加 <span class="ic">data-no-track</span> 可跳过。</p>
             <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内：</p>
             <div class="code-block">
               <pre>${esc(eventSnip)}</pre>
@@ -1550,7 +1584,7 @@
               <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
-              <li>${icon("check")}<span>自定义事件名</span></li>
+              <li>${icon("check")}<span>自定义事件名（含自动记录的外链点击、文件下载）</span></li>
             </ul>
           </div>
           <div class="card">

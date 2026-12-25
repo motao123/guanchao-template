@@ -6,6 +6,7 @@ import {
   siteKey,
   dropSiteCache,
   parseDomains,
+  parseExclude,
   publicSite,
   validTz,
   DEFAULT_TZ,
@@ -82,7 +83,8 @@ export async function onRequestPost({ request, env }) {
       const tz = validTz(body.tz) ? body.tz : DEFAULT_TZ;
       const existing = await db.get(siteKey(id), { type: "json", consistency: "strong" }).catch(() => null);
       if (existing) return json({ ok: false, error: `站点编号「${id}」已被使用。` }, 409);
-      const site = { id, name, domains, tz, public: !!body.public, createdAt: now, updatedAt: now };
+      const exclude = parseExclude(body.exclude);
+      const site = { id, name, domains, tz, public: !!body.public, exclude, createdAt: now, updatedAt: now };
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
       return json({ ok: true, site: publicSite(site) });
@@ -108,6 +110,7 @@ export async function onRequestPost({ request, env }) {
         next.tz = body.tz;
       }
       if (body.public !== undefined) next.public = !!body.public;
+      if (body.exclude !== undefined) next.exclude = parseExclude(body.exclude);
       await db.setJSON(siteKey(id), next);
       dropSiteCache(id);
       dropLiveCache(id);

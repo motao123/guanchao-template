@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, hourInTz, dateKeyInTz } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, isExcluded, hourInTz, dateKeyInTz } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -121,6 +121,12 @@ test("buildStats 返回入口/退出/推广渠道，结算过去日并兼容旧�
   assert.equal(camp["zhihu / referral / 天气页"], 1);
   assert.equal(camp["wechat / social / launch"], 1);
   assert.deepEqual(stats.realtime, { pv: 2, uv: 2 });
+  assert.equal(stats.range.newUv, 4);
+  assert.equal(stats.range.returningUv, 0);
+  assert.equal(stats.recent.length, 2);
+  assert.equal(stats.recent[0].p, "/today-b");
+  assert.equal(stats.recent[1].p, "/today");
+  assert.equal("v" in stats.recent[0], false);
 
   // 昨天被结算为日聚合，明细已清理；前天的旧聚合未被改写
   assert.equal(await db.get("ev/unit-site/2026-12-24/10/0001.json"), null);
@@ -137,4 +143,44 @@ test("buildStats 返回入口/退出/推广渠道，结算过去日并兼容旧�
   assert.equal(days90.days, 90);
   assert.equal(days90.series.length, 90);
   assert.equal(days90.range.pv, 9);
+});
+
+test("parseExclude / isExcluded 忽略规则：前缀、通配符与边界", () => {
+  assert.deepEqual(parseExclude("/admin\n /preview/* , admin2；\n\n/admin"), ["/admin", "/preview/*", "/admin2"]);
+  assert.deepEqual(parseExclude(""), []);
+  assert.equal(parseExclude("x".repeat(100))[0].length, 80);
+  assert.equal(parseExclude(Array.from({ length: 40 }, (_, i) => "/p" + i)).length, 30);
+
+  const site = { exclude: ["/admin", "/preview/*", "/old-*"] };
+  for (const p of ["/admin", "/admin/", "/admin/users?tab=1", "/preview/abc?x=1", "/old-page", "/old-1"]) {
+    assert.equal(isExcluded(site, p), true, p);
+  }
+  for (const p of ["/administrator", "/preview", "/blog/admin", "/new-page", "/"]) {
+    assert.equal(isExcluded(site, p), false, p);
+  }
+  assert.equal(isExcluded({}, "/admin"), false);
+  assert.equal(isExcluded({ exclude: [] }, "/admin"), false);
+});
+
+test("新老访客：昨天来过的访客算回访，首次出现算新访客", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "ret-site", tz: TZ, domains: ["ret.test"], public: false };
+  const now = Date.UTC(2026, 11, 25, 4, 0, 0);
+  await db.setJSON("ev/ret-site/2026-12-24/10/0001.json", ev({ t: Date.UTC(2026, 11, 24, 2, 0, 0), p: "/a", v: "v1", h: 10 }));
+  await db.setJSON("ev/ret-site/2026-12-25/12/0001.json", ev({ t: now - 120000, p: "/a", v: "v1", h: 12 }));
+  await db.setJSON("ev/ret-site/2026-12-25/12/0002.json", ev({ t: now - 60000, p: "/b", v: "v3", h: 12 }));
+
+  const todayStats = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(todayStats.range.uv, 2);
+  assert.equal(todayStats.range.returningUv, 1);
+  assert.equal(todayStats.range.newUv, 1);
+  assert.equal(todayStats.recent.length, 2);
+  assert.equal(todayStats.recent[0].p, "/b");
+
+  const weekStats = await buildStats(db, site, 7, now, { fresh: true });
+  assert.equal(weekStats.range.uv, 2);
+  assert.equal(weekStats.range.returningUv, 1);
+  assert.equal(weekStats.range.newUv, 1);
+  assert.equal(weekStats.range.returningUv + weekStats.range.newUv, weekStats.range.uv);
 });
