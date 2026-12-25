@@ -136,8 +136,8 @@ export async function onRequestPost({ request, env }) {
     const ip = clientIp(request);
     if (throttled(ip, now)) return noContent();
 
-    // p 页面浏览 / e 自定义事件 / g 阅读深度与时长 / v 加载性能 / x 脚本错误
-    const kind = body.k === "e" ? "e" : body.k === "g" ? "g" : body.k === "v" ? "v" : body.k === "x" ? "x" : "p";
+    // p 页面浏览 / e 自定义事件 / g 阅读深度与时长 / v 加载性能 / x 脚本错误 / f 体验信号（连续快速点击）
+    const kind = body.k === "e" ? "e" : body.k === "g" ? "g" : body.k === "v" ? "v" : body.k === "x" ? "x" : body.k === "f" ? "f" : "p";
     const campaign = utmOf(body.p);
     const path = normPath(body.p) || "/";
     if (isExcluded(site, path)) return noContent();
@@ -157,6 +157,8 @@ export async function onRequestPost({ request, env }) {
     const screen = kind === "p" ? screenBucket(body.sw) : "";
     const errMsg = kind === "x" ? cleanTitle(body.m, 120) : "";
     if (kind === "x" && !errMsg) return noContent();
+    const rageEl = kind === "f" ? cleanTitle(body.el, 40) : "";
+    if (kind === "f" && (body.ft !== "rage" || !rageEl)) return noContent();
 
     // 访客哈希盐：环境变量 HASH_SALT 优先，否则用初始化时生成的随机盐；
     // 标识按月轮换（同月内可跨天去重 / 识别回访，次月自动换新），原始 IP 不入库。
@@ -177,6 +179,10 @@ export async function onRequestPost({ request, env }) {
     if (lang) ev.lg = lang;
     if (screen) ev.sb = screen;
     if (errMsg) ev.m = errMsg;
+    if (kind === "f") {
+      ev.f = "rage";
+      ev.el = rageEl;
+    }
     if (kind === "g") {
       ev.sd = Math.round(clampNum(body.sd, 0, 100)); // 滚动深度百分比
       ev.ed = Math.round(clampNum(body.ed, 0, 1800)); // 可见阅读时长（秒）

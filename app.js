@@ -80,6 +80,41 @@
 
   /* 展示名映射 */
   const SOURCE_MAP = [
+    ["gemini.google.com", "Gemini"],
+    ["bard.google.com", "Gemini"],
+    ["aistudio.google.com", "Google AI Studio"],
+    ["chatgpt.com", "ChatGPT"],
+    ["chat.openai.com", "ChatGPT"],
+    ["openai.com", "ChatGPT"],
+    ["perplexity.ai", "Perplexity"],
+    ["pplx.ai", "Perplexity"],
+    ["claude.ai", "Claude"],
+    ["claude.com", "Claude"],
+    ["copilot.microsoft.com", "Copilot"],
+    ["copilot.cloud.microsoft", "Copilot"],
+    ["doubao.com", "豆包"],
+    ["kimi.com", "Kimi"],
+    ["kimi.moonshot.cn", "Kimi"],
+    ["moonshot.cn", "Kimi"],
+    ["deepseek.com", "DeepSeek"],
+    ["yuanbao.tencent.com", "腾讯元宝"],
+    ["metaso.cn", "秘塔 AI 搜索"],
+    ["tongyi.aliyun.com", "通义"],
+    ["tongyi.com", "通义"],
+    ["yiyan.baidu.com", "文心一言"],
+    ["chatglm.cn", "智谱清言"],
+    ["z.ai", "智谱清言"],
+    ["chat.z.ai", "智谱清言"],
+    ["xinghuo.xfyun.cn", "讯飞星火"],
+    ["poe.com", "Poe"],
+    ["grok.com", "Grok"],
+    ["x.ai", "Grok"],
+    ["chat.mistral.ai", "Le Chat"],
+    ["mistral.ai", "Le Chat"],
+    ["meta.ai", "Meta AI"],
+    ["manus.im", "Manus"],
+    ["coze.cn", "扣子"],
+    ["coze.com", "Coze"],
     ["baidu.com", "百度"],
     ["google.", "Google"],
     ["bing.com", "必应"],
@@ -148,7 +183,7 @@
     }
     return c || "未知";
   }
-  const CHANNEL_NAMES = { direct: "直接访问", search: "搜索引擎", social: "社交媒体", paid: "付费推广", email: "邮件营销", referral: "外部链接" };
+  const CHANNEL_NAMES = { direct: "直接访问", search: "搜索引擎", social: "社交媒体", paid: "付费推广", email: "邮件营销", ai: "AI 助手", referral: "外部链接" };
   function channelName(code) { return CHANNEL_NAMES[code] || code || "其他"; }
   const COUNTRY_NAMES = {
     CN: "中国", HK: "中国香港", MO: "中国澳门", TW: "中国台湾", US: "美国", JP: "日本", SG: "新加坡", GB: "英国",
@@ -783,8 +818,8 @@
   function utmTable(list) {
     const rows = Array.isArray(list) ? list : [];
     if (!rows.length) return `<div class="empty-mini">还没有推广明细数据：链接带上 <span class="ic">utm_source</span> 等参数后，这里会拆出来源、媒介与活动。</div>`;
-    const body = rows.map(([src, med, camp, n]) => `<tr><td class="ps-page" title="${esc([src, med, camp].filter(Boolean).join(" / "))}">${esc(src || "—")}</td><td>${esc(med || "—")}</td><td class="ps-camp">${esc(camp || "—")}</td><td>${fmt(n)}</td></tr>`).join("");
-    return `<div class="ps-wrap"><table class="ps-table ps-utm"><thead><tr><th>来源</th><th>媒介</th><th>活动</th><th>浏览</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    const body = rows.map(([src, med, camp, n, land]) => `<tr><td class="ps-page" title="${esc([src, med, camp].filter(Boolean).join(" / "))}">${esc(src || "—")}</td><td>${esc(med || "—")}</td><td class="ps-camp">${esc(camp || "—")}</td><td>${fmt(n)}</td><td class="ps-camp" title="${esc(land || "")}">${esc(land || "—")}</td></tr>`).join("");
+    return `<div class="ps-wrap"><table class="ps-table ps-utm"><thead><tr><th>来源</th><th>媒介</th><th>活动</th><th>浏览</th><th>落地页</th></tr></thead><tbody>${body}</tbody></table></div>`;
   }
 
   function quickActionsHtml(site, data, name, canEdit) {
@@ -1172,7 +1207,7 @@
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
         { key: "channels", label: "渠道归类", sub: "按访问次数 · 按入口来源与 utm 媒介自动归类", list: r.channels || [], total: r.sessions, nameFn: channelName, cls: "bars-sea", empty: '还没有渠道数据<div class="empty-tip">来源会按搜索引擎 / 社交媒体 / 付费推广 / 邮件营销等自动归类</div>' },
         { key: "campaigns", label: "推广渠道", sub: "带 utm 参数的访问 · 按浏览量", list: r.campaigns || [], total: r.pv, empty: '还没有推广渠道数据<div class="empty-tip">在链接后加 <span class="ic">utm_source=wechat</span> 等参数，访问会自动归类到这里</div>' },
-        { key: "utms", label: "推广明细", sub: "按来源 / 媒介 / 活动拆分 · 按浏览量", list: [], total: 0, table: "utms", empty: "还没有推广明细数据" },
+        { key: "utms", label: "推广明细", sub: "按来源 / 媒介 / 活动拆分 · 附主要落地页 · 按浏览量", list: [], total: 0, table: "utms", empty: "还没有推广明细数据" },
       ];
       const miniTabsHtml = (label, tabs) => `<div class="mini-tabs" role="tablist" aria-label="${label}">
           ${tabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" class="${i === 0 ? "active" : ""}">${t.label}</button>`).join("")}
@@ -1250,6 +1285,24 @@
             <div class="card-body">${rankList(r.errors, { total: errTotal, limit: 6, cls: "bars-coral", empty: "还没有脚本错误" }).replace(/<em>[^<]*<\/em>/g, "")}${errPages ? `<p class="err-pages" title="错误所在页面">${esc(errPages)}</p>` : ""}</div>
           </div>`);
       }
+      // AI 引流：来自 AI 助手 / AI 搜索的浏览、来源与落地页（有数据时才显示）
+      if (r.ai && r.ai.pv) {
+        const aiShare = r.pv ? (r.ai.pv / r.pv) * 100 : 0;
+        const shareTxt = aiShare >= 10 ? Math.round(aiShare) + "%" : aiShare.toFixed(1) + "%";
+        const aiPages = Array.isArray(r.ai.pages) ? r.ai.pages.slice(0, 3).map(([p, n]) => `${pageName(p)} ${fmt(n)}`).join(" · ") : "";
+        row4.push(`<div class="card" id="aiCard">
+            <div class="card-head"><div><h2 class="card-title">AI 引流</h2><p class="card-sub">来自 AI 助手回答里的链接 · 共 ${fmt(r.ai.pv)} 次浏览，占全部浏览 ${shareTxt}</p></div></div>
+            <div class="card-body">${rankList(r.ai.sources, { total: r.ai.pv, limit: 5, nameFn: prettySource, cls: "bars-sea" }).replace(/<em>[^<]*<\/em>/g, "")}${aiPages ? `<p class="err-pages" title="AI 带来的落地页面">落地页面：${esc(aiPages)}</p>` : ""}</div>
+          </div>`);
+      }
+      // 体验信号：连续快速点击（1 秒内同一元素被点 3 次及以上）
+      if (r.frust && r.frust.rage) {
+        const fPages = Array.isArray(r.frust.pages) ? r.frust.pages.slice(0, 3).map(([p, n]) => `${pageName(p)} ${fmt(n)}`).join(" · ") : "";
+        row4.push(`<div class="card" id="frustCard">
+            <div class="card-head"><div><h2 class="card-title">体验信号</h2><p class="card-sub">1 秒内连续点同一元素 3 次及以上 · 共 ${fmt(r.frust.rage)} 次</p></div></div>
+            <div class="card-body">${rankList(r.frust.els || [], { total: r.frust.rage, limit: 6, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}${fPages ? `<p class="err-pages" title="出现连续点击的页面">常见页面：${esc(fPages)}</p>` : ""}</div>
+          </div>`);
+      }
       const row4Cls = row4.length === 2 ? "grid-2" : row4.length === 3 ? "grid-3" : "grid-4";
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
@@ -1262,6 +1315,13 @@
           <div class="insight-item"><small>访问深度</small><b>${depth ? depth.toFixed(1) : "0"}<i>页/次</i></b><span>浏览量 ÷ 访问次数</span></div>
         </div>`;
 
+      const digest = computeDigest(data);
+      const digestCard = digest.length
+        ? `<div class="card digest-card" id="digestCard">
+            <div class="card-head"><div><h2 class="card-title">数据解读</h2><p class="card-sub">根据当前周期数据自动归纳 · 仅作参考</p></div></div>
+            <div class="card-body"><ul class="dg-list">${digest.map((x) => `<li class="dg-item"><span class="dg-tag ${x.tone}">${esc(x.label)}</span><span class="dg-text">${esc(x.text)}</span></li>`).join("")}</ul></div>
+          </div>`
+        : "";
       /* ---------- 转化目标（最多 5 个）与转化来源 ---------- */
       const goalsList = Array.isArray(r.goals) ? r.goals : (r.goal ? [r.goal] : []);
       const configuredGoals = Array.isArray(s.goals) && s.goals.length ? s.goals : (s.goal ? [s.goal] : []);
@@ -1498,13 +1558,16 @@
       }
 
       /* ---------- 停留与访问深度分布 ---------- */
+      const vdArr = Array.isArray(r.visitDays) ? r.visitDays : [];
+      const vdTotal = vdArr.reduce((a, b) => a + (Number(b) || 0), 0);
       const dqHtml = [
         distBlock("停留时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist),
         distBlock("访问深度", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist),
+        days > 1 && vdTotal ? distBlock("到访天数", ["1 天", "2–3 天", "4–7 天", "8 天以上"], vdArr, "位访客") : "",
       ].filter(Boolean).join("");
       const qualityCard = `<div class="card quality-card" id="qualityCard">
-          <div class="card-head"><div><h2 class="card-title">停留与访问深度</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔</p></div></div>
-          <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}</div>
+          <div class="card-head"><div><h2 class="card-title">停留、深度与到访天数</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔 · 到访天数为同一访客到访的日期数</p></div></div>
+          <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}${days > 1 && vdTotal ? `<p class="fn-note">到访天数按同一访客在统计周期内到访的日期数统计；每日按最多 5000 位访客样本计算。</p>` : ""}</div>
         </div>`;
 
       /* ---------- 内容阅读（滚动深度 / 可见阅读时长） ---------- */
@@ -1576,7 +1639,7 @@
       const alertHtml = alerts.length
         ? `<div class="alert-strip" role="status">${alerts.map((a) => `<div class="alert-item ${a.level}">${icon("shield")}<span>${esc(a.text)}</span></div>`).join("")}</div>`
         : "";
-      body = `${alertHtml}${kpis}${insight}${goalCard}${liveCard}
+      body = `${alertHtml}${kpis}${insight}${digestCard}${goalCard}${liveCard}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
@@ -3198,6 +3261,127 @@
     return `最近使用 ${d.getMonth() + 1}-${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
   }
 
+  /** 数据解读：根据当前周期数据自动归纳几句人话（纯本地规则，不调用外部服务） */
+  function computeDigest(data) {
+    const out = [];
+    const r = (data && data.range) || {};
+    const prev = (data && data.prev) || {};
+    const days = Math.max(1, Number(data && data.days) || 1);
+    const s = (data && data.site) || {};
+    const labels = s.labels && typeof s.labels === "object" ? s.labels : {};
+    const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
+    const nameOf = (k) => pageDisplayName(labels, titles, k);
+    const pv = Number(r.pv) || 0;
+    if (!pv) return out;
+    const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
+    const cmpWord = days === 1 && data.to === data.today ? "较昨日" : "较上期";
+    const push = (tone, label, text) => out.push({ tone, label, text });
+
+    // 1. 流量趋势
+    const prevPv = Number(prev.pv) || 0;
+    const avgPv = days > 1 ? `，日均 ${fmt(Math.round(pv / days))} 次` : "";
+    if (prevPv > 0) {
+      const chg = ((pv - prevPv) / prevPv) * 100;
+      const tone = chg > 2 ? "up" : chg < -2 ? "down" : "flat";
+      const desc = tone === "up" ? `增长 ${Math.abs(chg).toFixed(1)}%` : tone === "down" ? `下降 ${Math.abs(chg).toFixed(1)}%` : "基本持平";
+      push(tone, "流量", `浏览量 ${fmt(pv)} 次，${cmpWord}${desc}${avgPv}`);
+    } else {
+      push("flat", "流量", `浏览量 ${fmt(pv)} 次${avgPv}；上期没有访问，暂时无法对比`);
+    }
+
+    // 2. 来源结构
+    const refs = Array.isArray(r.refs) ? r.refs : [];
+    if (refs.length) {
+      const totalRef = refs.reduce((a, b) => a + (Number(b[1]) || 0), 0) || pv;
+      const direct = refs.find(([k]) => k === "direct");
+      const ext = refs.find(([k]) => k !== "direct");
+      const seg = [];
+      if (direct) seg.push(`直接访问占 ${pct(direct[1], totalRef)}%`);
+      if (ext) seg.push(`最大外部来源是${prettySource(ext[0])}（${fmt(ext[1])} 次，占 ${pct(ext[1], totalRef)}%）`);
+      if (!seg.length) seg.push(`第一大来源是${prettySource(refs[0][0])}，占 ${pct(refs[0][1], totalRef)}%`);
+      let text = seg.join("，");
+      if (r.ai && r.ai.pv) text += `；其中 AI 助手带来 ${fmt(r.ai.pv)} 次浏览`;
+      push("note", "来源", text);
+    }
+
+    // 3. 内容
+    const pages = Array.isArray(r.pages) ? r.pages : [];
+    if (pages.length) {
+      const [topPage, topPv] = pages[0];
+      push("note", "内容", `「${nameOf(topPage)}」浏览最多（${fmt(topPv)} 次，占 ${pct(topPv, pv)}%）${pages.length > 1 ? `，共有 ${pages.length} 个页面有访问` : ""}`);
+    }
+
+    // 4. 访客质量
+    const sessions = Number(r.sessions) || 0;
+    if (sessions) {
+      const bounce = ((Number(r.bounces) || 0) / sessions) * 100;
+      const dur = Number(r.dur) || 0;
+      let text = `跳出率 ${bounce.toFixed(1)}%，平均停留 ${plainDur(Math.round(dur / sessions))}`;
+      if (prev.sessions) {
+        const pb = ((Number(prev.bounces) || 0) / prev.sessions) * 100;
+        const diff = bounce - pb;
+        text += Math.abs(diff) < 0.05 ? `，与${cmpWord.replace("较", "")}持平` : `，较${cmpWord.slice(1)}${diff > 0 ? "上升" : "下降"} ${Math.abs(diff).toFixed(1)} 个百分点`;
+      }
+      push("note", "访客", text);
+    }
+
+    // 5. 转化
+    const goals = Array.isArray(r.goals) && r.goals.length ? r.goals : (r.goal ? [r.goal] : []);
+    const done = goals.filter((g) => (Number(g.conversions) || 0) > 0);
+    const cparts = [];
+    if (done.length) {
+      const best = done.slice().sort((a, b) => (Number(b.conversions) || 0) - (Number(a.conversions) || 0))[0];
+      cparts.push(`目标「${nameOf(best.name)}」完成最多（${fmt(best.conversions)} 次，转化率 ${(best.rate || 0).toFixed(1)}%）`);
+    }
+    if (r.funnel && r.funnel.entered > 0) cparts.push(`转化漏斗完整走完 ${fmt(r.funnel.completed || 0)} 次，整体转化率 ${(r.funnel.rate || 0).toFixed(1)}%`);
+    if (cparts.length) push("note", "转化", cparts.join("；"));
+
+    // 6. 设备、地区与时段
+    const struct = [];
+    const devices = Array.isArray(r.devices) ? r.devices : [];
+    const devTotal = devices.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+    if (devTotal) {
+      const mob = devices.filter(([k]) => k === "mobile" || k === "tablet").reduce((a, b) => a + (Number(b[1]) || 0), 0);
+      struct.push(`手机与平板占 ${pct(mob, devTotal)}%`);
+    }
+    const countries = knownCountries(r.countries);
+    if (countries.length) {
+      const cTotal = countries.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+      struct.push(`访客最多来自${countryName(countries[0][0])}（${pct(countries[0][1], cTotal)}%）`);
+    }
+    const heat = Array.isArray(r.heat) ? r.heat : null;
+    if (days > 1 && heat && heat.length === 7) {
+      let best = { d: 0, h: 0, v: 0 };
+      heat.forEach((row, d) => (row || []).forEach((v, h) => {
+        const n = Number(v) || 0;
+        if (n > best.v) best = { d, h, v: n };
+      }));
+      if (best.v > 0) struct.push(`最活跃在周${"一二三四五六日"[best.d]} ${pad2(best.h)}:00–${pad2((best.h + 1) % 24)}:00`);
+    }
+    if (struct.length) push("note", "结构", struct.join("；"));
+
+    // 7. 体验
+    const exp = [];
+    let expWarn = false;
+    if (r.perf && r.perf.lcp) {
+      const rate = perfRating("lcp", r.perf.lcp);
+      exp.push(`首屏 LCP 平均 ${msText(r.perf.lcp)}（${rate[1]}）`);
+      if (rate[0] !== "good") expWarn = true;
+    }
+    if (r.frust && r.frust.rage) {
+      exp.push(`出现 ${fmt(r.frust.rage)} 次连续快速点击${r.frust.els && r.frust.els.length ? `，集中在「${r.frust.els[0][0]}」` : ""}`);
+      expWarn = true;
+    }
+    if (Array.isArray(r.errors) && r.errors.length) {
+      const errTotal = r.errors.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+      exp.push(`记录到 ${fmt(errTotal)} 次脚本错误`);
+      expWarn = true;
+    }
+    if (exp.length) push(expWarn ? "warn" : "note", "体验", exp.join("；"));
+
+    return out.slice(0, 8);
+  }
+
   function computeHealthAlerts(data) {
     const out = [];
     if (typeof isDemoRole === "function" && isDemoRole()) return out;
@@ -3381,7 +3565,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 5.7 KB（terser 压缩后，gzip 传输约 2.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 6.7 KB（terser 压缩后，gzip 传输约 3.0 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -3721,6 +3905,14 @@
     }
     block("来源", "refs", prettySource);
     block("渠道归类（按访问次数）", "channels", channelName);
+    if (r.ai && r.ai.pv) {
+      rows.push(["AI 引流", "浏览量", r.ai.pv]);
+      rows.push(["AI 来源", "浏览量"]);
+      for (const [k, v] of r.ai.sources || []) rows.push([prettySource(k), v]);
+      rows.push(["AI 落地页", "浏览量"]);
+      for (const [p, v] of r.ai.pages || []) rows.push([labelOf(p), v]);
+      rows.push([]);
+    }
     if (r.segments) {
       const segCsv = (title, arr, nameFn) => {
         if (!Array.isArray(arr) || !arr.length) return;
@@ -3734,8 +3926,8 @@
     block("推广渠道", "campaigns");
     if (Array.isArray(r.utms) && r.utms.length) {
       rows.push(["推广明细"]);
-      rows.push(["来源", "媒介", "活动", "浏览量"]);
-      for (const [src, med, camp, n] of r.utms) rows.push([src, med, camp, n]);
+      rows.push(["来源", "媒介", "活动", "浏览量", "主要落地页"]);
+      for (const [src, med, camp, n, land] of r.utms) rows.push([src, med, camp, n, land ? labelOf(land) : ""]);
       rows.push([]);
     }
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
@@ -3748,6 +3940,13 @@
     block("事件属性", "props");
     block("脚本错误", "errors");
     block("错误页面", "errorPages", labelOf);
+    if (r.frust && r.frust.rage) {
+      rows.push(["体验信号 · 连续快速点击", "次数"]);
+      for (const [k, v] of r.frust.els || []) rows.push([k, v]);
+      rows.push(["体验信号 · 所在页面", "次数"]);
+      for (const [p, v] of r.frust.pages || []) rows.push([labelOf(p), v]);
+      rows.push([]);
+    }
     const csvOutEvents = Array.isArray(r.events) ? r.events : [];
     const csvOut = csvOutEvents.filter(([k]) => k.indexOf("外链 · ") === 0).map(([k, v]) => [k.slice(5), v]);
     const csvDl = csvOutEvents.filter(([k]) => k.indexOf("下载 · ") === 0).map(([k, v]) => [k.slice(5), v]);
@@ -3784,6 +3983,11 @@
     };
     distCsv("停留时长分布", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist);
     distCsv("访问深度分布", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist);
+    if (Array.isArray(r.visitDays) && r.visitDays.some((v) => Number(v) > 0)) {
+      rows.push(["访客到访天数", "访客数"]);
+      ["1 天", "2–3 天", "4–7 天", "8 天以上"].forEach((label, i) => rows.push([label, r.visitDays[i] || 0]));
+      rows.push([]);
+    }
     if (r.read) {
       rows.push(["内容阅读", "平均读完", (r.read.avgDepth || 0) + "%", "平均阅读（秒）", r.read.avgSec || 0, "样本", r.read.n || 0]);
       distCsv("滚动深度分布", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], r.read.sdHist);

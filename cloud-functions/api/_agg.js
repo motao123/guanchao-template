@@ -1,4 +1,4 @@
-import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, DEFAULT_TZ } from "./_core.js";
+import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, isAiHost, DEFAULT_TZ } from "./_core.js";
 
 /* 观潮 · 聚合与读取：事件（ev/…）→ 小时/日聚合（hour/agg/…）→ 接口返回 */
 
@@ -44,6 +44,9 @@ const MAP_LIMITS = {
   entries: 40,
   exits: 40,
   refs: 60,
+  aiRefs: 20,
+  aiPages: 40,
+  campLands: 80,
   devices: 12,
   browsers: 20,
   os: 20,
@@ -56,6 +59,8 @@ const MAP_LIMITS = {
   channels: 12,
   errors: 40,
   errorPages: 40,
+  rageEls: 40,
+  ragePages: 40,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -76,6 +81,9 @@ export function emptyAgg(siteId, date, scope, hour) {
     entries: {},
     exits: {},
     refs: {},
+    aiRefs: {},
+    aiPages: {},
+    campLands: {},
     devices: {},
     browsers: {},
     os: {},
@@ -88,6 +96,8 @@ export function emptyAgg(siteId, date, scope, hour) {
     channels: {},
     errors: {},
     errorPages: {},
+    rageEls: {},
+    ragePages: {},
     titles: {},
     durHist: [0, 0, 0, 0, 0],
     depthHist: [0, 0, 0, 0, 0],
@@ -240,7 +250,7 @@ function trimAgg(agg) {
 export function aggregate(events, { siteId, date, scope = "day", hour = null }) {
   const agg = emptyAgg(siteId, date, scope, hour);
   const list = events
-    .filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e" || e.k === "g" || e.k === "v" || e.k === "x"))
+    .filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e" || e.k === "g" || e.k === "v" || e.k === "x" || e.k === "f"))
     .sort((a, b) => a.t - b.t);
   const open = new Map();
   const sessions = [];
@@ -257,6 +267,8 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     inc(agg.exits, s.exitPath);
     // 流量渠道按「访问」的入口来源归类（站内后续页面浏览不重复计入渠道）
     inc(agg.channels, channelOf(s.ref, s.campaign));
+    // 推广落地页：带 utm 的会话记下进入时的第一个页面（按会话计数）
+    if (s.campaign && s.seq && s.seq[0]) inc(agg.campLands, s.campaign + "\t" + s.seq[0]);
     // 页面表现：每个会话对访问过的页面记一次访问；只看了这一页的会话记为跳出
     if (s.pages) {
       for (const pg of s.pages) {
@@ -355,6 +367,15 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       }
       continue;
     }
+    // 体验信号（k:"f"）：同一元素 1 秒内被连续点击 3 次及以上（连续点击 / rage click），只记元素描述与所在页面
+    if (ev.k === "f") {
+      const label = String(ev.el || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+      if (ev.f === "rage" && label) {
+        inc(agg.rageEls, label);
+        inc(agg.ragePages, ev.p || "/");
+      }
+      continue;
+    }
     if (ev.k === "e") {
       if (ev.e) {
         inc(agg.events, ev.e);
@@ -379,6 +400,10 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     const p = ev.p || "/";
     inc(agg.pages, p);
     inc(agg.refs, ev.r || "direct");
+    if (isAiHost(ev.r)) {
+      inc(agg.aiRefs, String(ev.r).toLowerCase().replace(/^www\./, ""));
+      inc(agg.aiPages, p);
+    }
     inc(agg.devices, ev.d || "other");
     inc(agg.browsers, ev.b || "other");
     inc(agg.os, ev.o || "other");
@@ -1246,7 +1271,17 @@ function rangeShape(agg) {
     pageStats.push([p, pv, Math.round(ps[0]), Math.round(ps[1]), ps[3] ? Math.round(ps[2] / ps[3]) : 0]);
     if (pageStats.length >= 20) break;
   }
-  // 推广明细：把「来源 / 媒介 / 活动」标签拆回三列（缺失的列留空），按浏览量排序
+  // 推广落地页：campLands 的键为「推广标签\t落地页」，每个标签取会话最多的落地页
+  const landTop = new Map();
+  for (const [k, n] of Object.entries(agg.campLands || {})) {
+    const i = k.indexOf("\t");
+    if (i <= 0) continue;
+    const label = k.slice(0, i);
+    const page = k.slice(i + 1);
+    const cur = landTop.get(label);
+    if (!cur || n > cur[1] || (n === cur[1] && page < cur[0])) landTop.set(label, [page, n]);
+  }
+  // 推广明细：把「来源 / 媒介 / 活动」标签拆回三列（缺失的列留空），并带上主要落地页，按浏览量排序
   const utmMap = new Map();
   for (const [label, n] of pairs(agg.campaigns, 40)) {
     const parts = String(label).split(" / ");
@@ -1254,13 +1289,23 @@ function rangeShape(agg) {
     const med = parts.length > 1 ? parts[1] : "";
     const camp = parts.length > 2 ? parts.slice(2).join(" / ") : "";
     const key = `${src}\t${med}\t${camp}`;
-    utmMap.set(key, (utmMap.get(key) || 0) + (Number(n) || 0));
+    const cur = utmMap.get(key) || { n: 0, land: "", landN: 0 };
+    cur.n += Number(n) || 0;
+    const lt = landTop.get(label);
+    if (lt && lt[1] > cur.landN) { cur.land = lt[0]; cur.landN = lt[1]; }
+    utmMap.set(key, cur);
   }
-  const utms = Array.from(utmMap.entries()).map(([k, n]) => {
+  const utms = Array.from(utmMap.entries()).map(([k, v]) => {
     const [src, med, camp] = k.split("\t");
-    return [src || "", med || "", camp || "", n];
+    return [src || "", med || "", camp || "", v.n, v.land || ""];
   });
   utms.sort((a, b) => b[3] - a[3] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  // AI 引流：来自 AI 助手 / AI 搜索的浏览、来源与落地页
+  const aiSources = pairs(agg.aiRefs, 10);
+  const aiPv = aiSources.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+  // 体验信号：连续快速点击（rage click）次数、元素与页面
+  const rageEls = pairs(agg.rageEls, 8);
+  const rageTotal = rageEls.reduce((a, b) => a + (Number(b[1]) || 0), 0);
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1275,6 +1320,7 @@ function rangeShape(agg) {
     campaigns: pairs(agg.campaigns, 20),
     utms: utms.slice(0, 20),
     channels: pairs(agg.channels, 8),
+    ai: aiPv ? { pv: aiPv, sources: aiSources, pages: pairs(agg.aiPages, 8) } : null,
     devices: pairs(agg.devices, 6),
     browsers: pairs(agg.browsers, 12),
     os: pairs(agg.os, 12),
@@ -1289,6 +1335,7 @@ function rangeShape(agg) {
     segments: { devices: segList(agg.segDev), channels: segList(agg.segCh) },
     errors: pairs(agg.errors, 20),
     errorPages: pairs(agg.errorPages, 12),
+    frust: rageTotal ? { rage: rageTotal, els: rageEls, pages: pairs(agg.ragePages, 6) } : null,
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
     read: engN ? {
       n: engN,
@@ -1441,6 +1488,10 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const returningUv = Math.min(returning, rangeOut.uv);
   rangeOut.returningUv = returningUv;
   rangeOut.newUv = Math.max(0, rangeOut.uv - returningUv);
+  // 访客到访天数分布：同一访客在统计区间内到访过几天（1 天 / 2–3 天 / 4–7 天 / 8 天以上）
+  const visitDays = [0, 0, 0, 0];
+  for (const n of dayCount.values()) visitDays[n <= 1 ? 0 : n <= 3 ? 1 : n <= 7 ? 2 : 3] += 1;
+  rangeOut.visitDays = visitDays;
 
   // 转化目标（最多 5 个，兼容旧的单个 goal）：事件名或页面路径的转化次数与转化率（转化次数 ÷ 访问次数）
   const goals = (Array.isArray(site.goals) && site.goals.length ? site.goals : (site.goal ? [site.goal] : [])).slice(0, 5);

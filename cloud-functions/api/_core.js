@@ -427,7 +427,25 @@ function hostIn(host, list) {
   return false;
 }
 
-/** 把一次页面浏览归到渠道：direct 直接访问 / search 搜索引擎 / social 社交媒体 / paid 付费推广 / email 邮件营销 / referral 外部链接 */
+/* AI 助手 / AI 搜索来源：从 AI 回答里的链接点进来的访问单独归类（参考 Plausible / Fathom 的 AI 来源统计） */
+const AI_HOSTS = [
+  "chatgpt.com", "chat.openai.com", "openai.com", "perplexity.ai", "pplx.ai", "claude.ai", "claude.com",
+  "gemini.google.com", "bard.google.com", "aistudio.google.com",
+  "copilot.microsoft.com", "copilot.cloud.microsoft", "copilot.github.com",
+  "doubao.com", "kimi.com", "kimi.moonshot.cn", "moonshot.cn", "deepseek.com", "yuanbao.tencent.com",
+  "metaso.cn", "tongyi.aliyun.com", "tongyi.com", "yiyan.baidu.com", "chatglm.cn", "z.ai", "chat.z.ai",
+  "xinghuo.xfyun.cn", "poe.com", "grok.com", "x.ai", "chat.mistral.ai", "mistral.ai", "meta.ai",
+  "manus.im", "coze.cn", "coze.com",
+];
+
+/** 是否为 AI 助手 / AI 搜索来源（按来源域名判断，忽略 www. 前缀） */
+export function isAiHost(ref) {
+  const host = String(ref || "").toLowerCase().replace(/^www\./, "").trim();
+  if (!host || host === "direct") return false;
+  return hostIn(host, AI_HOSTS);
+}
+
+/** 把一次页面浏览归到渠道：direct 直接访问 / search 搜索引擎 / social 社交媒体 / paid 付费推广 / email 邮件营销 / ai AI 助手 / referral 外部链接 */
 export function channelOf(ref, campaign) {
   const r = String(ref || "").toLowerCase();
   const c = String(campaign || "").toLowerCase();
@@ -439,6 +457,7 @@ export function channelOf(ref, campaign) {
   }
   if (!r || r === "direct") return "direct";
   const host = r.replace(/^www\./, "");
+  if (hostIn(host, AI_HOSTS)) return "ai";
   if (hostIn(host, SEARCH_HOSTS) || /(^|\.)google\.[a-z.]+$/.test(host)) return "search";
   if (hostIn(host, SOCIAL_HOSTS)) return "social";
   return "referral";

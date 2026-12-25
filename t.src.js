@@ -251,6 +251,38 @@
     }, true);
   }
 
+  /* ---------- 体验信号：同一元素 1 秒内被连续点击 3 次及以上（连续点击 / 暴怒点击），每次加载每个元素只报一次 ---------- */
+  var RAGE_MAP = { a: "链接", button: "按钮", input: "输入框", select: "下拉框", textarea: "输入框", label: "标签", summary: "折叠项", li: "列表项", img: "图片" };
+  var rageEl = null, rageAt = 0, rageN = 0, rageSent = {};
+  function rageLabel(el) {
+    try {
+      var tag = String(el.tagName || "").toLowerCase();
+      var name = RAGE_MAP[tag] || tag || "元素";
+      var txt = String(el.innerText || el.textContent || el.getAttribute("aria-label") || el.getAttribute("title") || el.id || "");
+      txt = txt.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 24);
+      return (name + (txt ? " " + txt : "")).slice(0, 40);
+    } catch (err) { return ""; }
+  }
+  d.addEventListener("click", function (ev) {
+    try {
+      var target = ev.target;
+      if (!target || target.nodeType !== 1) return;
+      // 点到图标 / 文字时归到最近的可点击元素，避免同一按钮因内部节点不同被拆开
+      var el = target;
+      while (el && el !== d && el.tagName && !/^(a|button|input|select|textarea|label|summary)$/i.test(el.tagName) && !el.getAttribute("onclick") && el.getAttribute("role") !== "button") el = el.parentNode;
+      if (!el || el === d || !el.tagName) el = target;
+      var now = Date.now();
+      if (el === rageEl && now - rageAt <= 1000) rageN++;
+      else { rageEl = el; rageN = 1; }
+      rageAt = now;
+      if (rageN < 3) return;
+      var label = rageLabel(el);
+      if (!label || rageSent[label]) return;
+      rageSent[label] = 1;
+      send("f", "", false, null, { ft: "rage", el: label });
+    } catch (err) {}
+  }, true);
+
   // 单页应用：监听路由变化，自动补发浏览；切换前先上报上一页的阅读数据
   if (w.history && w.history.pushState) {
     var wrap = function (fn) {

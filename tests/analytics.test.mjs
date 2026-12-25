@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -875,7 +875,7 @@ test("新老访客逐日、事件/页面分析明细、漏斗每日完成与推�
   // 逐日新老访客：昨天 2 位新访客，今天 1 位回访
   assert.deepEqual(st.series.map((x) => [x.newUv, x.returningUv]), [[2, 0], [0, 1]]);
   // 推广明细拆成 来源 / 媒介 / 活动 / 浏览
-  assert.deepEqual(st.range.utms, [["baidu", "cpc", "品牌词", 1], ["zhihu", "referral", "", 1]]);
+  assert.deepEqual(st.range.utms, [["baidu", "cpc", "品牌词", 1, "/"], ["zhihu", "referral", "", 1, "/"]]);
   // 事件分析明细
   assert.equal(st.range.eventDetail.length, 1);
   const evd = st.range.eventDetail[0];
@@ -935,6 +935,86 @@ test("recentSessions 按访客 30 分钟会话分组并返回最新会话", asyn
   const one = await recentSessions(db, site, now, { fresh: true, limit: 1 });
   assert.equal(one.length, 1);
   assert.equal(one[0].e, "/c");
+});
+
+test("AI 引流、体验信号、到访天数分布与推广落地页", async () => {
+  // AI 来源识别与渠道归类：AI 助手优先于搜索引擎，付费媒介优先于来源
+  assert.equal(isAiHost("chatgpt.com"), true);
+  assert.equal(isAiHost("www.kimi.moonshot.cn"), true);
+  assert.equal(isAiHost("baidu.com"), false);
+  assert.equal(isAiHost(""), false);
+  assert.equal(channelOf("chatgpt.com"), "ai");
+  assert.equal(channelOf("www.doubao.com"), "ai");
+  assert.equal(channelOf("gemini.google.com"), "ai");
+  assert.equal(channelOf("www.google.com"), "search");
+  assert.equal(channelOf("chatgpt.com", "cpc"), "paid");
+
+  const t0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/land", r: "chatgpt.com", v: "a1", u: "wechat / social / 新品" }),
+    ev({ t: t0 + 8000, p: "/next", v: "a1" }),
+    ev({ t: t0 + 20000, p: "/post", r: "www.doubao.com", v: "a2", d: "mobile" }),
+    ev({ t: t0 + 30000, p: "/land", r: "baidu.com", v: "a3", u: "baidu / cpc / 品牌词" }),
+    { t: t0 + 35000, k: "f", f: "rage", el: "按钮 复制代码", p: "/post", v: "a2" },
+    { t: t0 + 36000, k: "f", f: "rage", el: "  按钮   复制代码 ", p: "/post", v: "a2" },
+    { t: t0 + 37000, k: "f", f: "other", el: "按钮 X", p: "/post", v: "a2" },
+    { t: t0 + 38000, k: "f", f: "rage", el: "", p: "/post", v: "a2" },
+  ];
+  const agg = aggregate(events, { siteId: "ai1", date: "2026-12-25", scope: "day" });
+  // 体验信号不进入浏览、会话与跳出
+  assert.equal(agg.pv, 4);
+  assert.equal(agg.sessions, 3);
+  assert.deepEqual(agg.aiRefs, { "chatgpt.com": 1, "doubao.com": 1 });
+  assert.deepEqual(agg.aiPages, { "/land": 1, "/post": 1 });
+  assert.deepEqual(agg.channels, { social: 1, ai: 1, paid: 1 });
+  assert.deepEqual(agg.segCh.ai, [1, 1, 1, 0]);
+  assert.deepEqual(agg.rageEls, { "按钮 复制代码": 2 });
+  assert.deepEqual(agg.ragePages, { "/post": 2 });
+  assert.equal(agg.campLands["wechat / social / 新品\t/land"], 1);
+  assert.equal(agg.campLands["baidu / cpc / 品牌词\t/land"], 1);
+  // 旧聚合缺少新字段时合并仍正常
+  const legacy = { pv: 1, sessions: 1, bounces: 0, dur: 0, visitors: ["z"], hours: new Array(24).fill(0), pages: { "/": 1 }, refs: { direct: 1 } };
+  const merged = mergeAggs([legacy, agg], { siteId: "ai1", date: "2026-12-25", scope: "range" });
+  assert.equal(merged.aiRefs["chatgpt.com"], 1);
+  assert.equal(merged.rageEls["按钮 复制代码"], 2);
+
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "ai1", tz: TZ, domains: ["ai1.test"] };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const y = Date.UTC(2026, 11, 24, 2, 0, 0);
+  // 昨天：v1 从 ChatGPT 进入 /land（带 utm）→ /next；v2 从豆包进入 /post
+  await db.setJSON("ev/ai1/2026-12-24/10/0001.json", ev({ t: y, p: "/land", r: "chatgpt.com", u: "wechat / social / 新品", v: "v1", h: 10 }));
+  await db.setJSON("ev/ai1/2026-12-24/10/0002.json", ev({ t: y + 8000, p: "/next", v: "v1", h: 10 }));
+  await db.setJSON("ev/ai1/2026-12-24/10/0003.json", ev({ t: y + 60000, p: "/post", r: "doubao.com", v: "v2", h: 10 }));
+  // 今天：v1 再次从 ChatGPT 进入（2 天到访）；v3 从 Perplexity 进入；2 次连续点击
+  await db.setJSON("ev/ai1/2026-12-25/13/0001.json", ev({ t: now - 3600000, p: "/land", r: "chatgpt.com", v: "v1", h: 13 }));
+  await db.setJSON("ev/ai1/2026-12-25/13/0002.json", ev({ t: now - 3595000, p: "/next", v: "v1", h: 13 }));
+  await db.setJSON("ev/ai1/2026-12-25/13/0003.json", ev({ t: now - 3000000, p: "/post", r: "perplexity.ai", v: "v3", h: 13 }));
+  await db.setJSON("ev/ai1/2026-12-25/13/0004.json", { t: now - 2900000, k: "f", f: "rage", el: "按钮 复制代码", p: "/post", v: "v3", h: 13 });
+  await db.setJSON("ev/ai1/2026-12-25/13/0005.json", { t: now - 2890000, k: "f", f: "rage", el: "按钮 复制代码", p: "/post", v: "v3", h: 13 });
+
+  const st = await buildStats(db, site, 2, now, { fresh: true });
+  // AI 引流：4 次浏览；来源与落地页（站内后续页面不算 AI 进入）
+  assert.equal(st.range.ai.pv, 4);
+  assert.deepEqual(st.range.ai.sources, [["chatgpt.com", 2], ["doubao.com", 1], ["perplexity.ai", 1]]);
+  assert.deepEqual(st.range.ai.pages, [["/land", 2], ["/post", 2]]);
+  // 渠道归类中 AI 助手按会话计数：昨天 v2（豆包）、今天 v1 与 v3 共 3 个 AI 会话，v1 昨天带 social 媒介算社交
+  assert.deepEqual(st.range.channels, [["ai", 3], ["social", 1]]);
+  // 推广明细带主要落地页
+  assert.deepEqual(st.range.utms, [["wechat", "social", "新品", 1, "/land"]]);
+  // 体验信号
+  assert.deepEqual(st.range.frust, { rage: 2, els: [["按钮 复制代码", 2]], pages: [["/post", 2]] });
+  // 到访天数：v1 到访 2 天，v2 与 v3 各 1 天
+  assert.deepEqual(st.range.visitDays, [2, 1, 0, 0]);
+  assert.equal(st.to, "2026-12-25");
+  assert.equal(st.range.frust.rage, 2);
+  const st1 = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(st1.range.ai.pv, 2);
+  assert.deepEqual(st1.range.visitDays, [2, 0, 0, 0]);
+  const empty = aggregate([ev({ t: t0, p: "/", v: "z1" })], { siteId: "ai1", date: "2026-12-25", scope: "day" });
+  const m2 = mergeAggs([empty], { siteId: "ai1", date: "2026-12-25", scope: "range" });
+  assert.equal(m2.aiRefs && Object.keys(m2.aiRefs).length, 0);
 });
 
 test("页面分组规则、分群表现与今日对比昨日", async () => {

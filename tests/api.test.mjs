@@ -1074,7 +1074,7 @@ test("统计接口返回新老访客逐日、事件 / 页面分析明细、漏�
   const data = await res.json();
   assert.equal(res.status, 200, JSON.stringify(data));
   // 推广明细：来源 / 媒介 / 活动 / 浏览
-  assert.deepEqual(data.range.utms, [["wechat", "social", "年终", 1]]);
+  assert.deepEqual(data.range.utms, [["wechat", "social", "年终", 1, "/a"]]);
   // 事件明细：每日次数、上期、属性
   assert.equal(data.range.eventDetail.length, 1);
   assert.equal(data.range.eventDetail[0].name, "注册");
@@ -1097,6 +1097,56 @@ test("统计接口返回新老访客逐日、事件 / 页面分析明细、漏�
   assert.equal(data.series[0].newUv, 2);
   assert.equal(data.series[0].returningUv, 0);
   await callAdmin({ action: "sites.delete", id: "detail-api" }, { token });
+});
+
+test("采集体验信号与 AI 来源：字段清洗与统计接口联动", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "ai-api", name: "AI 来源", domains: "ai.test", public: true }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://ai.test" };
+  // AI 来源：ChatGPT 带来的浏览落入 /a（带 utm），同一访客 6ms 后到 /b；另一位访客从豆包进入 /b
+  await collect({ s: "ai-api", k: "p", p: "/a?utm_source=wechat&utm_medium=social&utm_campaign=launch", r: "https://chatgpt.com/c/xyz", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "ai-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "ai-api", k: "p", p: "/b", r: "https://www.doubao.com/chat", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.2" });
+  // 体验信号：合法连续点击入库；缺元素描述或类型不符的丢弃
+  let res = await collect({ s: "ai-api", k: "f", ft: "rage", el: "按钮 复制代码", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.3" });
+  assert.equal(res.status, 204);
+  res = await collect({ s: "ai-api", k: "f", ft: "rage", el: "按钮 复制代码", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.4" });
+  assert.equal(res.status, 204);
+  await collect({ s: "ai-api", k: "f", ft: "rage", el: "  ", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.5" });
+  await collect({ s: "ai-api", k: "f", ft: "other", el: "按钮 X", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.6" });
+
+  const raw = evKeys().filter((k) => k.startsWith("ev/ai-api/")).map((k) => JSON.parse(db.store.get(k)));
+  const fr = raw.filter((e) => e.k === "f");
+  assert.equal(fr.length, 2);
+  assert.equal(fr[0].f, "rage");
+  assert.equal(fr[0].el, "按钮 复制代码");
+  assert.equal(fr[0].r, "");
+  const aiRaw = raw.find((e) => e.k === "p" && e.p === "/a");
+  assert.equal(aiRaw.r, "chatgpt.com");
+  assert.equal(aiRaw.u, "wechat / social / launch");
+
+  const stRes = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=ai-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await stRes.json();
+  assert.equal(stRes.status, 200, JSON.stringify(data));
+  assert.equal(data.range.pv, 3);
+  assert.equal(data.range.sessions, 2);
+  assert.equal(data.range.ai.pv, 2);
+  assert.deepEqual(data.range.ai.sources, [["chatgpt.com", 1], ["doubao.com", 1]]);
+  assert.deepEqual(data.range.ai.pages, [["/a", 1], ["/b", 1]]);
+  // 带 utm_medium=social 的会话归社交渠道，豆包会话归 AI 助手
+  assert.deepEqual(data.range.channels, [["ai", 1], ["social", 1]]);
+  assert.deepEqual(data.range.utms, [["wechat", "social", "launch", 1, "/a"]]);
+  assert.deepEqual(data.range.frust, { rage: 2, els: [["按钮 复制代码", 2]], pages: [["/b", 2]] });
+  // 普通访客的陌生来源不会被误判为 AI
+  await collect({ s: "ai-api", k: "p", p: "/c", r: "https://example.org/page", z: "Asia/Shanghai" }, { ...O, ip: "7.9.1.7" });
+  const stRes2 = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=ai-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data2 = await stRes2.json();
+  assert.equal(data2.range.ai.pv, 2);
+  const chans = Object.fromEntries(data2.range.channels);
+  assert.equal(chans.referral, 1);
+  await callAdmin({ action: "sites.delete", id: "ai-api" }, { token });
 });
 
 test("最近会话接口：鉴权、会话分组与分享令牌", async () => {

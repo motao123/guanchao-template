@@ -2,7 +2,7 @@
 
 > 看见每一次到访，不打扰每一位访客。
 
-给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 2.4 KB，接上就能用。
+给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 3.0 KB，接上就能用。
 
 - 线上地址：https://chao.imotao.com/
 - Makers 项目：`guanchao`（`makers-9zmr1slllfm2`，Provider Cnb，绑定 CNB 仓库 `code_free/guanchao`，push 到 main 自动部署）
@@ -24,7 +24,7 @@
 - **转化漏斗**：看板「转化漏斗」卡片上可直接设置 2–6 步（页面路径或事件名，按会话内先后顺序）；显示每步到达次数、相对第一步的到达率、较上一步流失率、完整完成次数、整体转化率（完成 ÷ 访问次数）、上期完成次数与完成来源；配置保存在站点里，公开看板与分享链接也能看到。
 - **实时动态**：看板顶部展示最近 5 分钟浏览量与访客、近 30 分钟每分钟浏览量柱图（悬停看每分钟浏览 / 访客数）以及近 30 分钟正在浏览的页面 Top 6；只在统计区间包含今天时显示。
 - **对比上期**：访问趋势可一键开启「对比上期」，用虚线叠加上一周期等长区间的浏览量 / 访客曲线，悬停提示同步显示上期数值；开关状态保存在浏览器本地。
-- **流量渠道归类**：来源卡片新增「渠道归类」页签，把每次访问按入口来源与 utm 媒介自动归到直接访问 / 搜索引擎 / 社交媒体 / 付费推广 / 邮件营销 / 外部链接，按访问次数统计。
+- **流量渠道归类**：来源卡片新增「渠道归类」页签，把每次访问按入口来源与 utm 媒介自动归到直接访问 / 搜索引擎 / 社交媒体 / 付费推广 / 邮件营销 / 外部链接 / AI 助手，按访问次数统计。
 - **外链与下载**：自动记录的外链点击与文件下载从自定义事件里拆出来单独成卡，按点击 / 下载次数排行（可在卡片里切换「外链点击 / 文件下载」）。
 - **常见路径**：统计会话里连续浏览 2 个及以上页面的高频路线，显示次数与占访问次数的比例（最多 8 条）。
 - **内容阅读**：页面滚动深度（25% 以下 / 25–50% / 50–75% / 75–99% / 读完 100%）与可见阅读时长（10 秒内到 3 分钟以上）分布，以及平均读完比例、平均阅读时长；下方按页面列出平均阅读时长、读完比例与样本数。在切到后台、离开页面或 SPA 切换路由时上报一次。
@@ -38,7 +38,12 @@
 - **页面表现**：页面卡片「表现」页签按浏览量列出每个页面的浏览、访问次数、跳出率与平均停留（页面到下一次浏览的间隔，每次访问的最后一页与单页访问不计入；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问）。
 - **事件与页面明细**：点击事件排行中的任一事件打开详情弹窗（区间次数、上期次数、日均、占访问次数、每日次数柱图、属性分布）；点击页面排行或表现表任一行打开页面详情（浏览量、访问次数、跳出率、平均停留、入口 / 退出与每日浏览量柱图）。
 - **漏斗每日趋势**：漏斗卡片在完整完成 / 整体转化率下方显示每日完整完成次数的迷你柱图。
-- **分群表现**：看板新增「分群表现」卡片，可在「按设备」（桌面 / 手机 / 平板 / 其他）与「按渠道」（直接访问 / 搜索引擎 / 社交媒体 / 付费推广 / 邮件营销 / 外部链接）之间切换，按浏览、访问次数、跳出率、平均停留与页/次对比各分群表现。
+- **分群表现**：看板新增「分群表现」卡片，可在「按设备」（桌面 / 手机 / 平板 / 其他）与「按渠道」（直接访问 / 搜索引擎 / 社交媒体 / 付费推广 / 邮件营销 / 外部链接 / AI 助手）之间切换，按浏览、访问次数、跳出率、平均停留与页/次对比各分群表现。
+- **AI 引流**：自动识别从 ChatGPT、Claude、Gemini、Copilot、豆包、Kimi、DeepSeek、腾讯元宝、秘塔等 AI 助手 / AI 搜索回答里点进来的访问；看板「AI 引流」卡片显示总浏览、来源排行与落地页面，渠道归类与分群表现里也会出现「AI 助手」。
+- **数据解读**：看板根据当前周期数据自动归纳 5–7 条要点（流量涨跌、主要来源、热门页面、跳出率与停留、目标转化、设备与地区、最活跃时段、加载性能与脚本错误等），纯本地规则生成，不调用外部服务，仅作参考。
+- **体验信号**：统计脚本自动识别连续快速点击（同一元素 1 秒内被点 3 次及以上，每次加载每个元素只报一次），看板「体验信号」卡片汇总次数、元素与所在页面；只记录元素类型与最多 24 字文字，不含访客信息，不计入浏览量。
+- **到访天数分布**：停留与访问深度卡片新增「到访天数」分布（1 天 / 2–3 天 / 4–7 天 / 8 天以上），按同一访客在统计周期内到访的日期数统计，用来观察访客粘性。
+- **推广落地页**：推广明细表新增「主要落地页」列，按带 utm 的访问会话统计每个推广链接第一次落到的页面；CSV 同步导出。
 - **页面分组**：站点设置里可按 `规则 = 分组名` 配置最多 20 条分组规则（如 `/posts = 文章`、`/tools/* = 工具`，支持 `*` 通配与路径前缀），页面卡片「分组」页签按规则汇总浏览、入口、退出与最大页面。
 - **今日对比昨日**：今日 / 单日时段分布右上角可打开「对比昨日 / 对比前一日」，用虚线叠加上一天同一小时的浏览量，悬停同时显示两天数值。
 - **脚本错误**：`t.js` 自动捕获页面脚本错误与未处理的 Promise 拒绝（每次加载最多 5 条），看板汇总错误信息与所在页面；只记录错误信息前 120 字与页面路径，不含堆栈与访客信息，不计入浏览量。
@@ -68,8 +73,8 @@ tests/                  自动化测试（node:test + 内存 Blob）：聚合、
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
-t.js                    统计脚本（terser 压缩后约 5.7 KB、gzip 后约 2.6 KB，无依赖）
-t.src.js                统计脚本源码（约 11.0 KB；改完运行 npm run build:script 重新生成 t.js）
+t.js                    统计脚本（terser 压缩后约 6.7 KB、gzip 后约 3.0 KB，无依赖）
+t.src.js                统计脚本源码（约 13.1 KB；改完运行 npm run build:script 重新生成 t.js）
 manifest.json / robots.txt / favicon.ico
 brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
@@ -108,7 +113,7 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 { "s": "tools", "k": "p", "e": "", "p": "/tool.html?t=b64-encode", "r": "https://www.baidu.com/s?wd=x", "z": "Asia/Shanghai" }
 ```
 
-- `s` 站点编号；`k` 为 `p`（浏览）、`e`（自定义事件，`e` 为事件名，≤ 40 字）、`g`（内容阅读）或 `v`（加载性能）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）；`ti` 为可选页面标题（仅 `p` 记录，去控制字符并压缩空白，≤ 80 字）；`lg` 为可选浏览器语言（仅 `p` 记录，统一转小写，如 `zh-cn`、`en-us`，≤ 16 字）；`sw` 为可选屏幕宽度像素（仅 `p` 记录，服务端只保存档位 `xs` <480 / `sm` 480–767 / `md` 768–1023 / `lg` 1024–1439 / `xl` 1440–1919 / `xxl` ≥1920）；`a` 为可选事件属性对象（仅事件，最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，存进事件字段 `a`）。
+- `s` 站点编号；`k` 为 `p`（浏览）、`e`（自定义事件，`e` 为事件名，≤ 40 字）、`g`（内容阅读）、`v`（加载性能）、`x`（脚本错误）或 `f`（体验信号：`ft: "rage"`，`el` 为元素描述 ≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）；`ti` 为可选页面标题（仅 `p` 记录，去控制字符并压缩空白，≤ 80 字）；`lg` 为可选浏览器语言（仅 `p` 记录，统一转小写，如 `zh-cn`、`en-us`，≤ 16 字）；`sw` 为可选屏幕宽度像素（仅 `p` 记录，服务端只保存档位 `xs` <480 / `sm` 480–767 / `md` 768–1023 / `lg` 1024–1439 / `xl` 1440–1919 / `xxl` ≥1920）；`a` 为可选事件属性对象（仅事件，最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，存进事件字段 `a`）。
 - 内容阅读 `k: "g"`：`sd` 为滚动深度百分比（0–100，越界截断），`ed` 为可见阅读时长秒数（0–1800，越界截断）；只用于阅读分布，不计入浏览量、会话与跳出。
 - 加载性能 `k: "v"`：`ttfb`（0–60000 毫秒）、`dcl`（0–120000）、`load`（0–300000）、`lcp`（0–120000；0 或缺省表示浏览器未提供，不计入 LCP 分布与平均值）、`cls`（0–100，保留 3 位小数）；只用于加载性能统计。
 - 忽略路径：站点配置的 `exclude` 规则在入库前匹配规范化路径，命中的上报直接丢弃（返回 `204`，不写入）；自定义事件同样按当前页路径匹配。
@@ -119,7 +124,7 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 
 ### `GET /api/stats?site=<id>&days=1|7|30|90[&from=YYYY-MM-DD&to=YYYY-MM-DD][&fresh=1][&share=<只读分享令牌>]`
 
-返回：`site`（含 `goal`、`goals`、`labels`、`funnel`、`retention`、`cors`、`notes`、`webhookOn`；不返回 Webhook 地址）、`days`、`from`、`to`、`today`、`series[]`、`prevSeries[]`（上一周期逐日序列，与 `series` 按天对齐；两者每项为 `{ d, pv, uv, sessions, bounces, dur }`，`series` 另有逐日 `newUv` / `returningUv`，新访客 = 区间及上一周期内首次出现）、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/pageStats/pageGroups/segments/refs/channels/campaigns/utms/devices/browsers/os/countries/languages/screens/events/props/errors/errorPages/eventDetail/pageDetail/newUv/returningUv，设置目标时还有 `goal` 与 `goals`，设置漏斗时还有 `funnel`）、`prev`、`realtime`、`recent[]`、`notes[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`channels` 为流量渠道归类（`direct/search/social/paid/email/referral`，按访问的入口来源计数），`props` 为事件属性汇总，`languages` 为浏览器语言分布，`screens` 为屏幕宽度档位分布（`xs/sm/md/lg/xl/xxl`）；`newUv` / `returningUv` 为新访客与回访访客（同一自然月内、当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions, sources, sourceTotal, series }` 为第一个目标（兼容旧字段），`goals` 为全部目标数组（最多 5 个，字段相同；`series` 为与 `series` 按天对齐的每日转化次数）；`pageStats` 为页面表现 `[[页面, 浏览, 访问次数, 跳出次数, 平均停留秒], …]`（按浏览量取前 20 个页面，升级前的旧聚合为空数组）；`errors` 为脚本错误 `[[错误信息, 次数], …]`（最多 20 条），`errorPages` 为错误所在页面 `[[页面, 次数], …]`（最多 12 条）；`utms` 为推广明细 `[[来源, 媒介, 活动, 浏览量], …]`（最多 20 条，由推广渠道标签拆分）；`pageGroups` 为页面分组 `[[分组, 浏览, 入口, 退出, 最大页面, 最大页面浏览], …]`（未配置分组规则时为空数组，未命中规则的页面归入「未分组」）；`segments` 为分群表现 `{ devices: [[设备, 浏览, 访问次数, 跳出次数, 停留秒数], …], channels: [[渠道, 浏览, 访问次数, 跳出次数, 停留秒数], …] }`；`eventDetail` 为事件分析明细（前 20 个事件）`[{ name, total, prevTotal, series, props }]`（`series` 与 `series` 按天对齐，`props` 为该事件的属性 `{键=值, 次数}` Top 8）；`pageDetail` 为页面分析明细（前 20 个页面）`[{ page, pv, sessions, bounces, avgSec, entries, exits, title, series }]`（`series` 为该页每日浏览量），`rate` 为百分比，`sources` 为包含该目标的会话按入口来源计数 `[[来源, 次数], …]` 最多 6 条、`sourceTotal` 为命中会话总数；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP），统计区间不含今天时为空数组、`realtime` 为 `{ pv: 0, uv: 0, minutes: [], pages: [] }`；`realtime = { pv, uv, minutes, pages }`，`minutes` 为近 30 分钟每分钟 `{ t, pv, uv }`（30 项，最新一分钟在最后），`pages` 为近 30 分钟浏览最多的页面 `[[页面, 次数], …]` 最多 6 条；`prevHours` 仅在单日视图（`days === 1`）返回，为前一天 24 小时浏览量数组；`titles` 为页面路径 → 自动采集到的页面标题（只保留仍在热门页面内的）；`journeys` 为常见路径 `[[[页面, …], 次数], …]`（最多 8 条）；`durHist` 为停留时长 5 档（10 秒内 / 10–30 秒 / 30–60 秒 / 1–3 分钟 / 3 分钟以上）的会话数，`depthHist` 为访问深度 5 档（1 / 2 / 3–5 / 6–10 / ≥11 页）的会话数；`heat` 为 7×24 矩阵（第 0 行为周一，按浏览量）；`funnel = { steps: [{ step, count, rate, drop }], entered, completed, tracked, rate, prevCompleted, sampled, sources, sourceTotal, series }`，`rate` / `drop` 为百分比，`tracked` 为含会话步骤序列的可统计访问次数（整体转化率分母，兼容升级前没有序列的旧日聚合），`sampled` 表示当日会话或页面过多、结果为抽样估算，`series` 为逐日完整完成次数（与 `series` 按天对齐），`sources` 为完成全部步骤的会话按入口来源计数（最多 6 条）、`sourceTotal` 为完成会话总数（升级前的旧聚合没有来源记录时为空）；`flows` 为页面流向 `[[from, to, count], …]`（最多 8 条，来自会话步骤序列里相邻页面）；`read = { n, avgSec, avgDepth, edHist, sdHist, pages }` 为内容阅读（`avgSec` 平均可见阅读秒数、`avgDepth` 平均滚动深度百分比、`edHist` 阅读时长 5 档、`sdHist` 滚动深度 5 档、`pages` 为页面阅读明细 `[[页面, 次数, 平均阅读秒, 平均读完%], …]` 最多 8 条），没有阅读样本时为 `null`；`perf = { n, lcp, ttfb, dcl, load, cls, lcpHist, ttfbHist, clsHist, pages }` 为加载性能（`lcp` 单位毫秒，只统计有 LCP 的样本；`cls` 为平均值保留 3 位小数；`lcpHist` / `ttfbHist` 各 5 档、`clsHist` 4 档；`pages` 为较慢页面明细 `[[页面, 次数, 平均 LCP, 平均 TTFB, LCP 样本数], …]` 最多 8 条，按平均 LCP 降序），没有性能样本时为 `null`；`retention` 仅 `days >= 30` 时计算，为 `{ weeks: 8, rows: [{ start, end, size, rates }] }`（最新队列在前，`rates[j]` 为第 j 周回访占比，未到的周不出现），不足 30 天时为 `null`；`notes` 为落在统计区间内的事件标注 `[{ d, t }, …]`。
+返回：`site`（含 `goal`、`goals`、`labels`、`funnel`、`retention`、`cors`、`notes`、`webhookOn`；不返回 Webhook 地址）、`days`、`from`、`to`、`today`、`series[]`、`prevSeries[]`（上一周期逐日序列，与 `series` 按天对齐；两者每项为 `{ d, pv, uv, sessions, bounces, dur }`，`series` 另有逐日 `newUv` / `returningUv`，新访客 = 区间及上一周期内首次出现）、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/pageStats/pageGroups/segments/refs/channels/campaigns/utms/devices/browsers/os/countries/languages/screens/events/props/errors/errorPages/eventDetail/pageDetail/newUv/returningUv，设置目标时还有 `goal` 与 `goals`，设置漏斗时还有 `funnel`）、`prev`、`realtime`、`recent[]`、`notes[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`channels` 为流量渠道归类（`direct/search/social/paid/email/ai/referral`，按访问的入口来源计数），`props` 为事件属性汇总，`languages` 为浏览器语言分布，`screens` 为屏幕宽度档位分布（`xs/sm/md/lg/xl/xxl`）；`newUv` / `returningUv` 为新访客与回访访客（同一自然月内、当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions, sources, sourceTotal, series }` 为第一个目标（兼容旧字段），`goals` 为全部目标数组（最多 5 个，字段相同；`series` 为与 `series` 按天对齐的每日转化次数）；`pageStats` 为页面表现 `[[页面, 浏览, 访问次数, 跳出次数, 平均停留秒], …]`（按浏览量取前 20 个页面，升级前的旧聚合为空数组）；`errors` 为脚本错误 `[[错误信息, 次数], …]`（最多 20 条），`errorPages` 为错误所在页面 `[[页面, 次数], …]`（最多 12 条）；`utms` 为推广明细 `[[来源, 媒介, 活动, 浏览量, 主要落地页], …]`（最多 20 条，由推广渠道标签拆分，主要落地页为带 utm 的会话第一次落到的页面）；`ai` 为 AI 引流 `{ pv, sources, pages }`（来自 AI 助手 / AI 搜索的浏览、来源与落地页面，没有时为 `null`）；`frust` 为体验信号 `{ rage, els, pages }`（连续快速点击次数、元素与页面，没有时为 `null`）；`visitDays` 为访客到访天数 4 档分布（1 天 / 2–3 天 / 4–7 天 / 8 天以上）；`pageGroups` 为页面分组 `[[分组, 浏览, 入口, 退出, 最大页面, 最大页面浏览], …]`（未配置分组规则时为空数组，未命中规则的页面归入「未分组」）；`segments` 为分群表现 `{ devices: [[设备, 浏览, 访问次数, 跳出次数, 停留秒数], …], channels: [[渠道, 浏览, 访问次数, 跳出次数, 停留秒数], …] }`；`eventDetail` 为事件分析明细（前 20 个事件）`[{ name, total, prevTotal, series, props }]`（`series` 与 `series` 按天对齐，`props` 为该事件的属性 `{键=值, 次数}` Top 8）；`pageDetail` 为页面分析明细（前 20 个页面）`[{ page, pv, sessions, bounces, avgSec, entries, exits, title, series }]`（`series` 为该页每日浏览量），`rate` 为百分比，`sources` 为包含该目标的会话按入口来源计数 `[[来源, 次数], …]` 最多 6 条、`sourceTotal` 为命中会话总数；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP），统计区间不含今天时为空数组、`realtime` 为 `{ pv: 0, uv: 0, minutes: [], pages: [] }`；`realtime = { pv, uv, minutes, pages }`，`minutes` 为近 30 分钟每分钟 `{ t, pv, uv }`（30 项，最新一分钟在最后），`pages` 为近 30 分钟浏览最多的页面 `[[页面, 次数], …]` 最多 6 条；`prevHours` 仅在单日视图（`days === 1`）返回，为前一天 24 小时浏览量数组；`titles` 为页面路径 → 自动采集到的页面标题（只保留仍在热门页面内的）；`journeys` 为常见路径 `[[[页面, …], 次数], …]`（最多 8 条）；`durHist` 为停留时长 5 档（10 秒内 / 10–30 秒 / 30–60 秒 / 1–3 分钟 / 3 分钟以上）的会话数，`depthHist` 为访问深度 5 档（1 / 2 / 3–5 / 6–10 / ≥11 页）的会话数；`heat` 为 7×24 矩阵（第 0 行为周一，按浏览量）；`funnel = { steps: [{ step, count, rate, drop }], entered, completed, tracked, rate, prevCompleted, sampled, sources, sourceTotal, series }`，`rate` / `drop` 为百分比，`tracked` 为含会话步骤序列的可统计访问次数（整体转化率分母，兼容升级前没有序列的旧日聚合），`sampled` 表示当日会话或页面过多、结果为抽样估算，`series` 为逐日完整完成次数（与 `series` 按天对齐），`sources` 为完成全部步骤的会话按入口来源计数（最多 6 条）、`sourceTotal` 为完成会话总数（升级前的旧聚合没有来源记录时为空）；`flows` 为页面流向 `[[from, to, count], …]`（最多 8 条，来自会话步骤序列里相邻页面）；`read = { n, avgSec, avgDepth, edHist, sdHist, pages }` 为内容阅读（`avgSec` 平均可见阅读秒数、`avgDepth` 平均滚动深度百分比、`edHist` 阅读时长 5 档、`sdHist` 滚动深度 5 档、`pages` 为页面阅读明细 `[[页面, 次数, 平均阅读秒, 平均读完%], …]` 最多 8 条），没有阅读样本时为 `null`；`perf = { n, lcp, ttfb, dcl, load, cls, lcpHist, ttfbHist, clsHist, pages }` 为加载性能（`lcp` 单位毫秒，只统计有 LCP 的样本；`cls` 为平均值保留 3 位小数；`lcpHist` / `ttfbHist` 各 5 档、`clsHist` 4 档；`pages` 为较慢页面明细 `[[页面, 次数, 平均 LCP, 平均 TTFB, LCP 样本数], …]` 最多 8 条，按平均 LCP 降序），没有性能样本时为 `null`；`retention` 仅 `days >= 30` 时计算，为 `{ weeks: 8, rows: [{ start, end, size, rates }] }`（最新队列在前，`rates[j]` 为第 j 周回访占比，未到的周不出现），不足 30 天时为 `null`；`notes` 为落在统计区间内的事件标注 `[{ d, t }, …]`。
 
 自定义区间：同时传 `from` 与 `to`（`YYYY-MM-DD`）时按区间统计，`days` 由区间跨度决定（含首尾，1–90 天）；`to` 不能晚于站点时区的今天，区间倒置、结束晚于今天或超过 90 天时自动退回近 `days` 天。上一周期为紧邻区间开始日期之前的等长区间。
 
@@ -256,7 +261,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 ## 隐私口径
 
-采集：页面路径（去跟踪参数）、页面标题（浏览器 `document.title`，≤ 80 字）、来源域名（站内跳转记为直接访问，会话入口来源用于渠道归类与转化归因）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、浏览器语言标签（如 `zh-cn`，≤ 16 字）、屏幕宽度档位（只存 `xs`–`xxl` 六档，不存分辨率）、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、会话内的页面与事件步骤序列（只含路径与事件名，不含访客标识）、滚动深度与可见阅读时长（页面隐藏/离开时上报一次）、页面加载性能（LCP / TTFB / CLS / 完整加载耗时，仅数值）、脚本错误信息（前 120 字，不含堆栈）与所在页面、自定义事件名与事件属性（含自动记录的外链域名 / 下载文件名，不存完整目标地址；属性值由站长通过 `track` 主动传入，最多 5 个键值）。
+采集：页面路径（去跟踪参数）、页面标题（浏览器 `document.title`，≤ 80 字）、来源域名（站内跳转记为直接访问，会话入口来源用于渠道归类与转化归因）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、浏览器语言标签（如 `zh-cn`，≤ 16 字）、屏幕宽度档位（只存 `xs`–`xxl` 六档，不存分辨率）、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、会话内的页面与事件步骤序列（只含路径与事件名，不含访客标识）、滚动深度与可见阅读时长（页面隐藏/离开时上报一次）、页面加载性能（LCP / TTFB / CLS / 完整加载耗时，仅数值）、脚本错误信息（前 120 字，不含堆栈）与所在页面、连续快速点击的元素类型与最多 24 字文字及所在页面、自定义事件名与事件属性（含自动记录的外链域名 / 下载文件名，不存完整目标地址；属性值由站长通过 `track` 主动传入，最多 5 个键值）。
 
 不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
 
@@ -300,4 +305,5 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 多转化目标最多 5 个，转化次数基于日聚合的页面 Top 80 / 事件 Top 40；目标来源与漏斗完成来源按会话计（命中目标 / 走完漏斗的会话数），与按事件次数或页面浏览量计的转化次数口径不同；多天合并后会话序列超过 8000 条时为抽样估算。
 - 实时动态的近 30 分钟序列依赖当天原始明细：当天结算后不可用，跨零点时只包含零点之后的部分，且实例内缓存 12 秒（`fresh=1` 可绕过）；历史区间不返回实时序列。
 - 对比上期使用上一周期等长区间的逐日数据，上一周期没有数据时显示为 0 线；开关状态只保存在浏览器本地，不随分享链接同步。
+- AI 引流按来源域名识别（ChatGPT、Claude、Gemini、Copilot、豆包、Kimi、DeepSeek、腾讯元宝、秘塔等），AI 客户端常不带 Referer，这类访问会记为直接访问；带 utm 媒介的访问仍按媒介归类。体验信号（连续快速点击）由统计脚本在 1 秒内同一元素被点 3 次及以上时上报（每次加载每个元素只报一次），连续点击不计入浏览量、会话与事件；到访天数按每日访客哈希集合统计，单日超过 5000 人或跨月哈希换新时为近似值；推广落地页只统计升级后带 utm 的新会话。
 - 周报与月报都是弹窗里按需生成（分别对比前 7 / 30 天），不发送邮件或外部消息。

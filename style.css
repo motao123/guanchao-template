@@ -1023,3 +1023,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (max-width: 640px) {
   .ov-compare-card .card-body { padding-left: 14px; padding-right: 14px; }
 }
+
+/* ============ 数据解读 ============ */
+.digest-card { margin-top: 16px; }
+.dg-list { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 28px; margin: 0; padding: 0; }
+.dg-item { display: flex; align-items: flex-start; gap: 9px; min-width: 0; padding: 6px 0; font-size: 13px; line-height: 1.65; }
+.dg-tag { flex: none; margin-top: 1px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 650; line-height: 1.5; background: var(--surface-3); color: var(--ink-2); white-space: nowrap; }
+.dg-tag.up { background: var(--good-soft); color: var(--good); }
+.dg-tag.down { background: var(--bad-soft); color: var(--bad); }
+.dg-tag.warn { background: var(--coral-soft); color: var(--coral); }
+.dg-text { min-width: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+@media (max-width: 860px) {
+  .dg-list { grid-template-columns: 1fr; gap: 0; }
+}
