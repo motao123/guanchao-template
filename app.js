@@ -1108,6 +1108,7 @@
     const domains = (s.domains || []).slice(0, 2).map(esc).join("、") || "未设置域名";
 
     let body = "";
+    let canQuick = false;
     if (empty) {
       const snip = `<script defer src="${BASE}/t.js" data-site="${esc(s.id)}"><\/script>`;
       body = `<div class="card empty-board">
@@ -1241,7 +1242,7 @@
 
       const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
       const canEdit = !!state.token && !readOnly;
-      const canQuick = canEdit && !(typeof isDemoRole === "function" && isDemoRole());
+      canQuick = canEdit && !(typeof isDemoRole === "function" && isDemoRole());
       const insight = `<div class="card insight-card" aria-label="访客结构">
           <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
           <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${singleDay ? (isCustom ? "前一天也来过" : "昨天也来过") : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
