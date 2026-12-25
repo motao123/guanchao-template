@@ -10,6 +10,7 @@ import {
   parseGoal,
   parseGoals,
   parseLabels,
+  parseGroups,
   parseFunnel,
   parseRetention,
   parseCors,
@@ -21,7 +22,7 @@ import {
   SITE_RE,
 } from "./_core.js";
 import { dropLiveCache, dropPurgeCache, purgeExpired } from "./_agg.js";
-import { listShares, createShare, updateShareDays, deleteShare, publicShare, removeSiteShares } from "./_share.js";
+import { listShares, createShare, updateShareDays, deleteShare, publicShare, removeSiteShares, SHARE_RE, cleanShareDays, cleanShareLabel, shareKey } from "./_share.js";
 import { sendTestWebhook, sendReport, dropNotifyCache } from "./_notify.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
@@ -101,6 +102,7 @@ export async function onRequestPost({ request, env }) {
       const goals = parseGoals(body.goals !== undefined ? body.goals : body.goal);
       const goal = goals[0] || "";
       const labels = parseLabels(body.labels);
+      const groups = parseGroups(body.groups);
       const funnel = parseFunnel(body.funnel);
       const retention = parseRetention(body.retention);
       const cors = parseCors(body.cors);
@@ -111,7 +113,7 @@ export async function onRequestPost({ request, env }) {
         hook = parseHook(hookRaw, body.webhookType);
         if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
       }
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, goals, labels, funnel, retention, cors, notes, createdAt: now, updatedAt: now };
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, goals, labels, groups, funnel, retention, cors, notes, createdAt: now, updatedAt: now };
       if (hook) site.hook = hook;
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
@@ -145,6 +147,7 @@ export async function onRequestPost({ request, env }) {
         next.goal = goals[0] || "";
       }
       if (body.labels !== undefined) next.labels = parseLabels(body.labels);
+      if (body.groups !== undefined) next.groups = parseGroups(body.groups);
       if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);
       if (body.cors !== undefined) next.cors = parseCors(body.cors);
@@ -268,6 +271,97 @@ export async function onRequestPost({ request, env }) {
       const res = await sendReport(site, body.title, text);
       if (!res.ok) return json({ ok: false, error: "推送失败：" + (res.error || "目标没有返回成功") }, 502);
       return json({ ok: true, type: res.type, status: res.status });
+    }
+
+    if (action === "backup.export") {
+      const sites = [];
+      const sl = await db.list({ prefix: "meta/site/", consistency: "strong" }).catch(() => ({ blobs: [] }));
+      const siteKeys = sl.blobs.map((b) => b.key).filter((k) => k.endsWith(".json"));
+      for (let i = 0; i < siteKeys.length; i += 12) {
+        const batch = await Promise.all(siteKeys.slice(i, i + 12).map((k) => db.get(k, { type: "json", consistency: "strong" }).catch(() => null)));
+        for (const s of batch) if (s && typeof s === "object" && s.id) sites.push(s);
+      }
+      sites.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+      const shares = [];
+      const shl = await db.list({ prefix: "meta/share/", consistency: "strong" }).catch(() => ({ blobs: [] }));
+      const shareKeys = shl.blobs.map((b) => b.key).filter((k) => k.endsWith(".json"));
+      for (let i = 0; i < shareKeys.length; i += 20) {
+        const batch = await Promise.all(shareKeys.slice(i, i + 20).map((k) => db.get(k, { type: "json", consistency: "strong" }).catch(() => null)));
+        for (const rec of batch) if (rec && typeof rec === "object" && SHARE_RE.test(rec.token || "")) shares.push(rec);
+      }
+      return json({ ok: true, data: { version: 1, exportedAt: now, sites, shares } });
+    }
+
+    if (action === "backup.import") {
+      let data = body.data;
+      if (typeof data === "string") {
+        try {
+          data = JSON.parse(data);
+        } catch (err) {
+          return json({ ok: false, error: "备份文件不是合法的 JSON。" }, 400);
+        }
+      }
+      if (!data || typeof data !== "object" || Array.isArray(data)) return json({ ok: false, error: "备份文件格式不正确。" }, 400);
+      const rawSites = Array.isArray(data.sites) ? data.sites.slice(0, 100) : [];
+      const rawShares = Array.isArray(data.shares) ? data.shares.slice(0, 500) : [];
+      let sitesOk = 0;
+      let skipped = 0;
+      const importedIds = new Set();
+      for (const raw of rawSites) {
+        if (!raw || typeof raw !== "object") { skipped += 1; continue; }
+        const id = String(raw.id || "").trim().toLowerCase();
+        if (!SITE_RE.test(id)) { skipped += 1; continue; }
+        const domains = parseDomains(raw.domains);
+        if (!domains.length) { skipped += 1; continue; }
+        const goals = parseGoals(raw.goals !== undefined ? raw.goals : raw.goal);
+        const hook = raw.hook && raw.hook.url ? parseHook(raw.hook.url, raw.hook.type) : null;
+        const site = {
+          id,
+          name: cleanName(raw.name) || id,
+          domains,
+          tz: raw.tz && validTz(raw.tz) ? raw.tz : DEFAULT_TZ,
+          public: !!raw.public,
+          exclude: parseExclude(raw.exclude),
+          goal: goals[0] || "",
+          goals,
+          labels: parseLabels(raw.labels),
+          funnel: parseFunnel(raw.funnel),
+          retention: parseRetention(raw.retention),
+          cors: parseCors(raw.cors),
+          notes: parseNotes(raw.notes),
+          groups: parseGroups(raw.groups),
+          createdAt: Number(raw.createdAt) || now,
+          updatedAt: Number(raw.updatedAt) || now,
+        };
+        if (hook) site.hook = hook;
+        await db.setJSON(siteKey(id), site);
+        importedIds.add(id);
+        sitesOk += 1;
+      }
+      let sharesOk = 0;
+      for (const raw of rawShares) {
+        if (!raw || typeof raw !== "object") { skipped += 1; continue; }
+        const token = String(raw.token || "");
+        const siteId = String(raw.site || "").trim().toLowerCase();
+        if (!SHARE_RE.test(token) || !SITE_RE.test(siteId)) { skipped += 1; continue; }
+        const exists = importedIds.has(siteId) || !!(await getSite(db, siteId, { refresh: true }));
+        if (!exists) { skipped += 1; continue; }
+        const rec = {
+          token,
+          site: siteId,
+          days: cleanShareDays(raw.days),
+          label: cleanShareLabel(raw.label),
+          createdAt: Number(raw.createdAt) || now,
+          expiresAt: Number(raw.expiresAt) || 0,
+          lastUsedAt: Number(raw.lastUsedAt) || 0,
+        };
+        await db.setJSON(shareKey(token), rec);
+        sharesOk += 1;
+      }
+      for (const id of importedIds) dropSiteCache(id);
+      dropLiveCache();
+      dropNotifyCache();
+      return json({ ok: true, sites: sitesOk, shares: sharesOk, skipped });
     }
 
     if (action === "debug") {

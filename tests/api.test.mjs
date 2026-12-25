@@ -1216,3 +1216,85 @@ test("报告推送 Webhook：发送周报文字并校验站点配置", async () 
   await callAdmin({ action: "sites.delete", id: "report-api" }, { token });
   await callAdmin({ action: "sites.delete", id: "report-api2" }, { token });
 });
+
+test("页面分组配置、分群接口与配置备份恢复", async () => {
+  // 站点分组配置
+  let r = await callAdmin({ action: "sites.create", id: "v24-api", name: "分组接口", domains: "v24.test", public: true, groups: "/posts = 文章\n/tools = 工具", goals: "注册", funnel: ["/posts/a", "/posts/b"], notes: "2026-12-25 = 上线" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.groups, [{ p: "/posts", n: "文章" }, { p: "/tools", n: "工具" }]);
+  r = await callAdmin({ action: "sites.update", id: "v24-api", groups: "/posts = 内容" }, { token });
+  assert.deepEqual(r.data.site.groups, [{ p: "/posts", n: "内容" }]);
+  r = await callAdmin({ action: "sites.update", id: "v24-api", groups: "/posts = 文章\n/tools = 工具" }, { token });
+  assert.deepEqual(r.data.site.groups, [{ p: "/posts", n: "文章" }, { p: "/tools", n: "工具" }]);
+
+  const O = { origin: "https://v24.test" };
+  await collect({ s: "v24-api", k: "p", p: "/posts/a", r: "https://www.baidu.com/s?wd=1", z: "Asia/Shanghai" }, { ...O, ip: "7.3.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v24-api", k: "p", p: "/posts/b", z: "Asia/Shanghai" }, { ...O, ip: "7.3.1.1" });
+  await collect({ s: "v24-api", k: "p", p: "/tools/x", r: "https://zhihu.com/q/1", z: "Asia/Shanghai" }, { ...O, ip: "7.3.1.2" });
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v24-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  assert.ok(Array.isArray(data.range.segments.devices) && data.range.segments.devices.length >= 1);
+  assert.ok(data.range.segments.channels.some((x) => x[0] === "search"));
+  assert.deepEqual(data.range.pageGroups.map((x) => [x[0], x[1]]), [["文章", 2], ["工具", 1]]);
+  assert.equal(data.prevHours.length, 24);
+
+  // 备份导出：包含刚建的站点与分享令牌
+  r = await callAdmin({ action: "shares.create", site: "v24-api", days: 7, label: "备份用" }, { token });
+  const shareToken = r.data.share.token;
+  r = await callAdmin({ action: "backup.export" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data).slice(0, 120));
+  const backup = r.data.data;
+  assert.equal(backup.version, 1);
+  assert.ok(Array.isArray(backup.sites) && backup.sites.some((s) => s.id === "v24-api" && s.groups && s.groups.length === 2));
+  assert.ok(Array.isArray(backup.shares) && backup.shares.some((s) => s.token === shareToken));
+  assert.equal(JSON.stringify(backup).includes("passHash"), false);
+
+  // 删除站点后再导入：配置与分享令牌恢复（统计数据不随备份恢复）
+  await callAdmin({ action: "sites.delete", id: "v24-api" }, { token });
+  r = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v24-api&days=1", { method: "GET", token }), env });
+  assert.equal(r.status, 404);
+  r = await callAdmin({ action: "backup.import", data: backup }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(r.data.sites >= 1);
+  assert.ok(r.data.shares >= 1);
+  r = await callAdmin({ action: "sites.list" }, { token });
+  const restored = r.data.sites.find((s) => s.id === "v24-api");
+  assert.ok(restored, "站点应已恢复");
+  assert.equal(restored.name, "分组接口");
+  assert.deepEqual(restored.groups, [{ p: "/posts", n: "文章" }, { p: "/tools", n: "工具" }]);
+  assert.deepEqual(restored.goals, ["注册"]);
+  assert.deepEqual(restored.funnel, ["/posts/a", "/posts/b"]);
+  assert.equal(restored.notes.length, 1);
+  // 分享令牌恢复后可读（统计为 0）
+  const sr = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=v24-api&days=1&share=${shareToken}`, { method: "GET" }), env });
+  const sd = await sr.json();
+  assert.equal(sr.status, 200, JSON.stringify(sd).slice(0, 100));
+  assert.equal(sd.range.pv, 0);
+
+  // 字符串形式导入 + 非法/不存在的条目跳过
+  const extra = {
+    sites: [
+      { id: "Bad ID", name: "x", domains: "x.test" },
+      { id: "ok-restore", name: "恢复站点", domains: "ok.test", groups: "/a = A", goals: ["注册"], funnel: ["/a", "/b"], notes: "2026-12-25 = 恢复", public: true },
+    ],
+    shares: [
+      { token: "st_" + "a".repeat(24), site: "ok-restore", days: 7, label: "恢复令牌" },
+      { token: "bad-token", site: "ok-restore", days: 7 },
+      { token: "st_" + "b".repeat(24), site: "no-such-site", days: 7 },
+    ],
+  };
+  r = await callAdmin({ action: "backup.import", data: JSON.stringify(extra) }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.sites, 1);
+  assert.equal(r.data.shares, 1);
+  assert.ok(r.data.skipped >= 3);
+  r = await callAdmin({ action: "backup.import", data: "not json" }, { token });
+  assert.equal(r.status, 400);
+  r = await callAdmin({ action: "backup.import", data: [] }, { token });
+  assert.equal(r.status, 400);
+  r = await callAdmin({ action: "sites.delete", id: "ok-restore" }, { token });
+  assert.equal(r.status, 200);
+  await callAdmin({ action: "sites.delete", id: "v24-api" }, { token });
+});

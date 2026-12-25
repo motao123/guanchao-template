@@ -118,6 +118,9 @@ export function emptyAgg(siteId, date, scope, hour) {
     pperf: {},
     // 页面表现：pstat[page] = [访问次数（含该页的会话）, 跳出次数, 页面停留秒数合计, 停留样本数]
     pstat: {},
+    // 分群表现：segDev[device] / segCh[channel] = [浏览, 访问次数, 跳出次数, 停留秒数]
+    segDev: {},
+    segCh: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -224,6 +227,8 @@ function trimAgg(agg) {
   agg.pread = trimPairMap(agg.pread, 60, 3);
   agg.pperf = trimPairMap(agg.pperf, 40, 4);
   agg.pstat = trimPairMap(agg.pstat, 60, 4);
+  agg.segDev = trimPairMap(agg.segDev, 12, 4);
+  agg.segCh = trimPairMap(agg.segCh, 12, 4);
   return agg;
 }
 
@@ -261,6 +266,16 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
         if (s.n === 1) ps[1] += 1;
       }
     }
+    // 分群表现（按设备 / 按渠道）：按会话累计浏览、访问次数、跳出与停留
+    const segKeys = [[agg.segDev, s.d || "other"], [agg.segCh, channelOf(s.ref, s.campaign)]];
+    for (const [map, key] of segKeys) {
+      let row = map[key];
+      if (!row) row = map[key] = [0, 0, 0, 0];
+      row[0] += s.n || 0;
+      row[1] += 1;
+      if (s.n === 1) row[2] += 1;
+      row[3] += sec;
+    }
   };
   const begin = (vid, ev, p) => {
     const s = {
@@ -271,6 +286,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       seq: [p],
       ref: ev.r || "direct",
       campaign: ev.u || "",
+      d: ev.d || "other",
       pages: new Set([p]),
       lastPageT: ev.t,
       lastPageP: p,
@@ -501,6 +517,8 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     addArrMap(out.pread, a.pread, 3);
     addArrMap(out.pperf, a.pperf, 4);
     addArrMap(out.pstat, a.pstat, 4);
+    addArrMap(out.segDev, a.segDev, 4);
+    addArrMap(out.segCh, a.segCh, 4);
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -1168,6 +1186,39 @@ function pairs(map, limit) {
   return arr.slice(0, limit).map(([k, v]) => [k, v]);
 }
 
+/* 页面分组规则匹配：支持 * 通配（按 * 分段前后匹配）；无 * 时按路径前缀匹配（含子路径） */
+function groupMatches(rule, path) {
+  const r = String(rule || "");
+  if (!r) return false;
+  if (r.indexOf("*") >= 0) {
+    const parts = r.split("*");
+    let pos = 0;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      const idx = path.indexOf(part, pos);
+      if (idx < 0) return false;
+      if (i === 0 && idx !== 0) return false;
+      pos = idx + part.length;
+    }
+    const last = parts[parts.length - 1];
+    if (last && !path.endsWith(last)) return false;
+    return true;
+  }
+  const base = r.length > 1 && r.endsWith("/") ? r.slice(0, -1) : r;
+  return path === base || path.startsWith(base + "/");
+}
+
+function segList(map) {
+  const out = [];
+  for (const [k, v] of Object.entries(map || {})) {
+    if (!Array.isArray(v) || !(v[0] > 0)) continue;
+    out.push([k, Math.round(v[0]), Math.round(v[1]), Math.round(v[2]), Math.round(v[3])]);
+  }
+  out.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return out;
+}
+
 function rangeShape(agg) {
   const engN = Math.max(0, Math.round(agg.engN || 0));
   const perfN = Math.max(0, Math.round(agg.perfN || 0));
@@ -1235,6 +1286,7 @@ function rangeShape(agg) {
     durHist: normHist(agg.durHist, 5),
     depthHist: normHist(agg.depthHist, 5),
     pageStats,
+    segments: { devices: segList(agg.segDev), channels: segList(agg.segCh) },
     errors: pairs(agg.errors, 20),
     errorPages: pairs(agg.errorPages, 12),
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
@@ -1453,6 +1505,35 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     };
   });
 
+  // 页面分组：按站点配置的「规则 = 分组名」把页面归组（未命中规则的归入「未分组」）
+  const groupRules = Array.isArray(site.groups) ? site.groups : [];
+  if (groupRules.length) {
+    const gm = new Map();
+    const pickGroup = (p) => {
+      for (const g of groupRules) if (g && groupMatches(g.p, p)) return g.n;
+      return "未分组";
+    };
+    for (const [p, pv] of Object.entries(range.pages || {})) {
+      const n = Number(pv) || 0;
+      if (!n) continue;
+      const gname = pickGroup(p);
+      let row = gm.get(gname);
+      if (!row) gm.set(gname, (row = [0, 0, 0, "", 0]));
+      row[0] += n;
+      row[1] += Number((range.entries || {})[p]) || 0;
+      row[2] += Number((range.exits || {})[p]) || 0;
+      if (n > row[4]) {
+        row[3] = p;
+        row[4] = n;
+      }
+    }
+    rangeOut.pageGroups = Array.from(gm.entries())
+      .map(([name, r]) => [name, r[0], r[1], r[2], r[3], r[4]])
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  } else {
+    rangeOut.pageGroups = [];
+  }
+
   // 活跃热力图：周一至周日 × 24 小时（来自各日聚合的 hours）
   const heat = Array.from({ length: 7 }, () => new Array(24).fill(0));
   for (let i = 0; i < dateList.length; i++) {
@@ -1544,6 +1625,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     recent: live.recent || [],
     notes,
   };
+  // 今日 / 单日视图：返回前一日 24 小时分布，用于时段对比
+  if (days === 1) value.prevHours = (prevAgg.hours || []).map((n) => Number(n) || 0);
   if (statsCache.size > 200) statsCache.clear();
   statsCache.set(sk, { at: now, value });
   return value;

@@ -160,6 +160,7 @@ export function publicSite(site) {
     goals,
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
     funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
+    groups: Array.isArray(site.groups) ? site.groups.slice(0, 20) : [],
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
     notes: Array.isArray(site.notes) ? site.notes.slice(0, 20) : [],
@@ -263,6 +264,36 @@ export function parseLabels(input) {
       if (i < 0) continue;
       add(raw.slice(0, i), raw.slice(i + 1));
     }
+  }
+  return out;
+}
+
+/** 页面分组规则：接受 [{ p, n }] 或「规则 = 分组名」文本行；最多 20 条，分组名 ≤ 20 字 */
+export function parseGroups(input) {
+  let list = [];
+  if (typeof input === "string") {
+    for (const raw of input.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const i = line.indexOf("=");
+      if (i <= 0) continue;
+      list.push({ p: line.slice(0, i).trim(), n: line.slice(i + 1).trim() });
+    }
+  } else if (Array.isArray(input)) {
+    for (const it of input) {
+      if (!it || typeof it !== "object") continue;
+      list.push({ p: it.p != null ? it.p : it.path, n: it.n != null ? it.n : it.name });
+    }
+  }
+  const out = [];
+  const seen = new Set();
+  for (const it of list) {
+    const p = String(it.p == null ? "" : it.p).replace(/\s+/g, "").slice(0, 80);
+    const n = String(it.n == null ? "" : it.n).replace(/\s+/g, " ").trim().slice(0, 20);
+    if (!p || !n || p[0] !== "/" || seen.has(p + "\t" + n)) continue;
+    seen.add(p + "\t" + n);
+    out.push({ p, n });
+    if (out.length >= 20) break;
   }
   return out;
 }

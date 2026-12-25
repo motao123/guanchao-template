@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -935,4 +935,60 @@ test("recentSessions 按访客 30 分钟会话分组并返回最新会话", asyn
   const one = await recentSessions(db, site, now, { fresh: true, limit: 1 });
   assert.equal(one.length, 1);
   assert.equal(one[0].e, "/c");
+});
+
+test("页面分组规则、分群表现与今日对比昨日", async () => {
+  // 规则解析：文本行 / 数组、通配与前缀、去重与非法过滤
+  assert.deepEqual(parseGroups("/posts = 文章\n/articles/* = 文章\ntools = 工具\nbad\n/pages = 页面\n/posts = 文章"), [
+    { p: "/posts", n: "文章" },
+    { p: "/articles/*", n: "文章" },
+    { p: "/pages", n: "页面" },
+  ]);
+  assert.deepEqual(parseGroups([{ p: "/a", n: "A" }, { path: "/b", name: "B" }, { p: "/c", n: "" }, null]), [
+    { p: "/a", n: "A" },
+    { p: "/b", n: "B" },
+  ]);
+  assert.equal(parseGroups(Array.from({ length: 30 }, (_, i) => ({ p: "/p" + i, n: "组" + i }))).length, 20);
+  assert.equal(parseGroups("/x = 超长分组名称超长分组名称超长分组名称超长")[0].n.length, 20);
+
+  const t0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/posts/a", r: "baidu.com", v: "v1", d: "desktop" }),
+    ev({ t: t0 + 8000, p: "/posts/b", v: "v1", d: "desktop" }),
+    ev({ t: t0 + 20000, p: "/tools/x", r: "zhihu.com", v: "v2", d: "mobile" }),
+    ev({ t: t0 + 25000, p: "/other", v: "v2", d: "mobile" }),
+  ];
+  const agg = aggregate(events, { siteId: "s24", date: "2026-12-25", scope: "day" });
+  // segDev / segCh: [浏览, 访问次数, 跳出, 停留秒]
+  assert.deepEqual(agg.segDev, { desktop: [2, 1, 0, 8], mobile: [2, 1, 0, 5] });
+  assert.deepEqual(agg.segCh, { search: [2, 1, 0, 8], social: [2, 1, 0,5] });
+  const merged = mergeAggs([agg, agg], { siteId: "s24", date: "2026-12-25", scope: "range" });
+  assert.deepEqual(merged.segDev.desktop, [4, 2, 0, 16]);
+
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "s24", tz: TZ, domains: ["s24.test"], groups: parseGroups("/posts = 文章\n/tools = 工具") };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const y = Date.UTC(2026, 11, 24, 2, 0, 0);
+  for (let i = 0; i < events.length; i++) await db.setJSON(`ev/s24/2026-12-25/12/000${i}.json`, events[i]);
+  // 前一天同一小时 2 次浏览，其余小时为空
+  await db.setJSON("ev/s24/2026-12-24/10/0001.json", ev({ t: y, p: "/", v: "y1", h: 10 }));
+  await db.setJSON("ev/s24/2026-12-24/10/0002.json", ev({ t: y + 1000, p: "/", v: "y2", h: 10 }));
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.deepEqual(st.range.segments.devices, [["desktop", 2, 1, 0, 8], ["mobile", 2, 1, 0, 5]]);
+  assert.deepEqual(st.range.segments.channels, [["search", 2, 1, 0, 8], ["social", 2, 1, 0, 5]]);
+  // 页面分组：[分组, 浏览, 入口, 退出, 最大页面, 最大页面浏览]；未命中规则归入「未分组」
+  assert.deepEqual(st.range.pageGroups, [
+    ["文章", 2, 1, 1, "/posts/a", 1],
+    ["工具", 1, 1, 0, "/tools/x", 1],
+    ["未分组", 1, 0, 1, "/other", 1],
+  ]);
+  assert.equal(st.prevHours.length, 24);
+  assert.equal(st.prevHours[10], 2);
+  assert.equal(st.prevHours[12], 0);
+  // 多天视图不返回 prevHours；未配置分组时 pageGroups 为空
+  const st7 = await buildStats(db, site, 7, now, { fresh: true });
+  assert.equal("prevHours" in st7, false);
+  const noGroups = await buildStats(db, { ...site, groups: [] }, 1, now, { fresh: true });
+  assert.deepEqual(noGroups.range.pageGroups, []);
 });

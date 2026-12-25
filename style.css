@@ -1013,3 +1013,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .sess-meta { width: 100%; white-space: normal; }
   .sess-page { max-width: 140px; }
 }
+
+/* ============ 站点对比 / 页面分组 / 分群表现 / 备份恢复 ============ */
+.ov-compare-card { margin-top: 14px; }
+.ov-compare { min-width: 560px; }
+.ov-compare td.ps-page a { color: var(--ink); text-decoration: none; font-weight: 600; }
+.ov-compare td.ps-page a:hover { color: var(--aqua); }
+.ps-table td em { font-style: normal; color: var(--ink-3); font-size: 11.5px; margin-left: 4px; }
+@media (max-width: 640px) {
+  .ov-compare-card .card-body { padding-left: 14px; padding-right: 14px; }
+}

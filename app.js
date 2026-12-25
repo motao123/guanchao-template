@@ -951,6 +951,17 @@
     bindQuickActions(site, data, canEdit);
   }
 
+  function pageGroupsTable(list, nameFn) {
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) return `<div class="empty-mini">还没有页面分组：在站点设置里按「规则 = 分组名」配置，例如 <span class="ic">/posts = 文章</span>、<span class="ic">/tools/* = 工具</span>。</div>`;
+    const body = rows.map(([name, pv, entries, exits, topPage, topPv]) => {
+      const label = nameFn ? nameFn(topPage) : topPage;
+      return `<tr><td class="ps-page" title="${esc(name)}">${esc(name)}</td><td>${fmt(pv)}</td><td>${fmt(entries)}</td><td>${fmt(exits)}</td><td class="ps-camp" title="${esc(topPage)}">${esc(label)} <em>${fmt(topPv)}</em></td></tr>`;
+    }).join("");
+    return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>入口</th><th>退出</th><th>最大页面</th></tr></thead><tbody>${body}</tbody></table></div>
+      <p class="ps-note">分组规则在站点设置里配置（每行一条「规则 = 分组名」，支持 <span class="ic">*</span> 通配）；未命中规则的页面归入「未分组」。</p>`;
+  }
+
   /** 页面表现表：每页浏览量、访问次数、跳出率与平均停留 */
   function pageStatsTable(list, nameFn) {
     const rows = Array.isArray(list) ? list : [];
@@ -1094,6 +1105,7 @@
     let goalEditSteps = [];
     let journeyTabs = [];
     let outboundTabs = [];
+    let segTabs = [];
 
     const sharedView = readOnly && state.shareToken;
     const banner = readOnly
@@ -1136,7 +1148,7 @@
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
             <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub" id="trendSub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            ${singleDay ? "" : `<div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>`}
+            <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>
           </div>
           ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
             ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
@@ -1154,6 +1166,7 @@
         { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: pageName, act: "page" },
         { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: pageName, act: "page" },
         { key: "stats", label: "表现", title: "页面表现", sub: "每页的访问次数、跳出率与平均停留 · 按浏览量 · 点击查看明细", list: [], total: 0, table: "pageStats", empty: "升级后新产生的访问才有页面表现数据" },
+        { key: "groups", label: "分组", title: "页面分组", sub: "按站点设置的分组规则汇总 · 按浏览量", list: [], total: 0, table: "pageGroups" },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
@@ -1420,6 +1433,33 @@
           <div class="card-body" id="journeysBody">${journeysListHtml}</div>
         </div>`;
 
+      /* ---------- 分群表现（按设备 / 按渠道） ---------- */
+      const seg = r.segments && typeof r.segments === "object" ? r.segments : null;
+      const segRows = (list, nameFn) => {
+        const arr = Array.isArray(list) ? list : [];
+        if (!arr.length) return `<div class="empty-mini">升级后新产生的访问才会有分群表现数据。</div>`;
+        const body = arr.map(([k, pv, sess, bounces, dur]) => {
+          const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
+          const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
+          const depth = sess ? (pv / sess).toFixed(1) : "0";
+          return `<tr><td class="ps-page" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
+        }).join("");
+        return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>`;
+      };
+      segTabs = [
+        { key: "devices", label: "按设备", sub: "按访问会话的设备类型拆分 · 浏览与访问次数", html: segRows(seg && seg.devices, (k) => DEVICE_NAMES[k] || k) },
+        { key: "channels", label: "按渠道", sub: "按访问入口来源与 utm 媒介归类 · 浏览与访问次数", html: segRows(seg && seg.channels, channelName) },
+      ];
+      const segCard = `<div class="card" id="segCard">
+          <div class="card-head">
+            <div><h2 class="card-title">分群表现</h2><p class="card-sub" id="segSub">${segTabs[0].sub}</p></div>
+            <div class="mini-tabs" role="tablist" aria-label="分群维度">
+              ${segTabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" class="${i === 0 ? "active" : ""}">${t.label}</button>`).join("")}
+            </div>
+          </div>
+          <div class="card-body" id="segBody">${segTabs[0].html}</div>
+        </div>`;
+
       /* ---------- 活跃时段热力图 ---------- */
       let heatCard = "";
       const heat = Array.isArray(r.heat) ? r.heat : null;
@@ -1540,6 +1580,7 @@
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
+        ${segCard}
         ${heatCard}
         <div class="grid-2">${readCard}${perfCard}</div>
         ${retentionCard}
@@ -1616,8 +1657,18 @@
       const sub = $("#pagesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#pagesBody");
-      if (body) body.innerHTML = t.table === "pageStats" ? pageStatsTable(r.pageStats, pageName) : rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn, act: t.act });
+      if (body) body.innerHTML = t.table === "pageStats" ? pageStatsTable(r.pageStats, pageName) : t.table === "pageGroups" ? pageGroupsTable(r.pageGroups, pageName) : rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn, act: t.act });
     });
+    if (segTabs.length) {
+      bindMiniTabs("#segCard", segTabs, (key) => {
+        const t = segTabs.find((x) => x.key === key);
+        if (!t) return;
+        const sub = $("#segSub");
+        if (sub) sub.textContent = t.sub;
+        const sb = $("#segBody");
+        if (sb) sb.innerHTML = t.html;
+      });
+    }
     const pagesCardEl = $("#pagesCard");
     if (pagesCardEl) {
       pagesCardEl.addEventListener("click", (ev) => {
@@ -1757,7 +1808,12 @@
 
   function renderTrend(el, data) {
     const days = data.days;
-    if (days === 1) { renderHours(el, data.range.hours || [], data); return; }
+    if (days === 1) {
+      const cmpBtnS = $("#cmpBtn");
+      if (cmpBtnS) { cmpBtnS.hidden = false; cmpBtnS.textContent = data.to === data.today ? "对比昨日" : "对比前一日"; }
+      renderHours(el, data.range.hours || [], data);
+      return;
+    }
     const series = data.series || [];
     const prevSeries = Array.isArray(data.prevSeries) && data.prevSeries.length === series.length ? data.prevSeries : null;
     const metric = trendMetricKey();
@@ -1772,7 +1828,7 @@
     const subEl = $("#trendSub");
     if (subEl) subEl.textContent = TREND_METRICS[metric].sub;
     const cmpBtnEl = $("#cmpBtn");
-    if (cmpBtnEl) cmpBtnEl.hidden = dualNew;
+    if (cmpBtnEl) { cmpBtnEl.textContent = "对比上期"; cmpBtnEl.hidden = dualNew; }
 
     const pad = { l: 40, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
@@ -1948,16 +2004,26 @@
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H) return;
+    const prevHoursRaw = Array.isArray(data.prevHours) && data.prevHours.length === 24 ? data.prevHours.map((n) => Number(n) || 0) : null;
+    const cmp = !!(state.cmpOn && prevHoursRaw);
+    const isToday = data.to === data.today;
+    const todayLabel = isToday ? "今日浏览" : "当日浏览";
+    const prevLabel = isToday ? "昨日" : "前一日";
+    const legendEl = $("#trendLegend");
+    if (legendEl) {
+      legendEl.innerHTML = `<span><i class="pv"></i>${todayLabel}</span>${cmp ? `<span><i class="uv prev"></i>${prevLabel}浏览</span>` : ""}`;
+    }
     const pad = { l: 36, r: 12, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
     const total = hours.reduce((a, b) => a + b, 0);
-    const maxV = Math.max(1, ...hours);
+    const maxV = Math.max(1, ...hours, ...(cmp ? prevHoursRaw : []));
     const nice = niceMax(maxV, 4);
     const cAqua = cssVar("--aqua") || "#17879B";
     const cCoral = cssVar("--coral") || "#E8704F";
     const cLine = cssVar("--line-2") || "#EDF2F5";
     const cInk3 = cssVar("--ink-3") || "#768B9A";
+    const cSurface = cssVar("--surface") || "#fff";
 
     let grid = "";
     for (let i = 0; i <= 4; i++) {
@@ -1973,11 +2039,12 @@
     let bars = "";
     let hits = "";
     let labels = "";
-    const peak = hours.indexOf(maxV);
+    const peakVal = Math.max(...hours);
+    const peak = peakVal > 0 ? hours.indexOf(peakVal) : -1;
     hours.forEach((v, h) => {
       const cx = pad.l + slot * h + slot / 2;
       const bh = v > 0 ? Math.max(3, (v / nice) * ih) : 0;
-      const isPeak = v > 0 && h === peak && v > 0;
+      const isPeak = v > 0 && h === peak;
       const fill = isPeak ? cCoral : cAqua;
       if (bh > 0) {
         bars += `<rect x="${(cx - bw / 2).toFixed(2)}" y="${(base - bh).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" rx="${Math.min(3, bw / 2).toFixed(1)}" fill="${fill}" opacity="${isPeak ? "0.95" : "0.88"}"/>`;
@@ -1986,8 +2053,16 @@
       if (h % 3 === 0) labels += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${h}时</text>`;
     });
 
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="今日时段分布">
-        ${grid}${bars}${hits}${labels}
+    let prevLine = "";
+    if (cmp) {
+      const pts = prevHoursRaw.map((v, h) => ({ x: pad.l + slot * h + slot / 2, y: base - (v / nice) * ih }));
+      const dPath = smoothPath(pts, 0.17);
+      prevLine = `<path d="${dPath}" fill="none" stroke="${cCoral}" stroke-width="2" stroke-opacity="0.85" stroke-dasharray="5 4" stroke-linecap="round"/>` +
+        pts.filter((_, h) => prevHoursRaw[h] > 0).map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${cSurface}" stroke="${cCoral}" stroke-width="1.8"/>`).join("");
+    }
+
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="时段分布">
+        ${grid}${bars}${prevLine}${hits}${labels}
       </svg>
       <div class="chart-tip" id="chartTip"></div>`;
 
@@ -1998,8 +2073,9 @@
       const v = hours[h] || 0;
       const pct = total > 0 ? Math.round((v / total) * 100) : 0;
       tip.innerHTML = `<b>${pad2(h)}:00 – ${pad2((h + 1) % 24)}:00</b>
-        <div class="row"><span><i style="background:${v === maxV && v > 0 ? cCoral : cAqua}"></i>浏览量</span><em>${fmt(v)}</em></div>
-        <div class="row"><span>占今日</span><em>${pct}%</em></div>`;
+        <div class="row"><span><i style="background:${v === peakVal && v > 0 ? cCoral : cAqua}"></i>浏览量</span><em>${fmt(v)}</em></div>
+        ${cmp ? `<div class="row prev"><span><i style="background:${cCoral}"></i>${prevLabel}</span><em>${fmt(prevHoursRaw[h])}</em></div>` : ""}
+        <div class="row"><span>占${isToday ? "今日" : "当日"}</span><em>${pct}%</em></div>`;
       tip.classList.add("show");
       const rect = svg.getBoundingClientRect();
       const rel = clientX != null ? clientX - rect.left : pad.l + slot * h + slot / 2;
@@ -2222,13 +2298,101 @@
         <div class="card"><div class="card-head"><div><h2 class="card-title">站点排行</h2><p class="card-sub">按近 7 天浏览量 · 前 5 名</p></div></div><div class="card-body">${rankHtml}</div></div>
       </div>`;
 
+    // 站点对比表：近 7 天核心指标横向对比
+    const compareRows = sites
+      .map((s, i) => {
+        const res = results[i];
+        if (!res || !res.range) return null;
+        const r = res.range;
+        const sessions = r.sessions || 0;
+        return {
+          s,
+          pv: r.pv || 0,
+          uv: r.uv || 0,
+          sessions,
+          bounce: sessions ? ((r.bounces || 0) / sessions) * 100 : 0,
+          avgDur: sessions ? (r.dur || 0) / sessions : 0,
+          depth: sessions ? (r.pv || 0) / sessions : 0,
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.pv - a.pv);
+    const ovCompare = compareRows.length
+      ? `<div class="card ov-compare-card">
+          <div class="card-head"><div><h2 class="card-title">站点对比</h2><p class="card-sub">近 7 天核心指标横向对比 · 按浏览量排序</p></div></div>
+          <div class="card-body"><div class="ps-wrap"><table class="ps-table ov-compare">
+            <thead><tr><th>站点</th><th>浏览</th><th>访客</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead>
+            <tbody>${compareRows.map((x) => `<tr>
+              <td class="ps-page"><a href="#/site/${encodeURIComponent(x.s.id)}">${esc(x.s.name)}</a></td>
+              <td>${fmt(x.pv)}</td><td>${fmt(x.uv)}</td><td>${fmt(x.sessions)}</td>
+              <td>${x.sessions ? x.bounce.toFixed(1) + "%" : "—"}</td>
+              <td>${x.sessions && x.avgDur ? esc(plainDur(Math.round(x.avgDur))) : "—"}</td>
+              <td>${x.depth ? x.depth.toFixed(1) : "0"}</td>
+            </tr>`).join("")}</tbody>
+          </table></div></div>
+        </div>`
+      : "";
+
     const addCard = `<button class="site-card is-add" id="ovAddCard" type="button">
         <i>${icon("plus")}</i><b>新建站点</b><span>接入另一个站点</span>
       </button>`;
 
-    $("#ovBody").innerHTML = `${summary}${ovCharts}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
+    $("#ovBody").innerHTML = `${summary}${ovCharts}${ovCompare}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
     const add = $("#ovAddCard");
     if (add) add.addEventListener("click", () => openSiteForm(null));
+  }
+
+  async function exportConfigBackup() {
+    try {
+      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "backup.export" } });
+      const data = res.data || {};
+      const payload = { ...data, exportedAt: data.exportedAt || Date.now(), app: "guanchao" };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const d = new Date();
+      a.href = url;
+      a.download = `guanchao-backup-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      toast(`已导出 ${(data.sites || []).length} 个站点与 ${(data.shares || []).length} 条分享令牌`);
+    } catch (err) {
+      toast(err.message || "导出配置失败");
+    }
+  }
+
+  async function importConfigBackup(file) {
+    if (file.size > 2 * 1024 * 1024) {
+      toast("备份文件过大（最多 2 MB）");
+      return;
+    }
+    let data;
+    try {
+      data = JSON.parse(await file.text());
+    } catch (err) {
+      toast("备份文件不是合法的 JSON");
+      return;
+    }
+    if (!data || typeof data !== "object" || !Array.isArray(data.sites)) {
+      toast("备份文件格式不正确");
+      return;
+    }
+    const siteCount = data.sites.length;
+    const shareCount = Array.isArray(data.shares) ? data.shares.length : 0;
+    openConfirm({
+      title: "恢复配置",
+      html: `将导入备份中的 <b>${siteCount}</b> 个站点配置与 <b>${shareCount}</b> 条分享令牌。<br>同编号站点会被备份里的配置覆盖，统计数据不受影响；备份里没有的站点不会被删除。`,
+      button: "确认导入",
+      onConfirm: async () => {
+        const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "backup.import", data } });
+        state.sites = null;
+        closeModal();
+        toast(`已恢复 ${res.sites || 0} 个站点、${res.shares || 0} 条分享` + (res.skipped ? `，跳过 ${res.skipped} 项` : ""));
+        await renderSitesInner();
+      },
+    });
   }
 
   /* ================= 站点管理 ================= */
@@ -2241,10 +2405,26 @@
     const seq = ++state.viewSeq;
     $("#view").innerHTML = `<div class="page-head">
         <div><h1 class="page-title">站点</h1><p class="page-sub">每个站点对应一个统计编号与一组允许的域名。删除站点会同时清掉它的历史数据。</p></div>
-        <button class="btn btn-primary" id="newSiteBtn" type="button">${icon("plus")}新建站点</button>
+        <div class="head-actions">
+          <button class="btn btn-soft" id="backupCfgBtn" type="button" title="导出站点配置与分享令牌">${icon("download")}备份配置</button>
+          <button class="btn btn-soft" id="restoreCfgBtn" type="button" title="从备份文件恢复站点配置与分享令牌">${icon("refresh")}恢复配置</button>
+          <input type="file" id="restoreCfgFile" accept="application/json,.json" hidden>
+          <button class="btn btn-primary" id="newSiteBtn" type="button">${icon("plus")}新建站点</button>
+        </div>
       </div>
       <div class="sites-list">${'<div class="skel" style="height:82px;border-radius:16px"></div>'.repeat(2)}</div>`;
     $("#newSiteBtn").addEventListener("click", () => openSiteForm(null));
+    const backupCfgBtn = $("#backupCfgBtn");
+    if (backupCfgBtn) backupCfgBtn.addEventListener("click", exportConfigBackup);
+    const restoreCfgBtn = $("#restoreCfgBtn");
+    const restoreCfgFile = $("#restoreCfgFile");
+    if (restoreCfgBtn && restoreCfgFile) {
+      restoreCfgBtn.addEventListener("click", () => { restoreCfgFile.value = ""; restoreCfgFile.click(); });
+      restoreCfgFile.addEventListener("change", () => {
+        const f = restoreCfgFile.files && restoreCfgFile.files[0];
+        if (f) importConfigBackup(f);
+      });
+    }
     let sites;
     try {
       sites = await loadSites();
@@ -2339,6 +2519,7 @@
   function openSiteForm(site) {
     const editing = !!site;
     const labelsText = Object.entries(site && site.labels && typeof site.labels === "object" ? site.labels : {}).map(([k, v]) => `${k} = ${v}`).join("\n");
+    const groupsText = site && Array.isArray(site.groups) ? site.groups.map((g) => `${g.p} = ${g.n}`).join("\n") : "";
     const retention = site && Number(site.retention) ? Number(site.retention) : 0;
     const retentionOpts = [[0, "永久保留"], [90, "90 天"], [180, "180 天"], [365, "365 天"], [730, "730 天"], [1825, "1825 天（5 年）"]];
     if (retention && !retentionOpts.some(([d]) => d === retention)) retentionOpts.push([retention, retention + " 天"]);
@@ -2370,6 +2551,10 @@
         <label class="field"><span class="field-label">页面别名（可选）</span>
           <textarea id="sfLabels" placeholder="/pricing = 价格方案&#10;/download = 下载页" spellcheck="false">${esc(labelsText)}</textarea>
           <span class="field-hint">每行一条，写成 <span class="ic">路径 = 名称</span>；看板的页面排行会用别名代替原始路径。</span>
+        </label>
+        <label class="field"><span class="field-label">页面分组（可选）</span>
+          <textarea id="sfGroups" placeholder="/posts = 文章&#10;/tools/* = 工具" spellcheck="false">${esc(groupsText)}</textarea>
+          <span class="field-hint">每行一条，写成 <span class="ic">规则 = 分组名</span>（最多 20 条）：以 <span class="ic">/</span> 开头为路径前缀（/posts 会包含子路径），可用 <span class="ic">*</span> 通配；页面卡片「分组」页签会按规则汇总。</span>
         </label>
         <label class="field"><span class="field-label">数据保留</span>
           <select id="sfRetention" class="guide-select">${retentionOpts.map(([d, t]) => `<option value="${d}"${d === retention ? " selected" : ""}>${t}</option>`).join("")}</select>
@@ -2455,6 +2640,7 @@
       const exclude = $("#sfExclude").value.trim();
       const goals = $("#sfGoals").value.trim();
       const labels = $("#sfLabels").value.trim();
+      const groups = $("#sfGroups").value.trim();
       const retentionVal = Number($("#sfRetention").value) || 0;
       const cors = $("#sfCors").value.trim();
       const notes = $("#sfNotes").value.trim();
@@ -2470,7 +2656,7 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goals, labels, retention: retentionVal, cors, notes, webhookUrl, webhookType };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goals, labels, groups, retention: retentionVal, cors, notes, webhookUrl, webhookType };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -3518,6 +3704,11 @@
       for (const [k, v] of list) rows.push([nameFn ? nameFn(k) : k, v]);
       rows.push([]);
     };
+    if (Array.isArray(r.pageGroups) && r.pageGroups.length) {
+      rows.push(["页面分组", "浏览", "入口", "退出", "最大页面", "最大页面浏览"]);
+      for (const [gname, gpv, gentries, gexits, gtop, gtopPv] of r.pageGroups) rows.push([gname, gpv, gentries, gexits, labelOf(gtop), gtopPv]);
+      rows.push([]);
+    }
     block("热门页面", "pages", labelOf);
     block("入口页面", "entries", labelOf);
     block("退出页面", "exits", labelOf);
@@ -3530,6 +3721,16 @@
     }
     block("来源", "refs", prettySource);
     block("渠道归类（按访问次数）", "channels", channelName);
+    if (r.segments) {
+      const segCsv = (title, arr, nameFn) => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        rows.push([title, "浏览", "访问次数", "跳出率", "平均停留（秒）", "页/次"]);
+        for (const [k, pv, sess, bounces, dur] of arr) rows.push([nameFn ? nameFn(k) : k, pv, sess, sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "", sess ? Math.round(dur / sess) : 0, sess ? (pv / sess).toFixed(1) : "0"]);
+        rows.push([]);
+      };
+      segCsv("分群表现 · 按设备", r.segments.devices, (k) => DEVICE_NAMES[k] || k);
+      segCsv("分群表现 · 按渠道", r.segments.channels, channelName);
+    }
     block("推广渠道", "campaigns");
     if (Array.isArray(r.utms) && r.utms.length) {
       rows.push(["推广明细"]);
