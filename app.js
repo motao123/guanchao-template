@@ -1523,7 +1523,7 @@
   }
   function trendAxis(metric, v) {
     if (metric === "bounce") return Math.round(v) + "%";
-    if (metric === "stay") return v >= 60 ? (v / 60).toFixed(v % 60 ? 1 : 0) + "分" : Math.round(v) + "秒";
+    if (metric === "stay") return v >= 600 ? Math.round(v / 60) + "分" : Math.round(v) + "秒";
     return axisNum(v);
   }
   function trendLegendHtml(metric, cmp) {
