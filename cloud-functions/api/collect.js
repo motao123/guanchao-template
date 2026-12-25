@@ -10,13 +10,13 @@ import {
   parseUa,
   normPath,
   refHost,
-  visitorHash,
   cleanEventName,
   dateKeyInTz,
   hourInTz,
   countryFromTz,
   MAX_EVENT_BYTES,
 } from "./_core.js";
+import { readAuth, baseSecret, visitorHashWithSalt } from "./_auth.js";
 
 /* 观潮 · 事件收集：POST /api/collect
    小脚本用 sendBeacon 发 text/plain 的 JSON（无需预检），这里校验站点、来源、UA 后写入一条事件明细：
@@ -117,6 +117,9 @@ export async function onRequestPost({ request, env }) {
     const uaInfo = parseUa(ua);
     const country = clientCountry(request) || countryFromTz(body.z);
 
+    // 访客哈希盐：环境变量 HASH_SALT 优先，否则用初始化时生成的随机盐
+    const authRec = await readAuth(db);
+    const salt = baseSecret(env, authRec);
     const ev = {
       t: now,
       k: kind,
@@ -126,7 +129,7 @@ export async function onRequestPost({ request, env }) {
       b: uaInfo.b,
       o: uaInfo.o,
       h: hour,
-      v: visitorHash(env, siteId, date, ip, ua),
+      v: visitorHashWithSalt(salt, siteId, date, ip, ua),
     };
     if (name) ev.e = name;
     if (country) ev.c = country;

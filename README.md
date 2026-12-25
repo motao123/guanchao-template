@@ -22,6 +22,7 @@
 - **周期**：今日 / 近 7 天 / 近 30 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数。
 - **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免口令只读查看。
+- **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；可选部署口令 `ADMIN_TOKEN` 用于初始化校验与忘记密码重设。
 - **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 日期|站点|IP|UA)` 截断 14 位，按天换盐；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
 - **界面**：浅色 / 深色双主题；桌面侧边栏 + 移动端抽屉；390px 无横向溢出；无任何外部依赖与第三方字体。
 
@@ -37,10 +38,13 @@ brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/5
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
 cloud-functions/api/
   collect.js            POST /api/collect   接收事件（sendBeacon / fetch，text/plain JSON）
-  stats.js              GET  /api/stats     看板数据（公开站点免口令，其余需 Bearer 口令）
-  admin.js              POST /api/admin     站点增删改查、debug（需 Bearer 口令）
+  stats.js              GET  /api/stats     看板数据（公开站点免登录，其余需会话 token）
+  admin.js              POST /api/admin     站点增删改查、debug（需会话 token 或部署口令）
+  auth.js               POST /api/auth      管理员初始化、登录、改密码、忘记密码重设
+  captcha.js            GET  /api/captcha   4 位图形验证码（SVG）
   _core.js              存储、鉴权、来源判断、UA 解析、路径规范化、时间与地区工具
   _agg.js               聚合（会话 / 跳出 / UV）、小时与日结算、实时视图、范围统计
+  _auth.js              账号记录、密码哈希、会话 token、验证码签名（仅 node:crypto）
 ```
 
 > 改动 `app.js` / `style.css` 后，请把 `index.html` 里对应的 `?v=` 数字加一：`edgeone.json` 已给这两个文件设置一年的 immutable 缓存，`t.js` 为 5 分钟缓存，其余静态文件保持平台默认（`max-age=0` + ETag）。
@@ -61,11 +65,29 @@ cloud-functions/api/
 
 ### `GET /api/stats?site=<id>&days=1|7|30[&fresh=1]`
 
-返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/refs/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`public: true` 的站点无需口令，其余需 `Authorization: Bearer <ADMIN_TOKEN>`。
+返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/refs/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token 或部署口令 ADMIN_TOKEN>`。
+
+### `GET /api/captcha`
+
+返回 `{ id, svg }`：4 位数字图形验证码（SVG 不含 text 节点），5 分钟内有效；答案与过期时间签在 `id` 里，无状态校验。
+
+### `POST /api/auth`
+
+请求体 `{ "action": "...", ... }`：
+
+| action | 参数 | 说明 |
+| --- | --- | --- |
+| `status` | — | 返回 `{ initialized, needSetupToken }` |
+| `setup` | `username, password, setupToken?, captchaId, captchaAnswer` | 首次初始化管理员；配置了 `ADMIN_TOKEN` 时须带 `setupToken`，返回会话 token |
+| `login` | `username, password, captchaId, captchaAnswer` | 账号密码 + 验证码登录，返回 7 天有效的会话 token |
+| `change-password` | `oldPassword, newPassword, captchaId, captchaAnswer`（需 Bearer） | 修改密码并返回新 token，旧 token 立即失效 |
+| `reset` | `setupToken, password, captchaId, captchaAnswer` | 用部署口令 `ADMIN_TOKEN` 重设密码 |
+
+同一 IP 每分钟最多 30 次尝试；密码以 scrypt 加盐哈希保存在 `meta/auth.json`。
 
 ### `POST /api/admin`
 
-请求头 `Authorization: Bearer <ADMIN_TOKEN>`，请求体 `{ "action": "...", ... }`：
+请求头 `Authorization: Bearer <会话 token 或部署口令 ADMIN_TOKEN>`，请求体 `{ "action": "...", ... }`：
 
 | action | 参数 | 说明 |
 | --- | --- | --- |
@@ -79,6 +101,7 @@ cloud-functions/api/
 
 ```
 meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, createdAt, updatedAt }
+meta/auth.json                          管理员账号：用户名、scrypt 盐与哈希、自动生成的访客哈希盐
 ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
 hour/<site>/<YYYY-MM-DD>/<HH>.json      过去小时的聚合缓存（当天结算后清理）
 agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor 哈希数组用于跨天 UV 去重）
@@ -91,19 +114,19 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 
 ## 从零部署（控制台操作）
 
-不用命令行，照着步骤点完即可。演示站 `#/deploy` 有界面版教程，未登录可看，并内置管理口令与哈希盐生成器。
+不用命令行，照着步骤点完即可。演示站 `#/deploy` 有界面版教程，未登录可看，并内置部署口令生成器。
 
 1. **准备**：腾讯云账号并开通 EdgeOne Makers（https://console.cloud.tencent.com/edgeone/makers）；CNB / Gitee / GitHub 任一账号；一个域名（建议，平台临时预览链接只有 3 小时有效期）。加速区域含中国大陆时，域名需已完成 ICP 备案。
 2. **复制仓库**：打开模板仓库 https://cnb.cool/code_free/guanchao-template 点右上角「Fork」到自己命名空间（模板即正式版代码，与 `code_free/guanchao` 同步，不含示例看板与演示数据）；用 Gitee / GitHub 的在对应平台新建空仓库后导入或上传同一份代码。用 CNB 时保留根目录 `.cnb.yml`，它负责在推送后通知 Makers 重新部署。
-3. **创建项目**：Makers 控制台「创建项目 → 导入 Git 仓库」，选择 Git 平台并完成授权，选中仓库与 `main` 分支。项目名任意；加速区域按域名是否备案选择；根目录 `/`；生产分支 `main`；构建命令留空。
-4. **环境变量**：在创建页展开「环境变量」，或部署后在「项目设置 → 环境变量」添加两条：
-   - `ADMIN_TOKEN`：管理口令，登录控制台时输入。自己设定并记住，24 位以上随机串即可（演示站 `#/deploy` 可一键生成）。
-   - `HASH_SALT`：访客哈希盐，任意足够长的随机串，只填进环境变量，不要公开。
-5. **开始部署**：点「开始部署」，等 1~3 分钟。成功后点「预览」可拿到临时链接，看到登录页并输入管理口令能进控制台，即部署成功。
-6. **绑定域名**：项目「域名管理 → 添加自定义域名」，按提示添加 CNAME 解析；再到 HTTPS 配置申请免费证书（自动续签）。
-7. **首次登录**：用自己的域名进入控制台 → 「站点」页新建站点（填站点名称与允许的域名）→ 按「接入指南」把统计脚本放到自己网站上。
+3. **创建项目**：Makers 控制台「创建项目 → 导入 Git 仓库」，选择 Git 平台并完成授权，选中仓库与 `main` 分支。项目名任意；加速区域按域名是否备案选择；根目录 `/`；生产分支 `main`；构建命令留空。**不需要配置任何环境变量**，直接点「开始部署」。
+4. **开始部署**：等 1~3 分钟，成功后点「预览」可拿到临时链接（3 小时有效）。
+5. **绑定域名**：项目「域名管理 → 添加自定义域名」，按提示添加 CNAME 解析；再到 HTTPS 配置申请免费证书（自动续签）。
+6. **首次打开，设置管理员**：用域名打开站点，会进入「设置管理员账号」页：填账号、密码（至少 6 位）和图形验证码即可。账号、密码和访客哈希盐都保存在你自己的站点数据里（`meta/auth.json`，密码为 scrypt 加盐哈希），不依赖任何环境变量。
+7. **登录使用**：用账号密码登录后，在「站点」页新建站点（填站点名称与允许的域名）→ 按「接入指南」把统计脚本放到自己网站上。
 
-改管理口令：到「项目设置 → 环境变量」修改 `ADMIN_TOKEN`，保存后重新部署一次；新口令生效、旧口令立即作废。
+**可选：部署口令 `ADMIN_TOKEN`**。在 Makers 环境变量里加一条 `ADMIN_TOKEN=<随机串>` 并重新部署后：首次初始化需要输入它（确认是你本人部署），登录页「忘记密码？」可以用它重设密码；不配置也能正常使用。
+
+修改密码：控制台「设置」页输入当前密码、新密码和验证码；改完后其他设备上的登录状态立即失效。忘记密码且没有配置部署口令：在 Makers 控制台删除 Blob 中的 `meta/auth.json`，重新打开站点即可重新初始化。
 
 ## 部署（维护者命令，可选）
 
@@ -111,9 +134,9 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 # 推送到 CNB 仓库 main 分支，即触发 Makers 自动部署（.cnb.yml 的 notify → EdgeOne Makers webhook）
 git push origin main
 
-# 环境变量已在 Makers 项目（guanchao）生产环境配置：ADMIN_TOKEN、HASH_SALT
+# 环境变量（可选）：ADMIN_TOKEN 为部署口令（初始化校验与重设密码用）；HASH_SALT 为访客哈希盐（不设置则用初始化时自动生成的随机盐）
 # 如需修改（在已链接项目的目录中）：
-edgeone makers env set ADMIN_TOKEN "<管理口令>" -e production
+edgeone makers env set ADMIN_TOKEN "<部署口令>" -e production
 edgeone makers env set HASH_SALT "<随机盐>" -e production
 ```
 

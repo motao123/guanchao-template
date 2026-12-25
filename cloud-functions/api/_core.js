@@ -1,5 +1,6 @@
 import { getStore } from "@edgeone/pages-blob";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { readAuth, verifySessionToken } from "./_auth.js";
 
 /* 观潮 · 公共工具：存储、鉴权、来源判断、User-Agent 解析、时间与路径规范化 */
 
@@ -410,13 +411,27 @@ export function cleanEventName(raw) {
 
 /* ---------- 管理员鉴权 ---------- */
 
-export function adminDenied(request, env, bodyToken) {
-  const secret = env && env.ADMIN_TOKEN;
-  if (!secret) return "服务端还没有配置管理口令（ADMIN_TOKEN），请先在 Makers 项目环境变量里设置。";
-  const auth = request.headers.get("authorization") || "";
+export async function adminDenied(request, env, bodyToken) {
+  const header = request.headers.get("authorization") || "";
   let token = "";
-  if (/^Bearer\s+/i.test(auth)) token = auth.replace(/^Bearer\s+/i, "").trim();
+  if (/^Bearer\s+/i.test(header)) token = header.replace(/^Bearer\s+/i, "").trim();
   if (!token) token = String(bodyToken || request.headers.get("x-admin-token") || "");
-  if (!token || !sameSecret(token, secret)) return "管理口令不正确。";
-  return null;
+  if (!token) return "请先登录。";
+
+  // 部署口令（环境变量 ADMIN_TOKEN）：兼容旧用法与脚本调用
+  const master = env && env.ADMIN_TOKEN;
+  if (master && sameSecret(token, master)) return null;
+
+  // 会话 token：账号登录后签发，改密码后旧 token 自动失效
+  const db = getDb();
+  const auth = await readAuth(db);
+  let payload = verifySessionToken(auth, env, token);
+  if (!payload) {
+    const fresh = await readAuth(db, { refresh: true });
+    if (fresh && fresh !== auth) payload = verifySessionToken(fresh, env, token);
+  }
+  if (payload) return null;
+
+  if (!auth && !master) return "还没有设置管理员账号，请先在页面上完成初始化。";
+  return "登录已过期，请重新登录。";
 }

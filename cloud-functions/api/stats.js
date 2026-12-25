@@ -15,7 +15,7 @@ export async function onRequestGet({ request, env }) {
     if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
 
     if (!site.public) {
-      const denied = adminDenied(request, env);
+      const denied = await adminDenied(request, env);
       if (denied) return json({ ok: false, error: denied }, 401);
     }
 

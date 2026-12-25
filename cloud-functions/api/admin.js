@@ -58,7 +58,7 @@ export async function onRequestPost({ request, env }) {
   }
   if (!body || typeof body !== "object") body = {};
 
-  const denied = adminDenied(request, env, body.token);
+  const denied = await adminDenied(request, env, body.token);
   if (denied) return json({ ok: false, error: denied }, 401);
 
   const db = getDb();
