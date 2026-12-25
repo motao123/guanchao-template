@@ -742,3 +742,163 @@ test("公开数据徽标：SVG 输出、公开站点直读、私有站点需分�
 
   await callAdmin({ action: "sites.delete", id: "badge-site", token });
 });
+
+test("采集语言与屏幕宽度、站点事件标注与统计接口联动", async () => {
+  const today = dateKeyInTz(Date.now(), "Asia/Shanghai");
+  let r = await callAdmin({ action: "sites.create", id: "lang-site", name: "语言屏幕", domains: "lang.test", notes: `${today} = 上线新版\nbad line` }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.notes, [{ d: today, t: "上线新版" }]);
+  assert.equal(r.data.site.webhookOn, false);
+
+  await collect({ s: "lang-site", k: "p", p: "/a", ti: "A 页", lg: "zh_CN", sw: 1600, z: "Asia/Shanghai" }, { origin: "https://lang.test" });
+  await collect({ s: "lang-site", k: "p", p: "/a", ti: "A 页", lg: "en-US", sw: 390, z: "Asia/Shanghai" }, { origin: "https://lang.test" });
+  await collect({ s: "lang-site", k: "p", p: "/b", lg: "bad lang!", sw: 0, z: "Asia/Shanghai" }, { origin: "https://lang.test" });
+  const keys = evKeys().filter((k) => k.startsWith("ev/lang-site/"));
+  assert.equal(keys.length, 3);
+  const evs = await Promise.all(keys.map((k) => db.get(k, { type: "json" })));
+  const aEvs = evs.filter((e) => e.p === "/a");
+  assert.equal(aEvs.length, 2);
+  const zhEv = aEvs.find((e) => e.lg === "zh-cn");
+  const enEv = aEvs.find((e) => e.lg === "en-us");
+  assert.ok(zhEv && enEv);
+  assert.equal(zhEv.sb, "xl");
+  assert.equal(enEv.sb, "xs");
+  const bEv = evs.find((e) => e.p === "/b");
+  assert.equal("lg" in bEv, false);
+  assert.equal("sb" in bEv, false);
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=lang-site&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.fromEntries(data.range.languages), { "zh-cn": 1, "en-us": 1 });
+  assert.deepEqual(Object.fromEntries(data.range.screens), { xs: 1, xl: 1 });
+  assert.deepEqual(data.notes, [{ d: today, t: "上线新版" }]);
+
+  // 自定义区间参数：单日历史区间可读，非法区间回退近 N 天
+  const dayRes = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=lang-site&from=${today}&to=${today}&fresh=1`, { method: "GET", token }), env });
+  const dayData = await dayRes.json();
+  assert.equal(dayData.days, 1);
+  assert.equal(dayData.from, today);
+  assert.equal(dayData.to, today);
+  assert.equal(dayData.range.pv, 3);
+  const badRes = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=lang-site&days=7&from=2026-12-31&to=2026-12-01", { method: "GET", token }), env });
+  const badData = await badRes.json();
+  assert.equal(badData.days, 7);
+
+  await callAdmin({ action: "sites.delete", id: "lang-site", token });
+});
+
+test("Webhook 测试推送：企业微信 / 飞书 / 钉钉 / 通用 JSON 与错误处理", async () => {
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  let failMode = false;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    if (failMode) return new Response(JSON.stringify({ errcode: 93000, errmsg: "invalid webhook url" }), { status: 200, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ errcode: 0, errmsg: "ok" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    // 非 https / 内网地址被拒绝
+    let t = await callAdmin({ action: "hook.test", site: "a-site", url: "http://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=x", type: "auto" }, { token });
+    assert.equal(t.status, 400);
+    t = await callAdmin({ action: "hook.test", site: "a-site", url: "https://127.0.0.1/hook", type: "auto" }, { token });
+    assert.equal(t.status, 400);
+
+    t = await callAdmin({ action: "hook.test", site: "a-site", name: "站点甲", url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc", type: "auto" }, { token });
+    assert.equal(t.status, 200, JSON.stringify(t.data));
+    assert.equal(t.data.type, "wecom");
+    assert.equal(calls[0].body.msgtype, "markdown");
+    assert.ok(calls[0].body.markdown.content.includes("测试推送"));
+
+    t = await callAdmin({ action: "hook.test", site: "a-site", url: "https://open.feishu.cn/open-apis/bot/v2/hook/xxx", type: "auto" }, { token });
+    assert.equal(t.data.type, "feishu");
+    assert.equal(calls[1].body.msg_type, "text");
+    assert.ok(calls[1].body.content.text.includes("测试推送"));
+
+    t = await callAdmin({ action: "hook.test", site: "a-site", url: "https://oapi.dingtalk.com/robot/send?access_token=x", type: "auto" }, { token });
+    assert.equal(t.data.type, "dingtalk");
+    assert.equal(calls[2].body.msgtype, "markdown");
+    assert.ok(calls[2].body.markdown.title.includes("测试推送"));
+
+    t = await callAdmin({ action: "hook.test", site: "a-site", url: "https://hooks.example.test/notify", type: "json" }, { token });
+    assert.equal(t.data.type, "json");
+    assert.equal(calls[3].body.source, "guanchao");
+    assert.equal(calls[3].body.event, "test");
+    assert.equal(calls[3].body.site.id, "a-site");
+
+    failMode = true;
+    t = await callAdmin({ action: "hook.test", site: "a-site", url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=bad", type: "auto" }, { token });
+    assert.equal(t.status, 502);
+    assert.match(t.data.error, /93000/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("异常提醒：读取看板时触发 Webhook 推送并当天去重，公开接口不泄露地址", async () => {
+  const today = dateKeyInTz(Date.now(), "Asia/Shanghai");
+  const mkAgg = (date, pv) => ({
+    v: 1, site: "alert-site", date, scope: "day", final: true, pv, sessions: pv, bounces: 0, dur: 0,
+    visitors: ["u" + date], visitorsOverflow: 0, hours: new Array(24).fill(0), pages: { "/": pv },
+    entries: {}, exits: {}, refs: {}, devices: {}, browsers: {}, os: {}, countries: {}, events: {}, props: {}, campaigns: {},
+    langs: {}, screens: {}, titles: {}, durHist: [pv, 0, 0, 0, 0], depthHist: [pv, 0, 0, 0, 0],
+    jpages: [], jevents: [], journeys: [], journeySkipped: 0, pread: {}, pperf: {},
+  });
+  for (let i = 2; i <= 6; i++) await db.setJSON(`agg/alert-site/${shiftDate(today, -i)}.json`, mkAgg(shiftDate(today, -i), 5));
+  await db.setJSON(`agg/alert-site/${shiftDate(today, -1)}.json`, mkAgg(shiftDate(today, -1), 0));
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "alert-site",
+    name: "提醒触发",
+    domains: "alert.test",
+    webhookUrl: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=alert-key",
+    webhookType: "auto",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.site.webhookOn, true);
+  assert.equal(JSON.stringify(r.data.site).includes("alert-key"), false);
+
+  // 管理列表返回 Webhook 配置（供编辑表单使用）
+  r = await callAdmin({ action: "sites.list" }, { token });
+  const listed = r.data.sites.find((s) => s.id === "alert-site");
+  assert.equal(listed.webhook.url.includes("key=alert-key"), true);
+  assert.equal(listed.webhook.type, "auto");
+
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ errcode: 0, errmsg: "ok" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    dropLiveCache();
+    let res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=alert-site&days=7&fresh=1", { method: "GET", token }), env });
+    let data = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(sent.length, 1, JSON.stringify(sent));
+    assert.equal(sent[0].url.includes("key=alert-key"), true);
+    assert.equal(sent[0].body.msgtype, "markdown");
+    assert.ok(sent[0].body.markdown.content.includes("没有访问记录"));
+    assert.equal(JSON.stringify(data.site).includes("alert-key"), false);
+    assert.equal(data.site.webhookOn, true);
+
+    const notifyRec = await db.get("meta/notify/alert-site.json", { type: "json" });
+    assert.equal(notifyRec.day, today);
+    assert.ok(notifyRec.sent.some((x) => x.includes("没有访问记录")));
+
+    // 同一实例 15 分钟内不重复推送
+    res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=alert-site&days=7&fresh=1", { method: "GET", token }), env });
+    await res.json();
+    assert.equal(sent.length, 1);
+
+    // 清掉当天已推送记录后（模拟第二天），同样的提醒才会再推
+    await db.delete("meta/notify/alert-site.json");
+    res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=alert-site&days=7&fresh=1", { method: "GET", token }), env });
+    await res.json();
+    assert.equal(sent.length, 1); // 仍受实例 15 分钟节流限制
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  await callAdmin({ action: "sites.delete", id: "alert-site", token });
+});

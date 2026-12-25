@@ -158,6 +158,8 @@ export function publicSite(site) {
     funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
+    notes: Array.isArray(site.notes) ? site.notes.slice(0, 20) : [],
+    webhookOn: !!(site.hook && site.hook.url),
     createdAt: site.createdAt || 0,
     updatedAt: site.updatedAt || 0,
   };
@@ -294,6 +296,77 @@ export function corsAllowed(site, origin) {
   if (!list.length) return "";
   if (list.includes("*") || list.includes(o)) return o;
   return "";
+}
+
+/** 事件标注：接受 [{ d, t }] 或「YYYY-MM-DD = 文字」文本行；最多 20 条，文字 ≤ 60 字 */
+export function parseNotes(input) {
+  const out = [];
+  const add = (rawD, rawT) => {
+    const d = String(rawD == null ? "" : rawD).trim();
+    const t = String(rawT == null ? "" : rawT).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+    if (!isoDateOk(d) || !t) return;
+    if (out.some((n) => n.d === d && n.t === t)) return;
+    if (out.length >= 20) return;
+    out.push({ d, t });
+  };
+  if (Array.isArray(input)) {
+    for (const item of input) if (item && typeof item === "object") add(item.d, item.t);
+  } else {
+    for (const line of String(input == null ? "" : input).split(/[\n\r;；]+/)) {
+      const raw = line.trim();
+      if (!raw) continue;
+      const m = /^(\d{4}-\d{2}-\d{2})\s*(?:[=：:]\s*|\s+)(.+)$/.exec(raw);
+      if (m) add(m[1], m[2]);
+    }
+  }
+  out.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0));
+  return out;
+}
+
+/** Webhook 地址：只接受 https，拒绝账号密码、IP 字面量与内网主机名，最多 500 字 */
+export function normalizeWebhookUrl(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s || s.length > 500) return "";
+  let u;
+  try { u = new URL(s); } catch (err) { return ""; }
+  if (u.protocol !== "https:") return "";
+  if (u.username || u.password) return "";
+  const host = u.hostname.toLowerCase();
+  if (!host || host.length > 120) return "";
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) return "";
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(":") || host.startsWith("[")) return "";
+  if (!HOST_RE.test(host)) return "";
+  u.hash = "";
+  return u.href;
+}
+
+/** 异常提醒 Webhook 配置：{ url, type }；type 为 auto / wecom / feishu / dingtalk / json */
+export function parseHook(rawUrl, rawType) {
+  const url = normalizeWebhookUrl(rawUrl);
+  if (!url) return null;
+  const t = String(rawType || "").toLowerCase();
+  const type = ["wecom", "feishu", "dingtalk", "json"].includes(t) ? t : "auto";
+  return { url, type };
+}
+
+/** 屏幕宽度（像素）归档：xs 小屏手机 / sm 手机 / md 平板 / lg 笔记本 / xl 桌面 / xxl 大屏 */
+export function screenBucket(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  if (n < 480) return "xs";
+  if (n < 768) return "sm";
+  if (n < 1024) return "md";
+  if (n < 1440) return "lg";
+  if (n < 1920) return "xl";
+  return "xxl";
+}
+
+/** 浏览器语言标签：小写、下划线转连字符，只接受「语言」或「语言-地区」形式 */
+export function cleanLang(raw) {
+  if (raw == null) return "";
+  const s = String(raw).trim().toLowerCase().replace(/_/g, "-").slice(0, 16);
+  if (!/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(s)) return "";
+  return s;
 }
 
 /* ---------- 请求来源、IP、UA ---------- */

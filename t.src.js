@@ -23,6 +23,10 @@
 
   var nav = w.navigator || {};
   var loc = w.location || {};
+  var lang = "";
+  try { lang = String(nav.language || (nav.languages && nav.languages[0]) || ""); } catch (err) {}
+  var screenW = 0;
+  try { screenW = Math.round((w.screen && w.screen.width) || w.innerWidth || 0); } catch (err) {}
   if (s.getAttribute("data-dnt") !== "off") {
     if (nav.doNotTrack === "1" || w.doNotTrack === "1" || nav.msDoNotTrack === "1") return;
   }
@@ -49,6 +53,9 @@
       if (kind === "p") {
         var ti = String(d.title || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
         if (ti) payload.ti = ti;
+        // 浏览器语言与屏幕宽度（服务端只保存语言标签与宽度档位，用于语言 / 屏幕尺寸分布）
+        if (lang) payload.lg = lang;
+        if (screenW > 0) payload.sw = screenW;
       }
       if (props) payload.a = props;
       if (extra) {

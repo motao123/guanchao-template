@@ -1,4 +1,4 @@
-import { dateKeyInTz, hourInTz, shiftDate, DEFAULT_TZ } from "./_core.js";
+import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, DEFAULT_TZ } from "./_core.js";
 
 /* 观潮 · 聚合与读取：事件（ev/…）→ 小时/日聚合（hour/agg/…）→ 接口返回 */
 
@@ -51,6 +51,8 @@ const MAP_LIMITS = {
   events: 40,
   props: 40,
   campaigns: 40,
+  langs: 30,
+  screens: 12,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -78,6 +80,8 @@ export function emptyAgg(siteId, date, scope, hour) {
     events: {},
     props: {},
     campaigns: {},
+    langs: {},
+    screens: {},
     titles: {},
     durHist: [0, 0, 0, 0, 0],
     depthHist: [0, 0, 0, 0, 0],
@@ -101,6 +105,9 @@ export function emptyAgg(siteId, date, scope, hour) {
     lcpHist: [0, 0, 0, 0, 0],
     ttfbHist: [0, 0, 0, 0, 0],
     clsHist: [0, 0, 0, 0],
+    // 按页面的阅读与性能明细：pread[page] = [n, edSum, sdSum]；pperf[page] = [n, lcpSum, ttfbSum, lcpN]
+    pread: {},
+    pperf: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -124,6 +131,34 @@ function trimMap(map, limit) {
   const out = {};
   for (let i = 0; i < limit; i++) out[entries[i][0]] = entries[i][1];
   return out;
+}
+
+/* 按页面的阅读 / 性能明细（值为定长数值数组）：只保留合法条目，按次数降序截断 */
+function trimPairMap(map, limit, width) {
+  const out = {};
+  if (!map || typeof map !== "object") return out;
+  const entries = [];
+  for (const [k, v] of Object.entries(map)) {
+    if (!k || !Array.isArray(v) || v.length < width) continue;
+    const arr = [];
+    for (let i = 0; i < width; i++) arr.push(Math.max(0, Number(v[i]) || 0));
+    if (!arr[0]) continue;
+    entries.push([k, arr]);
+  }
+  entries.sort((a, b) => b[1][0] - a[1][0] || (a[0] < b[0] ? -1 : 1));
+  for (let i = 0; i < Math.min(limit, entries.length); i++) out[entries[i][0]] = entries[i][1];
+  return out;
+}
+
+function addArrMap(dst, src, width) {
+  if (!src || typeof src !== "object") return;
+  for (const k in src) {
+    const v = src[k];
+    if (!Array.isArray(v) || v.length < width) continue;
+    let cur = dst[k];
+    if (!cur) cur = dst[k] = new Array(width).fill(0);
+    for (let i = 0; i < width; i++) cur[i] += Math.max(0, Number(v[i]) || 0);
+  }
 }
 
 function trimAgg(agg) {
@@ -166,6 +201,8 @@ function trimAgg(agg) {
   agg.lcpHist = normHist(agg.lcpHist, 5);
   agg.ttfbHist = normHist(agg.ttfbHist, 5);
   agg.clsHist = normHist(agg.clsHist, 4);
+  agg.pread = trimPairMap(agg.pread, 60, 3);
+  agg.pperf = trimPairMap(agg.pperf, 40, 4);
   return agg;
 }
 
@@ -215,6 +252,12 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       agg.sdSum += sd;
       agg.engHist[bucketIndex(ed, DUR_BOUNDS)] += 1;
       agg.sdHist[sd >= 100 ? 4 : Math.min(3, Math.floor(sd / 25))] += 1;
+      const gp = ev.p || "/";
+      let pr = agg.pread[gp];
+      if (!pr) pr = agg.pread[gp] = [0, 0, 0];
+      pr[0] += 1;
+      pr[1] += ed;
+      pr[2] += sd;
       continue;
     }
     // 加载性能：只累加导航耗时、LCP 与 CLS
@@ -235,6 +278,13 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
         agg.perfLcp += lcp;
         agg.lcpHist[bucketIndex(lcp, LCP_BOUNDS)] += 1;
       }
+      const vp = ev.p || "/";
+      let pf = agg.pperf[vp];
+      if (!pf) pf = agg.pperf[vp] = [0, 0, 0, 0];
+      pf[0] += 1;
+      pf[1] += lcp;
+      pf[2] += ttfb;
+      if (lcp > 0) pf[3] += 1;
       continue;
     }
     if (ev.k === "e") {
@@ -265,6 +315,8 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     inc(agg.browsers, ev.b || "other");
     inc(agg.os, ev.o || "other");
     inc(agg.countries, ev.c || "unknown");
+    if (ev.lg) inc(agg.langs, ev.lg);
+    if (ev.sb) inc(agg.screens, ev.sb);
     if (ev.u) inc(agg.campaigns, ev.u);
     if (ev.v) seen.add(ev.v);
     if (typeof ev.ti === "string" && ev.ti.trim()) agg.titles[p] = ev.ti.replace(/\s+/g, " ").trim().slice(0, 80);
@@ -369,6 +421,8 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     if (Array.isArray(a.lcpHist)) for (let i = 0; i < 5; i++) out.lcpHist[i] += Number(a.lcpHist[i]) || 0;
     if (Array.isArray(a.ttfbHist)) for (let i = 0; i < 5; i++) out.ttfbHist[i] += Number(a.ttfbHist[i]) || 0;
     if (Array.isArray(a.clsHist)) for (let i = 0; i < 4; i++) out.clsHist[i] += Number(a.clsHist[i]) || 0;
+    addArrMap(out.pread, a.pread, 3);
+    addArrMap(out.pperf, a.pperf, 4);
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -863,6 +917,19 @@ function rangeShape(agg) {
   const perfN = Math.max(0, Math.round(agg.perfN || 0));
   const lcpHist = normHist(agg.lcpHist, 5);
   const lcpN = lcpHist.reduce((a, b) => a + b, 0);
+  const readPages = [];
+  for (const [p, v] of Object.entries(agg.pread || {})) {
+    if (!Array.isArray(v) || !(v[0] > 0)) continue;
+    readPages.push([p, v[0], Math.round(v[1] / v[0]), Math.round(v[2] / v[0])]);
+  }
+  readPages.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const perfPages = [];
+  for (const [p, v] of Object.entries(agg.pperf || {})) {
+    if (!Array.isArray(v) || !(v[0] > 0)) continue;
+    const ln = v[3] || 0;
+    perfPages.push([p, v[0], ln ? Math.round(v[1] / ln) : 0, Math.round(v[2] / v[0]), ln]);
+  }
+  perfPages.sort((a, b) => b[2] - a[2] || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -881,6 +948,8 @@ function rangeShape(agg) {
     countries: pairs(agg.countries, 20),
     events: pairs(agg.events, 20),
     props: pairs(agg.props, 20),
+    languages: pairs(agg.langs, 12),
+    screens: pairs(agg.screens, 8),
     durHist: normHist(agg.durHist, 5),
     depthHist: normHist(agg.depthHist, 5),
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
@@ -890,6 +959,7 @@ function rangeShape(agg) {
       avgDepth: Math.round((Number(agg.sdSum) || 0) / engN),
       edHist: normHist(agg.engHist, 5),
       sdHist: normHist(agg.sdHist, 5),
+      pages: readPages.slice(0, 8),
     } : null,
     perf: perfN ? {
       n: perfN,
@@ -901,31 +971,44 @@ function rangeShape(agg) {
       lcpHist,
       ttfbHist: normHist(agg.ttfbHist, 5),
       clsHist: normHist(agg.clsHist, 4),
+      pages: perfPages.slice(0, 8),
     } : null,
   };
 }
 
-/** 读取近 N 天（含今天）的完整统计与上一周期概览 */
-export async function buildStats(db, site, days, now = Date.now(), { fresh = false } = {}) {
+/** 读取近 N 天（含今天）或自定义区间（from ~ to，最多 RANGE_DAYS_MAX 天）的完整统计与上一周期概览 */
+export async function buildStats(db, site, days, now = Date.now(), { fresh = false, from = "", to = "" } = {}) {
   if (Number(site.retention) > 0) await purgeExpired(db, site, now).catch(() => 0);
-  const sk = `${site.id}|${days}`;
+  const tz = site.tz || DEFAULT_TZ;
+  const today = dateKeyInTz(now, tz);
+  let endDate = today;
+  let startDate = shiftDate(today, -(Math.max(1, days) - 1));
+  // 自定义区间：from / to 都合法、from ≤ to ≤ 今天、跨度不超过 RANGE_DAYS_MAX 天才生效，否则退回近 N 天
+  if (isoDateOk(from) && isoDateOk(to) && from <= to && to <= today) {
+    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1;
+    if (span >= 1 && span <= RANGE_DAYS_MAX) {
+      startDate = from;
+      endDate = to;
+    }
+  }
+  const sk = `${site.id}|${startDate}|${endDate}`;
   if (!fresh) {
     const hit = statsCache.get(sk);
     if (hit && now - hit.at < STATS_CACHE_MS) return hit.value;
   }
-  const tz = site.tz || DEFAULT_TZ;
-  const today = dateKeyInTz(now, tz);
   const dateList = [];
-  for (let i = days - 1; i >= 0; i--) dateList.push(shiftDate(today, -i));
+  for (let d = startDate; d <= endDate; d = shiftDate(d, 1)) dateList.push(d);
+  days = dateList.length;
   const prevList = [];
-  for (let i = days; i < days * 2; i++) prevList.push(shiftDate(today, -i));
+  for (let i = 1; i <= days; i++) prevList.push(shiftDate(startDate, -i));
 
-  // 今天用实时聚合；过去日与上一周期一起限并发读取。
+  // 今天用实时聚合（区间不含今天时不用读实时）；过去日与上一周期一起限并发读取。
   // 先一次列出站点已有数据的日期（日聚合 / 原始事件 / 小时缓存），空日期直接跳过，不再逐日 list + get。
-  const pastDates = dateList.slice(0, -1);
+  const liveNeeded = endDate === today;
+  const pastDates = dateList.filter((d) => d !== today);
   const needDates = pastDates.concat(prevList);
   const [live, aggKeys, rawKeysAll, hourKeysAll] = await Promise.all([
-    liveDay(db, site, now, { fresh }),
+    liveNeeded ? liveDay(db, site, now, { fresh }) : Promise.resolve({ agg: null, realtime: { pv: 0, uv: 0 }, recent: [] }),
     listJsonKeys(db, `agg/${site.id}/`).catch(() => null),
     listJsonKeys(db, `ev/${site.id}/`).catch(() => null),
     listJsonKeys(db, `hour/${site.id}/`).catch(() => null),
@@ -953,11 +1036,14 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     return finalizeDay(db, site, d);
   });
 
+  const pastAggByDate = new Map();
+  for (let i = 0; i < pastDates.length; i++) pastAggByDate.set(pastDates[i], dayAggs[i]);
+  const prevAggs = dayAggs.slice(pastDates.length);
+
   const rangeAggs = [];
   const series = [];
-  for (let i = 0; i < dateList.length; i++) {
-    const d = dateList[i];
-    const agg = d === today ? live.agg : dayAggs[i];
+  for (const d of dateList) {
+    const agg = d === today ? live.agg : (pastAggByDate.get(d) || null);
     rangeAggs.push(agg);
     series.push({
       d,
@@ -969,7 +1055,6 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const range = mergeAggs(rangeAggs, { siteId: site.id, date: today, scope: "range" });
   delete range.hour;
 
-  const prevAggs = dayAggs.slice(pastDates.length);
   const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev", journeys: false });
 
   // 新访客 / 回访访客：当前周期出现 2 天及以上，或上一周期也出现过，计为回访
@@ -1057,14 +1142,21 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     const byDate = new Map();
     for (let i = 0; i < dateList.length; i++) byDate.set(dateList[i], rangeAggs[i]);
     for (let i = 0; i < prevList.length; i++) byDate.set(prevList[i], prevAggs[i]);
-    rangeOut.retention = buildRetention(byDate, today, RETENTION_WEEKS);
+    rangeOut.retention = buildRetention(byDate, endDate, RETENTION_WEEKS);
   } else {
     rangeOut.retention = null;
   }
 
+  // 区间内的事件标注（趋势图打点）
+  const notes = (Array.isArray(site.notes) ? site.notes : [])
+    .filter((n) => n && typeof n.d === "string" && n.d >= startDate && n.d <= endDate)
+    .slice(0, 20);
+
   const value = {
     today,
     days,
+    from: startDate,
+    to: endDate,
     series,
     range: rangeOut,
     prev: {
@@ -1076,6 +1168,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     },
     realtime: live.realtime,
     recent: live.recent || [],
+    notes,
   };
   if (statsCache.size > 200) statsCache.clear();
   statsCache.set(sk, { at: now, value });

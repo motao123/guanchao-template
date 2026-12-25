@@ -16,6 +16,8 @@
     sites: null,
     route: { name: "overview" },
     siteDays: 7,
+    siteFrom: "",
+    siteTo: "",
     siteId: "",
     siteReadOnly: false,
     shareToken: "",
@@ -37,6 +39,11 @@
     return v.toLocaleString("zh-CN");
   }
   function pad2(n) { return String(n).padStart(2, "0"); }
+  /** YYYY-MM-DD 加减天数（按 UTC 计算，只用于日期选择器） */
+  function shiftDayStr(dateStr, delta) {
+    const [y, m, d] = String(dateStr).split("-").map(Number);
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  }
   function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
   function timeStr(ts) {
     const d = new Date(ts || Date.now());
@@ -118,6 +125,25 @@
   const OS_NAMES = { windows: "Windows", macos: "macOS", ios: "iOS", android: "Android", harmony: "鸿蒙", linux: "Linux", chromeos: "ChromeOS", other: "其他" };
   const DEVICE_NAMES = { desktop: "桌面设备", mobile: "手机", tablet: "平板", other: "其他" };
   const DEVICE_COLORS = { desktop: "var(--aqua)", mobile: "var(--coral)", tablet: "--sea", other: "var(--ink-4)" };
+  const SCREEN_NAMES = { xs: "小屏手机 <480", sm: "手机 480–767", md: "平板 768–1023", lg: "笔记本 1024–1439", xl: "桌面 1440–1919", xxl: "大屏 ≥1920" };
+  const LANG_NAMES = {
+    zh: "中文", "zh-cn": "简体中文", "zh-sg": "简体中文（新加坡）", "zh-tw": "繁體中文", "zh-hk": "繁體中文（香港）", "zh-mo": "繁體中文（澳门）",
+    en: "英语", "en-us": "英语（美国）", "en-gb": "英语（英国）", "en-au": "英语（澳大利亚）", "en-ca": "英语（加拿大）",
+    ja: "日语", "ja-jp": "日语", ko: "韩语", "ko-kr": "韩语", fr: "法语", "fr-fr": "法语", de: "德语", "de-de": "德语",
+    es: "西班牙语", "es-es": "西班牙语", ru: "俄语", "ru-ru": "俄语", pt: "葡萄牙语", "pt-br": "葡萄牙语（巴西）", it: "意大利语",
+    ar: "阿拉伯语", th: "泰语", "th-th": "泰语", vi: "越南语", "vi-vn": "越南语", id: "印尼语", "id-id": "印尼语", ms: "马来语",
+    tr: "土耳其语", nl: "荷兰语", pl: "波兰语", hi: "印地语", sv: "瑞典语", uk: "乌克兰语", fa: "波斯语", he: "希伯来语",
+  };
+  function langName(code) {
+    const c = String(code || "").toLowerCase();
+    if (LANG_NAMES[c]) return LANG_NAMES[c];
+    const base = c.split("-")[0];
+    if (LANG_NAMES[base]) {
+      const region = c.split("-")[1];
+      return LANG_NAMES[base] + (region ? "（" + region.toUpperCase() + "）" : "");
+    }
+    return c || "未知";
+  }
   const COUNTRY_NAMES = {
     CN: "中国", HK: "中国香港", MO: "中国澳门", TW: "中国台湾", US: "美国", JP: "日本", SG: "新加坡", GB: "英国",
     DE: "德国", CA: "加拿大", AU: "澳大利亚", KR: "韩国", FR: "法国", RU: "俄罗斯", IN: "印度", MY: "马来西亚",
@@ -501,6 +527,11 @@
     if (route.name === "site") {
       const d = parseInt(route.params.get("days") || "7", 10);
       state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
+      const from = String(route.params.get("from") || "");
+      const to = String(route.params.get("to") || "");
+      const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+      state.siteFrom = dateOk(from) && dateOk(to) && from <= to ? from : "";
+      state.siteTo = state.siteFrom ? to : "";
       state.shareToken = String(route.params.get("share") || "").trim();
       await openSite(route.id);
       return;
@@ -529,8 +560,9 @@
 
   /* ================= 看板：打开与刷新 ================= */
 
-  function statsUrl(id, days, fresh, share) {
-    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
+  function statsUrl(id, days, fresh, share, from, to) {
+    const range = from && to ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : "";
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
   }
 
   async function openSite(id) {
@@ -540,13 +572,15 @@
     window.scrollTo(0, 0);
     const seq = ++state.viewSeq;
     const share = state.shareToken || "";
+    const from = state.siteFrom;
+    const to = state.siteTo;
     let data = null;
     let readOnly = false;
 
     try {
       if (state.token) {
         try {
-          data = await api(statsUrl(id, state.siteDays, true), { token: state.token });
+          data = await api(statsUrl(id, state.siteDays, true, "", from, to), { token: state.token });
         } catch (err) {
           if (err.status === 401) {
             clearToken();
@@ -559,7 +593,7 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays, true, share));
+        data = await api(statsUrl(id, state.siteDays, true, share, from, to));
         readOnly = true;
       }
     } catch (err) {
@@ -595,11 +629,14 @@
     state.refreshing = true;
     try {
       const manual = !!(opts && opts.manual);
+      const from = state.siteFrom;
+      const to = state.siteTo;
       const data = await api(
-        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : ""),
+        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to),
         readOnly ? {} : { token: state.token }
       );
-      if (state.route.name === "site" && state.route.id === id && data.days === state.siteDays) {
+      const sameRange = from && to ? data.from === from && data.to === to : data.days === state.siteDays;
+      if (state.route.name === "site" && state.route.id === id && sameRange) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;
         paintSite(data, readOnly, opts || {});
@@ -827,7 +864,11 @@
     const r = data.range;
     const prev = data.prev || { pv: 0, uv: 0, sessions: 0, bounces: 0, dur: 0 };
     const days = data.days;
-    const prevLabel = days === 1 ? "较昨日" : "较上期";
+    const isCustom = !!(state.siteFrom && state.siteTo && data.from === state.siteFrom && data.to === state.siteTo);
+    const singleDay = days === 1;
+    const periodLabel = isCustom ? `${String(data.from).slice(5)} ~ ${String(data.to).slice(5)}` : singleDay ? "今日" : `近 ${days} 天`;
+    const liveNow = data.to === data.today;
+    const prevLabel = singleDay && !isCustom ? "较昨日" : "较上期";
     const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
     const prevBounce = prev.sessions ? ((prev.bounces || 0) / prev.sessions) * 100 : 0;
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
@@ -883,12 +924,14 @@
           <div class="kpi"><div class="kpi-label">${icon("clock")}平均停留</div><div class="kpi-value">${r.sessions ? kpiDur(avgDur) : "—"}</div><div class="kpi-foot">${prev.sessions && prevAvg > 0 ? deltaChip(avgDur, prevAvg, prevLabel) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
         </section>`;
 
+      const trendNotes = Array.isArray(data.notes) ? data.notes : [];
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
-            <div><h2 class="card-title">${days === 1 ? "今日时段分布" : "访问趋势"}</h2><p class="card-sub">${days === 1 ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            ${days === 1 ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span></div>`}
+            <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
+            ${singleDay ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span></div>`}
           </div>
           <div class="chart-wrap" id="trendChart"></div>
+          ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
         </div>`;
       const deviceCard = `<div class="card device-card">
           <div class="card-head"><div><h2 class="card-title">设备分布</h2><p class="card-sub">按浏览量</p></div></div>
@@ -929,6 +972,14 @@
       if (r.os && r.os.length) {
         row4.push(card("操作系统", "按浏览量", `<div class="card-body">${rankList(r.os, { total: r.pv, limit: 6, nameFn: (k) => OS_NAMES[k] || k })}</div>`));
       }
+      if (r.languages && r.languages.length) {
+        const langTotal = r.languages.reduce((a, b) => a + b[1], 0);
+        row4.push(card("语言", "按浏览器语言", `<div class="card-body">${rankList(r.languages, { total: langTotal, limit: 6, nameFn: langName })}</div>`));
+      }
+      if (r.screens && r.screens.length) {
+        const scrTotal = r.screens.reduce((a, b) => a + b[1], 0);
+        row4.push(card("屏幕尺寸", "按屏幕宽度（像素）", `<div class="card-body">${rankList(r.screens, { total: scrTotal, limit: 6, nameFn: (k) => SCREEN_NAMES[k] || k, cls: "bars-sea" })}</div>`));
+      }
       const countries = knownCountries(r.countries);
       if (countries.length) {
         const knownTotal = countries.reduce((a, b) => a + b[1], 0);
@@ -942,7 +993,7 @@
         const propTotal = r.props.reduce((a, b) => a + b[1], 0);
         row4.push(card("事件属性", "事件名 · 属性", `<div class="card-body">${rankList(r.props, { total: propTotal, limit: 6, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
       }
-      const row4Cls = row4.length === 4 ? "grid-4" : row4.length === 2 ? "grid-2" : "grid-3";
+      const row4Cls = row4.length === 2 ? "grid-2" : row4.length === 3 ? "grid-3" : "grid-4";
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
       const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
@@ -952,7 +1003,7 @@
         : "";
       const insight = `<div class="card insight-card${goal ? " cols-4" : ""}" aria-label="访客结构">
           <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
-          <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${days === 1 ? "昨天也来过" : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
+          <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${singleDay ? (isCustom ? "前一天也来过" : "昨天也来过") : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
           <div class="insight-item"><small>访问深度</small><b>${depth ? depth.toFixed(1) : "0"}<i>页/次</i></b><span>浏览量 ÷ 访问次数</span></div>
           ${goalItem}
         </div>`;
@@ -964,10 +1015,10 @@
       }).join("");
       const recentCard = `<div class="card recent-card">
           <div class="card-head">
-            <div><h2 class="card-title">最近访问</h2><p class="card-sub">今日最新 ${recent.length} 次页面浏览 · 不显示访客 IP</p></div>
+            <div><h2 class="card-title">最近访问</h2><p class="card-sub">${liveNow ? `今日最新 ${recent.length} 次页面浏览 · 不显示访客 IP` : "最近访问只在包含今天的统计区间显示"}</p></div>
             ${recent.length ? `<span class="recent-live"><i></i>实时</span>` : ""}
           </div>
-          <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">今天还没有页面访问</div>`}</div>
+          <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">${liveNow ? "今天还没有页面访问" : "历史区间不显示最近访问"}</div>`}</div>
         </div>`;
 
       /* ---------- 转化漏斗 / 常见路径 ---------- */
@@ -1107,7 +1158,8 @@
                <div class="dq-grid">
                  ${distBlock("滚动深度", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], read.sdHist, "次浏览")}
                  ${distBlock("阅读时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], read.edHist, "次浏览")}
-               </div>`
+               </div>
+               ${Array.isArray(read.pages) && read.pages.length ? `<div class="rp-block"><h4>页面阅读</h4><div class="rp-list">${read.pages.slice(0, 6).map(([p, n, sec, depth]) => `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">平均 ${plainDur(sec)} · 读完 ${depth}% · ${fmt(n)} 次</span></div>`).join("")}</div></div>` : ""}`
             : `<div class="empty-mini">升级后新产生的页面浏览才会统计滚动深度与阅读时长。</div>`}</div>
         </div>`;
 
@@ -1123,7 +1175,11 @@
                  ${perfTile("布局偏移 CLS", (Number(perf.cls) || 0).toFixed(3), perfRating("cls", perf.cls))}
                  ${perfTile("完整加载", msText(perf.load), null)}
                </div>
-               <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}</div>`
+               <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}</div>
+               ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h4>较慢页面</h4><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
+                 const rate = lcp ? perfRating("lcp", lcp) : null;
+                 return `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">LCP ${lcp ? msText(lcp) : "—"} · TTFB ${msText(ttfb)} · ${fmt(n)} 次</span>${rate ? `<em class="rate-badge ${rate[0]}">${rate[1]}</em>` : ""}</div>`;
+               }).join("")}</div></div>` : ""}`
             : `<div class="empty-mini">升级后新产生的页面加载才会统计性能（需要浏览器支持 Performance API）。</div>`}</div>
         </div>`;
 
@@ -1176,7 +1232,9 @@
           ${crumb}
           <h1>${esc(s.name)} <span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需登录"}</span></h1>
           <div class="dash-meta">
-            <span class="live-pill"><i class="pulse"></i>最近 5 分钟 <b>${fmt(data.realtime.pv)}</b> 次浏览 · <b>${fmt(data.realtime.uv)}</b> 位访客</span>
+            ${liveNow
+              ? `<span class="live-pill"><i class="pulse"></i>最近 5 分钟 <b>${fmt(data.realtime.pv)}</b> 次浏览 · <b>${fmt(data.realtime.uv)}</b> 位访客</span>`
+              : `<span class="live-pill is-history"><i class="pulse"></i>历史区间 · 截至 ${esc(data.to)}</span>`}
             <span class="meta-dot"></span><span>更新于 ${timeStr(data.generatedAt)}</span>
             <span class="meta-dot"></span><span>${esc(tzLabel(s.tz))}</span>
             <span class="meta-dot"></span><span>${domains}</span>
@@ -1185,8 +1243,10 @@
         <div class="dash-controls">
           ${s.public ? `<button class="icon-btn bordered" id="shareBtn" data-share-mode="copy" type="button" title="复制看板链接" aria-label="复制看板链接">${icon("link")}</button>` : state.token && !readOnly ? `<button class="icon-btn bordered" id="shareBtn" data-share-mode="manage" type="button" title="分享与只读 API" aria-label="分享与只读 API">${icon("link")}</button>` : ""}
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
-            ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
+            ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${!isCustom && days === d}" data-days="${d}" class="${!isCustom && days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
+          <button class="icon-btn bordered${isCustom ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom ? `自定义区间：${periodLabel}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
+          ${state.token && !readOnly ? `<button class="icon-btn bordered" id="utmBtn" type="button" title="推广链接生成" aria-label="推广链接生成">${icon("tag")}</button>` : ""}
           <button class="icon-btn bordered" id="weeklyBtn" type="button" title="近 7 天周报" aria-label="近 7 天周报">${icon("calendar")}</button>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
           <button class="icon-btn bordered" id="exportBtn" type="button" title="导出 CSV" aria-label="导出 CSV">${icon("download")}</button>
@@ -1210,6 +1270,10 @@
         rb.classList.remove("is-spinning");
       });
     }
+    const rangeBtn = $("#rangeBtn");
+    if (rangeBtn) rangeBtn.addEventListener("click", () => openRangeModal(s, data));
+    const utmBtn = $("#utmBtn");
+    if (utmBtn) utmBtn.addEventListener("click", () => openUtmModal(s));
     const exb = $("#exportBtn");
     if (exb) exb.addEventListener("click", () => exportSiteCsv(data));
     const wb = $("#weeklyBtn");
@@ -1321,6 +1385,19 @@
       xLabels += `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === n - 1 ? "end" : "middle"}" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${label}</text>`;
     });
 
+    // 事件标注：在对应日期画一条竖向虚线 + 顶部圆点，悬停提示里也会显示文字
+    const noteMap = new Map();
+    for (const nt of (Array.isArray(data.notes) ? data.notes : [])) {
+      if (nt && typeof nt.d === "string" && nt.t) noteMap.set(nt.d, nt.t);
+    }
+    let noteMarks = "";
+    series.forEach((d, i) => {
+      if (!noteMap.has(d.d)) return;
+      const nx = x(i).toFixed(1);
+      noteMarks += `<line x1="${nx}" y1="${pad.t}" x2="${nx}" y2="${(pad.t + ih).toFixed(1)}" stroke="${cCoral}" stroke-width="1" stroke-dasharray="3 4" opacity="0.6"/>`;
+      noteMarks += `<circle cx="${nx}" cy="${pad.t - 4}" r="3.2" fill="${cCoral}"/>`;
+    });
+
     const dots = n <= 14
       ? ptsPv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cAqua}" stroke-width="2"/>`).join("") +
         ptsUv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cCoral}" stroke-width="2"/>`).join("")
@@ -1335,6 +1412,7 @@
         </defs>
         ${grid}
         ${xLabels}
+        ${noteMarks}
         <path d="${pvArea}" fill="url(#${uid})"/>
         <path d="${pvLine}" fill="none" stroke="${cAqua}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
         <path d="${uvLine}" fill="none" stroke="${cCoral}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -1371,7 +1449,8 @@
       tip.innerHTML = `<b>${p.d}</b>
         <div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
         <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
-        <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>`;
+        <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>
+        ${noteMap.has(p.d) ? `<div class="row note"><span>标注</span><em>${esc(noteMap.get(p.d))}</em></div>` : ""}`;
       tip.classList.add("show");
       const tw = tip.offsetWidth || 140;
       const th = tip.offsetHeight || 96;
@@ -1633,11 +1712,50 @@
       </a>`;
     }).join("");
 
+    // 跨站点汇总：近 7 天每日浏览量合计（柱状）与站点排行
+    const seriesMap = new Map();
+    results.forEach((res) => {
+      if (!res || !Array.isArray(res.series)) return;
+      for (const pt of res.series) seriesMap.set(pt.d, (seriesMap.get(pt.d) || 0) + (Number(pt.pv) || 0));
+    });
+    const combined = Array.from(seriesMap.entries()).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    let trendBars = "";
+    if (combined.length) {
+      const maxV = Math.max(1, ...combined.map((x) => x[1]));
+      const W = 640;
+      const H = 150;
+      const pad = { l: 8, r: 8, t: 14, b: 22 };
+      const bw = (W - pad.l - pad.r) / combined.length;
+      const bars = combined.map(([d, v], i) => {
+        const h = Math.max(2, (v / maxV) * (H - pad.t - pad.b));
+        const x = pad.l + i * bw + bw * 0.18;
+        const y = H - pad.b - h;
+        return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="var(--aqua)" opacity="${v ? 0.85 : 0.2}"><title>${esc(d)} · ${fmt(v)} 次浏览</title></rect><text x="${(x + bw * 0.32).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--ink-3)">${esc(d.slice(5))}</text></g>`;
+      }).join("");
+      trendBars = `<svg class="ov-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="跨站点近 7 天浏览趋势">${bars}</svg>`;
+    }
+    const ranked = sites
+      .map((s, i) => ({
+        s,
+        week: results[i] ? results[i].series.reduce((a, b) => a + b.pv, 0) : 0,
+      }))
+      .filter((x) => x.week > 0)
+      .sort((a, b) => b.week - a.week)
+      .slice(0, 5);
+    const maxWeek = ranked.length ? Math.max(1, ranked[0].week) : 1;
+    const rankHtml = ranked.length
+      ? `<div class="ov-rank">${ranked.map((x, i) => `<a class="ov-rank-row" href="#/site/${encodeURIComponent(x.s.id)}"><span class="ov-rank-no">${i + 1}</span><span class="ov-rank-name">${esc(x.s.name)}</span><div class="ov-rank-bar"><i style="width:${Math.max(4, (x.week / maxWeek) * 100)}%"></i></div><b>${fmt(x.week)}</b></a>`).join("")}</div>`
+      : `<div class="empty-mini">近 7 天还没有访问数据</div>`;
+    const ovCharts = `<div class="ov-charts">
+        <div class="card"><div class="card-head"><div><h2 class="card-title">跨站点趋势</h2><p class="card-sub">所有站点近 7 天每日浏览量合计</p></div></div><div class="card-body">${trendBars || `<div class="empty-mini">近 7 天还没有访问数据</div>`}</div></div>
+        <div class="card"><div class="card-head"><div><h2 class="card-title">站点排行</h2><p class="card-sub">按近 7 天浏览量 · 前 5 名</p></div></div><div class="card-body">${rankHtml}</div></div>
+      </div>`;
+
     const addCard = `<button class="site-card is-add" id="ovAddCard" type="button">
         <i>${icon("plus")}</i><b>新建站点</b><span>接入另一个站点</span>
       </button>`;
 
-    $("#ovBody").innerHTML = `${summary}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
+    $("#ovBody").innerHTML = `${summary}${ovCharts}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
     const add = $("#ovAddCard");
     if (add) add.addEventListener("click", () => openSiteForm(null));
   }
@@ -1738,6 +1856,9 @@
     const retentionOpts = [[0, "永久保留"], [90, "90 天"], [180, "180 天"], [365, "365 天"], [730, "730 天"], [1825, "1825 天（5 年）"]];
     if (retention && !retentionOpts.some(([d]) => d === retention)) retentionOpts.push([retention, retention + " 天"]);
     const corsText = site && Array.isArray(site.cors) ? site.cors.join("\n") : "";
+    const notesText = site && Array.isArray(site.notes) ? site.notes.map((n) => `${n.d} = ${n.t}`).join("\n") : "";
+    const hook = site && site.webhook ? site.webhook : null;
+    const hookTypes = [["auto", "自动识别（按域名）"], ["wecom", "企业微信机器人"], ["feishu", "飞书机器人"], ["dingtalk", "钉钉机器人"], ["json", "通用 JSON Webhook"]];
     openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
         <label class="field"><span class="field-label">站点名称</span>
           <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
@@ -1770,6 +1891,24 @@
           <textarea id="sfCors" placeholder="https://app.example.com&#10;http://localhost:3000" spellcheck="false">${esc(corsText)}</textarea>
           <span class="field-hint">每行一个来源（scheme + host，最多 10 条），只有白名单里的 Origin 才会收到跨域响应头；填 <span class="ic">*</span> 允许所有来源，请谨慎使用。</span>
         </label>
+        <label class="field"><span class="field-label">事件标注（可选）</span>
+          <textarea id="sfNotes" placeholder="2026-12-25 = 上线新版首页&#10;2026-12-20 = 公众号发文" spellcheck="false">${esc(notesText)}</textarea>
+          <span class="field-hint">每行一条，写成 <span class="ic">日期 = 文字</span>（日期格式 YYYY-MM-DD，最多 20 条）。标注会画在访问趋势图上，方便对照活动、发版或投放带来的变化。</span>
+        </label>
+        <div class="field hook-field">
+          <span class="field-label">异常提醒 Webhook（可选）</span>
+          <div class="hook-row">
+            <select id="sfWebhookType" class="guide-select" aria-label="Webhook 类型">
+              ${hookTypes.map(([v, t]) => `<option value="${v}"${(hook && (hook.type || "auto")) === v ? " selected" : ""}>${t}</option>`).join("")}
+            </select>
+            <input id="sfWebhook" type="url" maxlength="500" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." value="${esc(hook && hook.url ? hook.url : "")}" spellcheck="false" autocomplete="off">
+          </div>
+          <div class="hook-foot">
+            <span class="field-hint">站点出现流量突变、昨日无访问或转化率骤降时，把看板上的健康提醒推送到群机器人；支持企业微信、飞书、钉钉或自建地址（只接受 https）。</span>
+            <button type="button" class="btn btn-soft btn-sm" id="sfHookTest">发送测试</button>
+          </div>
+          <p class="hook-msg" id="sfHookMsg" role="status" hidden></p>
+        </div>
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
         </label>
@@ -1783,6 +1922,42 @@
     const form = $("#siteForm");
     const errEl = $("#sfError");
     const fail = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
+    const hookTest = $("#sfHookTest");
+    const hookMsg = $("#sfHookMsg");
+    if (hookTest) {
+      hookTest.addEventListener("click", async () => {
+        const url = $("#sfWebhook").value.trim();
+        const type = $("#sfWebhookType").value;
+        if (!hookMsg) return;
+        hookMsg.hidden = true;
+        if (!url) {
+          hookMsg.className = "hook-msg is-bad";
+          hookMsg.textContent = "请先填写 Webhook 地址。";
+          hookMsg.hidden = false;
+          return;
+        }
+        hookTest.disabled = true;
+        const label = hookTest.textContent;
+        hookTest.textContent = "发送中…";
+        try {
+          const res = await api("/api/admin", {
+            method: "POST",
+            token: state.token,
+            body: { action: "hook.test", site: editing ? site.id : $("#sfId").value.trim().toLowerCase(), name: $("#sfName").value.trim(), url, type },
+          });
+          const typeLabel = { wecom: "企业微信", feishu: "飞书", dingtalk: "钉钉", json: "通用 JSON" }[res.type] || res.type;
+          hookMsg.className = "hook-msg is-ok";
+          hookMsg.textContent = `测试消息已发送（${typeLabel}），请到群里确认是否收到。`;
+        } catch (ex) {
+          hookMsg.className = "hook-msg is-bad";
+          hookMsg.textContent = ex.message || "测试推送失败，请检查地址与机器人设置。";
+        } finally {
+          hookMsg.hidden = false;
+          hookTest.disabled = false;
+          hookTest.textContent = label;
+        }
+      });
+    }
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       errEl.hidden = true;
@@ -1794,16 +1969,20 @@
       const labels = $("#sfLabels").value.trim();
       const retentionVal = Number($("#sfRetention").value) || 0;
       const cors = $("#sfCors").value.trim();
+      const notes = $("#sfNotes").value.trim();
+      const webhookUrl = $("#sfWebhook").value.trim();
+      const webhookType = $("#sfWebhookType").value;
       const isPublic = $("#sfPublic").checked;
       if (!name) return fail("请填写站点名称。");
       if (!editing && !/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(id)) return fail("站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。");
       if (!domains) return fail("至少填写一个允许的域名。");
+      if (webhookUrl && !/^https:\/\//i.test(webhookUrl)) return fail("Webhook 地址需以 https:// 开头。");
       const btn = $("#sfSubmit");
       const label = btn.textContent;
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels, retention: retentionVal, cors };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels, retention: retentionVal, cors, notes, webhookUrl, webhookType };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -1953,6 +2132,143 @@
       const box = $("#shareBox");
       if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "读取分享链接失败，请稍后再试。")}</p>`;
     }
+  }
+
+  /* ================= 自定义日期范围 ================= */
+
+  function openRangeModal(site, data) {
+    const today = (data && data.today) || new Date().toISOString().slice(0, 10);
+    const curFrom = state.siteFrom || (data && data.from) || shiftDayStr(today, -6);
+    const curTo = state.siteTo || (data && data.to) || today;
+    openModal("自定义日期范围", `<form class="modal-form range-form" id="rangeForm" novalidate autocomplete="off">
+        <div class="range-presets" role="group" aria-label="快捷区间">
+          ${[[7, "近 7 天"], [14, "近 14 天"], [30, "近 30 天"], [60, "近 60 天"]].map(([n, t]) => `<button type="button" class="btn btn-soft btn-sm" data-preset="${n}">${t}</button>`).join("")}
+          <button type="button" class="btn btn-soft btn-sm" data-preset="month">本月</button>
+          <button type="button" class="btn btn-soft btn-sm" data-preset="lastmonth">上月</button>
+        </div>
+        <div class="range-inputs">
+          <label class="field"><span class="field-label">开始日期</span><input id="rangeFrom" type="date" max="${esc(today)}" value="${esc(curFrom)}"></label>
+          <label class="field"><span class="field-label">结束日期</span><input id="rangeTo" type="date" max="${esc(today)}" value="${esc(curTo)}"></label>
+        </div>
+        <p class="field-hint">可选最近 90 天以内的任意连续区间（含首尾两天）；看板会自动对比紧邻的前一段等长区间。</p>
+        <p class="form-error" id="rangeError" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-soft" data-close="1">取消</button>
+          <button type="submit" class="btn btn-primary" id="rangeApply">应用区间</button>
+        </div>
+      </form>`);
+
+    const setRange = (from, to) => {
+      const f = $("#rangeFrom");
+      const t = $("#rangeTo");
+      if (f) f.value = from;
+      if (t) t.value = to;
+      const err = $("#rangeError");
+      if (err) err.hidden = true;
+    };
+    $$("#modalBody [data-preset]").forEach((b) => {
+      b.addEventListener("click", () => {
+        const p = b.getAttribute("data-preset");
+        if (p === "month") {
+          setRange(today.slice(0, 8) + "01", today);
+        } else if (p === "lastmonth") {
+          const first = today.slice(0, 8) + "01";
+          const lastPrev = shiftDayStr(first, -1);
+          setRange(lastPrev.slice(0, 8) + "01", lastPrev);
+        } else {
+          const n = Math.max(1, Math.min(90, Number(p) || 7));
+          setRange(shiftDayStr(today, -(n - 1)), today);
+        }
+      });
+    });
+    const form = $("#rangeForm");
+    form.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const from = $("#rangeFrom").value;
+      const to = $("#rangeTo").value;
+      const err = $("#rangeError");
+      const fail = (msg) => { err.textContent = msg; err.hidden = false; };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return fail("请选择开始和结束日期。");
+      if (from > to) return fail("开始日期不能晚于结束日期。");
+      if (to > today) return fail("结束日期不能晚于今天。");
+      const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1;
+      if (span > 90) return fail("区间最长 90 天，请缩短后再试。");
+      closeModal();
+      const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${from}&to=${to}${share}`;
+    });
+  }
+
+  /* ================= 推广链接生成 ================= */
+
+  function openUtmModal(site) {
+    const domain = (site.domains || []).find((d) => d && d !== "*" && !d.startsWith("*.")) || "example.com";
+    const base = `https://${domain}/`;
+    openModal("推广链接生成", `<div class="utm-box">
+        <label class="field"><span class="field-label">目标链接</span>
+          <input id="utmBase" type="url" value="${esc(base)}" placeholder="https://example.com/page" spellcheck="false" autocomplete="off">
+        </label>
+        <div class="utm-grid">
+          <label class="field"><span class="field-label">来源 source</span><input id="utmSource" type="text" list="utmSourceList" placeholder="wechat" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span class="field-label">媒介 medium</span><input id="utmMedium" type="text" list="utmMediumList" placeholder="social" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span class="field-label">活动名称 campaign</span><input id="utmCampaign" type="text" placeholder="launch-2027" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span class="field-label">内容 content（可选）</span><input id="utmContent" type="text" placeholder="header-link" spellcheck="false" autocomplete="off"></label>
+        </div>
+        <datalist id="utmSourceList">
+          <option value="wechat"></option><option value="weibo"></option><option value="zhihu"></option><option value="xiaohongshu"></option><option value="douyin"></option><option value="github"></option><option value="newsletter"></option><option value="baidu"></option><option value="google"></option>
+        </datalist>
+        <datalist id="utmMediumList">
+          <option value="social"></option><option value="cpc"></option><option value="email"></option><option value="banner"></option><option value="referral"></option><option value="qr"></option>
+        </datalist>
+        <p class="field-hint">带 utm 参数的访问会自动归到看板的「推广渠道」（来源 / 媒介 / 活动名称）。</p>
+        <div class="utm-out-wrap">
+          <span class="field-label">生成的链接</span>
+          <div class="utm-out"><code id="utmOut"></code><button type="button" class="btn btn-primary btn-sm" id="utmCopy">${icon("copy")}<span>复制</span></button></div>
+        </div>
+      </div>`);
+
+    const build = () => {
+      const out = $("#utmOut");
+      if (!out) return;
+      let url;
+      try {
+        url = new URL($("#utmBase").value.trim());
+      } catch (err) {
+        out.textContent = "请填写完整链接，例如 https://example.com/page";
+        out.classList.add("is-error");
+        return;
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        out.textContent = "链接需以 http:// 或 https:// 开头";
+        out.classList.add("is-error");
+        return;
+      }
+      out.classList.remove("is-error");
+      const fields = [["utm_source", "#utmSource"], ["utm_medium", "#utmMedium"], ["utm_campaign", "#utmCampaign"], ["utm_content", "#utmContent"]];
+      for (const [key, sel] of fields) {
+        const val = $(sel).value.trim();
+        if (val) url.searchParams.set(key, val);
+        else url.searchParams.delete(key);
+      }
+      const text = url.toString();
+      out.textContent = text;
+      const copyBtn = $("#utmCopy");
+      if (copyBtn) copyBtn.setAttribute("data-utm", text);
+    };
+    ["#utmBase", "#utmSource", "#utmMedium", "#utmCampaign", "#utmContent"].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.addEventListener("input", build);
+    });
+    const copyBtn = $("#utmCopy");
+    if (copyBtn) {
+      copyBtn.addEventListener("click", async () => {
+        const text = copyBtn.getAttribute("data-utm") || "";
+        if (!text) return;
+        const ok = await copyText(text);
+        toast(ok ? "推广链接已复制" : "复制失败，请手动选择复制");
+      });
+    }
+    build();
   }
 
   /* ================= 转化漏斗配置 ================= */
@@ -2110,7 +2426,7 @@
       } else if (avg >= 10 && yPv <= avg * 0.3) {
         out.push({ level: "bad", text: `昨日浏览量 ${fmt(yPv)}，较前 ${prior.length} 日均值下降 ${Math.round((1 - yPv / avg) * 100)}%` });
       }
-    } else if (days === 1) {
+    } else if (days === 1 && data.to === data.today) {
       const hour = new Date().getHours();
       if ((r.pv || 0) === 0 && (prev.pv || 0) > 0 && hour >= 10) {
         out.push({ level: "warn", text: `今日还没有访问记录（昨日 ${fmt(prev.pv)} 次浏览），采集可能中断` });
@@ -2227,7 +2543,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 5.1 KB（terser 压缩后，gzip 传输约 2.3 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 5.3 KB（terser 压缩后，gzip 传输约 2.4 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -2251,7 +2567,7 @@
               <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）与页面标题（最多 80 字，用于页面排行显示）</span></li>
               <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
               <li>${icon("check")}<span>推广渠道（链接里的 utm_source / utm_medium / utm_campaign）</span></li>
-              <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
+              <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）、浏览器语言与屏幕宽度档位</span></li>
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
@@ -2273,8 +2589,9 @@
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
-              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名与忽略路径；看板上可以设置转化漏斗</span></li>
-              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能与每周留存</span></li>
+              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗</span></li>
+              <li>${icon("check")}<span>看板右上角可以选自定义日期区间、生成带 utm 参数的推广链接；总览页有跨站点趋势与站点排行</span></li>
+              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能、慢页面与每周留存</span></li>
               <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
@@ -2407,7 +2724,7 @@
     const r = data.range || {};
     const rows = [];
     rows.push(["观潮流量报表"]);
-    rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
+    rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.from && data.to ? `${data.from} ~ ${data.to}（${data.days} 天）` : data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
     if (r.goal) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
     rows.push([]);
     rows.push(["日期", "浏览量", "访客数", "访问次数"]);
@@ -2435,6 +2752,8 @@
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
     block("浏览器", "browsers", (k) => BROWSER_NAMES[k] || k);
     block("操作系统", "os", (k) => OS_NAMES[k] || k);
+    block("语言", "languages", langName);
+    block("屏幕尺寸", "screens", (k) => SCREEN_NAMES[k] || k);
     block("地区", "countries", countryName);
     block("自定义事件", "events");
     block("事件属性", "props");
@@ -2461,10 +2780,25 @@
       rows.push(["内容阅读", "平均读完", (r.read.avgDepth || 0) + "%", "平均阅读（秒）", r.read.avgSec || 0, "样本", r.read.n || 0]);
       distCsv("滚动深度分布", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], r.read.sdHist);
       distCsv("阅读时长分布", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.read.edHist);
+      if (Array.isArray(r.read.pages) && r.read.pages.length) {
+        rows.push(["页面阅读", "平均阅读（秒）", "平均读完", "样本"]);
+        for (const [p, n, sec, depth] of r.read.pages) rows.push([labelOf(p), sec, depth + "%", n]);
+        rows.push([]);
+      }
     }
     if (r.perf) {
       rows.push(["加载性能", "首屏 LCP（毫秒）", r.perf.lcp || 0, "首字节 TTFB（毫秒）", r.perf.ttfb || 0, "CLS", r.perf.cls || 0, "完整加载（毫秒）", r.perf.load || 0, "样本", r.perf.n || 0]);
       distCsv("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], r.perf.lcpHist);
+      if (Array.isArray(r.perf.pages) && r.perf.pages.length) {
+        rows.push(["页面加载性能", "LCP（毫秒）", "TTFB（毫秒）", "样本"]);
+        for (const [p, n, lcp, ttfb] of r.perf.pages) rows.push([labelOf(p), lcp, ttfb, n]);
+        rows.push([]);
+      }
+    }
+    if (Array.isArray(data.notes) && data.notes.length) {
+      rows.push(["事件标注", "日期", "内容"]);
+      for (const n of data.notes) rows.push([n.t, n.d, ""]);
+      rows.push([]);
     }
     if (Array.isArray(r.flows) && r.flows.length) {
       rows.push(["页面流向", "次数"]);
@@ -2485,7 +2819,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `guanchao-${s.id || "site"}-${data.days || 0}d-${data.today || ""}.csv`;
+      a.download = `guanchao-${s.id || "site"}-${data.from && data.to ? data.from + "_" + data.to : (data.days || 0) + "d"}-${data.today || ""}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();

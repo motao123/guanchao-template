@@ -12,6 +12,8 @@ import {
   parseFunnel,
   parseRetention,
   parseCors,
+  parseNotes,
+  parseHook,
   publicSite,
   validTz,
   DEFAULT_TZ,
@@ -19,6 +21,7 @@ import {
 } from "./_core.js";
 import { dropLiveCache, dropPurgeCache, purgeExpired } from "./_agg.js";
 import { listShares, createShare, updateShareDays, deleteShare, publicShare, removeSiteShares } from "./_share.js";
+import { sendTestWebhook, dropNotifyCache } from "./_notify.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
    action: sites.list / sites.create / sites.update / sites.delete / debug */
@@ -45,7 +48,11 @@ async function listSites(db) {
     const batch = await Promise.all(
       keys.slice(i, i + 12).map((k) => db.get(k, { type: "json", consistency: "strong" }).catch(() => null))
     );
-    for (const s of batch) if (s && typeof s === "object" && s.id) rows.push(publicSite(s));
+    for (const s of batch) {
+      if (!s || typeof s !== "object" || !s.id) continue;
+      // Webhook 地址只在管理接口返回（不放进 publicSite，避免公开看板泄露）
+      rows.push({ ...publicSite(s), webhook: s.hook && s.hook.url ? { url: s.hook.url, type: s.hook.type || "auto" } : null });
+    }
   }
   rows.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
   return rows;
@@ -95,7 +102,15 @@ export async function onRequestPost({ request, env }) {
       const funnel = parseFunnel(body.funnel);
       const retention = parseRetention(body.retention);
       const cors = parseCors(body.cors);
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, funnel, retention, cors, createdAt: now, updatedAt: now };
+      const notes = parseNotes(body.notes);
+      let hook = null;
+      const hookRaw = String(body.webhookUrl == null ? "" : body.webhookUrl).trim();
+      if (hookRaw) {
+        hook = parseHook(hookRaw, body.webhookType);
+        if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
+      }
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, funnel, retention, cors, notes, createdAt: now, updatedAt: now };
+      if (hook) site.hook = hook;
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
       return json({ ok: true, site: publicSite(site) });
@@ -127,10 +142,25 @@ export async function onRequestPost({ request, env }) {
       if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);
       if (body.cors !== undefined) next.cors = parseCors(body.cors);
+      if (body.notes !== undefined) next.notes = parseNotes(body.notes);
+      if (body.webhookUrl !== undefined) {
+        const raw = String(body.webhookUrl == null ? "" : body.webhookUrl).trim();
+        if (!raw) {
+          delete next.hook;
+        } else {
+          const hook = parseHook(raw, body.webhookType);
+          if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
+          next.hook = hook;
+        }
+      } else if (body.webhookType !== undefined && next.hook) {
+        const hook = parseHook(next.hook.url, body.webhookType);
+        if (hook) next.hook = hook;
+      }
       await db.setJSON(siteKey(id), next);
       if (next.retention) await purgeExpired(db, next, now, { force: true }).catch(() => 0);
       dropSiteCache(id);
       dropLiveCache(id);
+      dropNotifyCache(id);
       return json({ ok: true, site: publicSite(next) });
     }
 
@@ -143,6 +173,8 @@ export async function onRequestPost({ request, env }) {
       dropSiteCache(id);
       dropLiveCache(id);
       dropPurgeCache(id);
+      dropNotifyCache(id);
+      await db.delete(`meta/notify/${id}.json`).catch(() => null);
       const removed = {
         events: await cleanupPrefix(db, `ev/${id}/`),
         hours: await cleanupPrefix(db, `hour/${id}/`),
@@ -188,6 +220,17 @@ export async function onRequestPost({ request, env }) {
       const done = await deleteShare(db, site.id, body.token);
       if (!done) return json({ ok: false, error: "没有找到这条分享链接。" }, 404);
       return json({ ok: true });
+    }
+
+    if (action === "hook.test") {
+      const id = String(body.site || "").trim().toLowerCase();
+      const site = SITE_RE.test(id) ? await getSite(db, id) : null;
+      const hook = parseHook(body.url, body.type);
+      if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
+      const target = site || { id: id || "site", name: cleanName(body.name) || id || "站点" };
+      const res = await sendTestWebhook(target, hook);
+      if (!res.ok) return json({ ok: false, error: "测试推送失败：" + (res.error || "目标没有返回成功") }, 502);
+      return json({ ok: true, type: res.type, status: res.status });
     }
 
     if (action === "debug") {

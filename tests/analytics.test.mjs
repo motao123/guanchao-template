@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -563,4 +563,129 @@ test("buildStats 返回阅读、性能与页面流向；buildRetention 按队列
   assert.deepEqual(ret.rows[1].rates, [100, 50]);
   assert.deepEqual(ret.rows[2].rates, [100, 100, 100]);
   assert.equal(buildRetention(new Map(), "2026-12-25", 8), null);
+});
+
+test("事件标注、Webhook 配置、屏幕宽度归档与浏览器语言解析", () => {
+  assert.deepEqual(
+    parseNotes("2026-12-25 = 上线新版首页\n2026-12-24：发文章\n2026-12-25 = 上线新版首页\nbad\n2026-13-40 = x\n2026-12-20 公众号发文"),
+    [
+      { d: "2026-12-20", t: "公众号发文" },
+      { d: "2026-12-24", t: "发文章" },
+      { d: "2026-12-25", t: "上线新版首页" },
+    ]
+  );
+  assert.equal(parseNotes(Array.from({ length: 30 }, (_, i) => ({ d: "2026-12-01", t: "事件" + i }))).length, 20);
+  assert.equal(parseNotes("2026-12-25 = " + "长".repeat(80))[0].t.length, 60);
+  assert.equal(parseNotes([{ d: "bad", t: "x" }, { d: "2026-12-25", t: "  " }]).length, 0);
+  assert.deepEqual(parseNotes([{ d: "2026-12-25", t: "  上线\n新版  " }]), [{ d: "2026-12-25", t: "上线 新版" }]);
+
+  const wecom = parseHook("https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc", "auto");
+  assert.equal(wecom.url, "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=abc");
+  assert.equal(wecom.type, "auto");
+  assert.deepEqual(parseHook("https://example.test/hook", "feishu"), { url: "https://example.test/hook", type: "feishu" });
+  assert.equal(parseHook("https://example.test/hook", "unknown").type, "auto");
+  assert.equal(parseHook("http://example.test/hook", ""), null);
+  assert.equal(parseHook("https://localhost/hook", ""), null);
+  assert.equal(parseHook("https://127.0.0.1/hook", ""), null);
+  assert.equal(parseHook("https://192.168.1.5/hook", ""), null);
+  assert.equal(parseHook("https://user:pass@example.test/hook", ""), null);
+  assert.equal(parseHook("https://example.test/" + "a".repeat(600), ""), null);
+  assert.equal(parseHook("", "wecom"), null);
+
+  assert.equal(screenBucket(320), "xs");
+  assert.equal(screenBucket(480), "sm");
+  assert.equal(screenBucket(768), "md");
+  assert.equal(screenBucket(1024), "lg");
+  assert.equal(screenBucket(1440), "xl");
+  assert.equal(screenBucket(1920), "xxl");
+  assert.equal(screenBucket("abc"), "");
+  assert.equal(screenBucket(0), "");
+  assert.equal(cleanLang("zh_CN"), "zh-cn");
+  assert.equal(cleanLang("EN-us"), "en-us");
+  assert.equal(cleanLang("bad lang!"), "");
+  assert.equal(cleanLang(null), "");
+});
+
+test("语言 / 屏幕尺寸分布与页面阅读、慢页面明细", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "lp-site", tz: TZ, domains: ["lp.test"] };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const t0 = now - 3600000;
+  const raw = [
+    ev({ t: t0, p: "/a", lg: "zh-cn", sb: "xl", v: "v1" }),
+    ev({ t: t0 + 1000, p: "/b", lg: "en-us", sb: "sm", v: "v2" }),
+    ev({ t: t0 + 2000, p: "/a", lg: "zh-cn", sb: "xl", v: "v3" }),
+    { t: t0 + 3000, k: "g", p: "/a", ed: 60, sd: 80, v: "v1" },
+    { t: t0 + 4000, k: "g", p: "/a", ed: 20, sd: 40, v: "v3" },
+    { t: t0 + 5000, k: "g", p: "/b", ed: 100, sd: 100, v: "v2" },
+    { t: t0 + 6000, k: "v", p: "/a", lcp: 2000, ttfb: 400, dcl: 800, load: 2500, cls: 0.02, v: "v1" },
+    { t: t0 + 7000, k: "v", p: "/b", lcp: 5000, ttfb: 900, dcl: 1500, load: 6000, cls: 0.3, v: "v2" },
+  ];
+  for (let i = 0; i < raw.length; i++) {
+    await db.setJSON(`ev/lp-site/2026-12-25/12/${String(i).padStart(4, "0")}.json`, raw[i]);
+  }
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.deepEqual(st.range.languages, [["zh-cn", 2], ["en-us", 1]]);
+  assert.deepEqual(st.range.screens, [["xl", 2], ["sm", 1]]);
+  // 页面阅读：按次数降序，[页面, 次数, 平均阅读秒, 平均读完%]
+  assert.deepEqual(st.range.read.pages, [["/a", 2, 40, 60], ["/b", 1, 100, 100]]);
+  // 慢页面：按平均 LCP 降序，[页面, 次数, 平均 LCP, 平均 TTFB, LCP 样本数]
+  assert.equal(st.range.perf.pages.length, 2);
+  assert.deepEqual(st.range.perf.pages[0], ["/b", 1, 5000, 900, 1]);
+  assert.deepEqual(st.range.perf.pages[1], ["/a", 1, 2000, 400, 1]);
+});
+
+test("自定义日期区间：from/to 统计、对比前一段等长区间、校验回退与区间内标注", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const site = {
+    id: "rg-site",
+    tz: TZ,
+    domains: ["rg.test"],
+    notes: [
+      { d: "2026-12-21", t: "发版" },
+      { d: "2026-12-25", t: "今天" },
+      { d: "2026-12-01", t: "范围外" },
+    ],
+  };
+  const mk = (date, pv) => ({
+    v: 1, site: "rg-site", date, scope: "day", final: true, pv, sessions: pv, bounces: 0, dur: 0,
+    visitors: ["v" + date], visitorsOverflow: 0, hours: new Array(24).fill(0), pages: { "/": pv },
+    entries: { "/": pv }, exits: { "/": pv }, refs: { direct: pv }, devices: { desktop: pv },
+    browsers: { chrome: pv }, os: { windows: pv }, countries: { CN: pv }, events: {}, props: {}, campaigns: {},
+  });
+  await db.setJSON("agg/rg-site/2026-12-19.json", mk("2026-12-19", 4));
+  await db.setJSON("agg/rg-site/2026-12-20.json", mk("2026-12-20", 6));
+  await db.setJSON("agg/rg-site/2026-12-21.json", mk("2026-12-21", 10));
+  await db.setJSON("agg/rg-site/2026-12-22.json", mk("2026-12-22", 20));
+  await db.setJSON("agg/rg-site/2026-12-23.json", mk("2026-12-23", 30));
+
+  const st = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-21", to: "2026-12-23" });
+  assert.equal(st.from, "2026-12-21");
+  assert.equal(st.to, "2026-12-23");
+  assert.equal(st.days, 3);
+  assert.deepEqual(st.series.map((x) => x.d), ["2026-12-21", "2026-12-22", "2026-12-23"]);
+  assert.deepEqual(st.series.map((x) => x.pv), [10, 20, 30]);
+  assert.equal(st.range.pv, 60);
+  assert.equal(st.prev.pv, 10); // 前一段等长区间 12-18 ~ 12-20：0 + 4 + 6
+  assert.deepEqual(st.notes, [{ d: "2026-12-21", t: "发版" }]);
+  assert.equal(st.realtime.pv, 0);
+  assert.equal(st.recent.length, 0);
+
+  // 区间倒置、结束晚于今天、超过 90 天都回退到近 N 天
+  const bad = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-23", to: "2026-12-21" });
+  assert.equal(bad.days, 7);
+  assert.equal(bad.to, "2026-12-25");
+  const future = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-20", to: "2026-12-26" });
+  assert.equal(future.days, 7);
+  const long = await buildStats(db, site, 7, now, { fresh: true, from: "2026-09-01", to: "2026-12-25" });
+  assert.equal(long.days, 7);
+
+  // 单日区间：按当日统计，对比前一天
+  const single = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-22", to: "2026-12-22" });
+  assert.equal(single.days, 1);
+  assert.equal(single.range.pv, 20);
+  assert.equal(single.prev.pv, 10);
 });

@@ -2,7 +2,7 @@
 
 > 看见每一次到访，不打扰每一位访客。
 
-给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 2.3 KB，接上就能用。
+给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 2.4 KB，接上就能用。
 
 - 线上地址：https://chao.imotao.com/
 - Makers 项目：`guanchao`（`makers-9zmr1slllfm2`，Provider Cnb，绑定 CNB 仓库 `code_free/guanchao`，push 到 main 自动部署）
@@ -18,26 +18,32 @@
 
 ## 功能
 
-- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度 / 目标转化）、最近访问明细；页面（热门 / 入口 / 退出，优先显示页面别名或自动采集的页面标题，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件、事件属性；停留时长分布与访问深度分布；活跃时段热力图（周一至周日 × 24 小时）；内容阅读、加载性能、页面流向与每周留存表；支持导出 CSV。
+- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度 / 目标转化）、最近访问明细；页面（热门 / 入口 / 退出，优先显示页面别名或自动采集的页面标题，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、语言、屏幕尺寸、地区、自定义事件、事件属性；停留时长分布与访问深度分布；活跃时段热力图（周一至周日 × 24 小时）；内容阅读（含页面阅读明细）、加载性能（含较慢页面）、页面流向、回访留存表与事件标注；支持导出 CSV。
 - **转化目标**：站点设置里填一个事件名或页面路径（以 `/` 开头），看板显示转化次数、转化率（转化次数 ÷ 访问次数）与上期转化数。
 - **转化漏斗**：看板「转化漏斗」卡片上可直接设置 2–6 步（页面路径或事件名，按会话内先后顺序）；显示每步到达次数、相对第一步的到达率、较上一步流失率、完整完成次数与整体转化率（完成 ÷ 访问次数），并与上一周期完成次数对比；配置保存在站点里，公开看板与分享链接也能看到。
 - **常见路径**：统计会话里连续浏览 2 个及以上页面的高频路线，显示次数与占访问次数的比例（最多 8 条）。
-- **内容阅读**：页面滚动深度（25% 以下 / 25–50% / 50–75% / 75–99% / 读完 100%）与可见阅读时长（10 秒内到 3 分钟以上）分布，以及平均读完比例、平均阅读时长；在切到后台、离开页面或 SPA 切换路由时上报一次。
-- **加载性能**：真实访客浏览器的首屏 LCP、首字节 TTFB、布局偏移 CLS、完整加载耗时与 LCP 分布，按 Core Web Vitals 阈值标注「良好 / 待改进 / 较差」。
+- **内容阅读**：页面滚动深度（25% 以下 / 25–50% / 50–75% / 75–99% / 读完 100%）与可见阅读时长（10 秒内到 3 分钟以上）分布，以及平均读完比例、平均阅读时长；下方按页面列出平均阅读时长、读完比例与样本数。在切到后台、离开页面或 SPA 切换路由时上报一次。
+- **加载性能**：真实访客浏览器的首屏 LCP、首字节 TTFB、布局偏移 CLS、完整加载耗时与 LCP 分布，按 Core Web Vitals 阈值标注「良好 / 待改进 / 较差」；下方按页面列出较慢页面（平均 LCP、TTFB、样本数与评级）。
+- **语言与屏幕尺寸**：按浏览器语言（如简体中文、英语（美国）、日语…）与屏幕宽度档位（小屏手机 <480 / 手机 480–767 / 平板 768–1023 / 笔记本 1024–1439 / 桌面 1440–1919 / 大屏 ≥1920）统计浏览量。
+- **自定义日期范围**：看板周期旁可按起止日期选择最近 90 天以内的任意连续区间（含首尾），自动对比紧邻的前一段等长区间；快捷预设含近 7 / 14 / 30 / 60 天、本月与上月；「今日 / 近 7 天 / 近 30 天 / 近 90 天」预设与自定义区间可随时切换。
+- **事件标注**：站点设置里按 `YYYY-MM-DD = 文字` 配置最多 20 条标注，落在统计区间内的标注会画在访问趋势图上（竖向虚线 + 顶部圆点），悬停显示文字，图下方列出标注列表，CSV 同步导出。
+- **推广链接生成**：看板右上角的推广链接按钮可按目标地址、来源（utm_source）、媒介（utm_medium）、活动（utm_campaign）、内容（utm_content）拼出带参数的链接并一键复制，访问会自动归入「推广渠道」。
+- **多站点汇总**：总览页在站点卡片上方增加「跨站点趋势」（所有站点近 7 天每日浏览量合计柱状图）与「站点排行」（近 7 天浏览量前 5 名）。
 - **页面流向**：浏览路径卡片可在「常见路径」与「下一步去向」之间切换，后者展示每个页面之后紧接着访问的下一个页面的次数。
 - **回访留存**：近 30 天 / 近 90 天可查看最近 8 周按 7 天滚动队列的留存表（队列为窗口内首次出现的访客，显示之后各周回访占比）。
 - **公开数据徽标**：`GET /api/badge` 返回可嵌入页脚的 SVG 小徽标（如「观潮 · 近 7 天访客」），公开站点直读、私有站点需分享令牌；分享弹窗里可预览并复制代码。
 - **页面别名**：站点设置里按 `路径 = 名称` 配置别名（最多 30 条），看板页面排行与 CSV 中显示可读名称。
 - **分享链接 / 只读 API**：私有站点可在看板右上角生成带备注、带有效期的分享链接（7 / 30 / 90 / 365 天或永久），支持查看最近使用时间、随时修改有效期与撤销；只授予该站点的只读看板与 `/api/stats` 读取权限，删除站点时自动清理。
-- **周报与异常提醒**：看板可打开「近 7 天周报」（对比前 7 天，支持复制文字）；看板自动检查昨日无访问、流量骤增 / 骤降、今日疑似采集中断与目标转化率下滑，并以提醒条展示（仅界面提示，不发送外部通知）。
+- **周报与异常提醒**：看板可打开「近 7 天周报」（对比前 7 天，支持复制文字）；看板自动检查昨日无访问、流量骤增 / 骤降、今日疑似采集中断与目标转化率下滑，并以提醒条展示。
+- **异常提醒 Webhook**：站点设置里可填企业微信 / 飞书 / 钉钉群机器人或自建 HTTPS 地址（类型可自动识别或手动指定），支持「发送测试」；读取看板时顺带检查，有新异常就推送一次，同一站点同一天同样的提醒只推一次，实例内 15 分钟最多检查一次，不依赖定时任务。
 - **数据保留**：站点可设永久或 90 / 180 / 365 / 730 / 1825 天保留期，过期日聚合、明细与小时缓存会在读取看板或保存设置时自动清理。
 - **只读 API 跨域与限流**：站点可配置跨域来源白名单（最多 10 条，支持 `*`），`/api/stats` 支持 OPTIONS 预检；同一实例每 IP 每分钟最多 240 次统计读取。
-- **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
+- **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天，或自定义起止日期（最多 90 天）；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数；今日最近 15 次页面访问明细（时间、页面、来源、设备、地区，不显示访客 IP）。
 - **事件**：自定义事件 `guanchao.track(name, props?)`，可附带最多 5 个简单属性（键 ≤ 20 字、值 ≤ 40 字）；外链点击与常见文件下载由脚本自动记为 `外链 · 域名`、`下载 · 文件名`（可在 script 上关掉）。
 - **多站点**：一个控制台管理多个站点；每个站点有独立编号、允许域名与忽略路径（例如 `/admin`、`/preview/*`）；可设为「公开看板」免登录只读查看，看板右上角可一键复制分享链接。
 - **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；不需要配置任何环境变量。忘记密码可在 Makers 控制台删除 Blob 存储里的 `meta/auth.json` 后重新设置。
-- **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 年月|站点|IP|UA)` 截断 14 位，按月换盐（同月内可跨天去重与识别回访，次月自动换新）；页面浏览会带上浏览器页面标题（最多 80 字，用于页面显示）、滚动深度、可见阅读时长与加载性能（LCP / TTFB / CLS，仅用于分布统计）；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
+- **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 年月|站点|IP|UA)` 截断 14 位，按月换盐（同月内可跨天去重与识别回访，次月自动换新）；页面浏览会带上浏览器页面标题（最多 80 字，用于页面显示）、浏览器语言标签、屏幕宽度档位、滚动深度、可见阅读时长与加载性能（LCP / TTFB / CLS，仅用于分布统计）；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
 - **界面**：浅色 / 深色双主题；桌面侧边栏 + 移动端抽屉；390px 无横向溢出；无任何外部依赖与第三方字体。
 
 ## 目录结构
@@ -47,8 +53,8 @@ tests/                  自动化测试（node:test + 内存 Blob）：聚合、
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
-t.js                    统计脚本（terser 压缩后约 5.1 KB、gzip 后约 2.3 KB，无依赖）
-t.src.js                统计脚本源码（约 9.9 KB；改完运行 npm run build:script 重新生成 t.js）
+t.js                    统计脚本（terser 压缩后约 5.3 KB、gzip 后约 2.4 KB，无依赖）
+t.src.js                统计脚本源码（约 10.1 KB；改完运行 npm run build:script 重新生成 t.js）
 manifest.json / robots.txt / favicon.ico
 brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
@@ -56,13 +62,14 @@ cloud-functions/api/
   collect.js            POST /api/collect   接收事件（sendBeacon / fetch，text/plain JSON）
   stats.js              GET  /api/stats     看板数据（公开站点免登录；私有站点需会话 token 或只读分享令牌）
   badge.js              GET  /api/badge     公开数据徽标（SVG 小徽标；公开站点直读，私有站点需分享令牌）
-  admin.js              POST /api/admin     站点增删改查、分享令牌、debug（需会话 token）
+  admin.js              POST /api/admin     站点增删改查、分享令牌、Webhook 测试、debug（需会话 token）
   auth.js               POST /api/auth      管理员初始化、登录、改密码
   captcha.js            GET  /api/captcha   4 位图形验证码（SVG）
   _core.js              存储、鉴权、来源判断、UA 解析、路径规范化、时间与地区工具
   _agg.js               聚合（会话 / 跳出 / UV）、小时与日结算、实时视图、范围统计
   _auth.js              账号记录、密码哈希、会话 token、验证码签名（仅 node:crypto）
   _share.js             只读分享令牌：创建、校验、列表、撤销与站点清理
+  _notify.js            异常提醒判断与 Webhook 推送（企业微信 / 飞书 / 钉钉 / 通用 JSON）
 ```
 
 > 改动 `app.js` / `style.css` 后，请把 `index.html` 里对应的 `?v=` 数字加一：`edgeone.json` 已给这两个文件设置一年的 immutable 缓存，`t.js` 为 5 分钟缓存，其余静态文件保持平台默认（`max-age=0` + ETag）。
@@ -71,7 +78,7 @@ cloud-functions/api/
 
 ```bash
 npm install   # 仅首次，安装 @edgeone/pages-blob；测试使用内存 Blob，不访问线上数据
-npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口、目标/属性/分享令牌/保留/CORS/漏斗/标题/热力图/阅读/性能/留存/徽标
+npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口、目标/属性/分享令牌/保留/CORS/漏斗/标题/热力图/阅读/性能/留存/徽标/自定义区间/语言与屏幕/标注/Webhook
 npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后的 t.js
 ```
 
@@ -85,7 +92,7 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 { "s": "tools", "k": "p", "e": "", "p": "/tool.html?t=b64-encode", "r": "https://www.baidu.com/s?wd=x", "z": "Asia/Shanghai" }
 ```
 
-- `s` 站点编号；`k` 为 `p`（浏览）、`e`（自定义事件，`e` 为事件名，≤ 40 字）、`g`（内容阅读）或 `v`（加载性能）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）；`ti` 为可选页面标题（仅 `p` 记录，去控制字符并压缩空白，≤ 80 字）；`a` 为可选事件属性对象（仅事件，最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，存进事件字段 `a`）。
+- `s` 站点编号；`k` 为 `p`（浏览）、`e`（自定义事件，`e` 为事件名，≤ 40 字）、`g`（内容阅读）或 `v`（加载性能）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）；`ti` 为可选页面标题（仅 `p` 记录，去控制字符并压缩空白，≤ 80 字）；`lg` 为可选浏览器语言（仅 `p` 记录，统一转小写，如 `zh-cn`、`en-us`，≤ 16 字）；`sw` 为可选屏幕宽度像素（仅 `p` 记录，服务端只保存档位 `xs` <480 / `sm` 480–767 / `md` 768–1023 / `lg` 1024–1439 / `xl` 1440–1919 / `xxl` ≥1920）；`a` 为可选事件属性对象（仅事件，最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，存进事件字段 `a`）。
 - 内容阅读 `k: "g"`：`sd` 为滚动深度百分比（0–100，越界截断），`ed` 为可见阅读时长秒数（0–1800，越界截断）；只用于阅读分布，不计入浏览量、会话与跳出。
 - 加载性能 `k: "v"`：`ttfb`（0–60000 毫秒）、`dcl`（0–120000）、`load`（0–300000）、`lcp`（0–120000；0 或缺省表示浏览器未提供，不计入 LCP 分布与平均值）、`cls`（0–100，保留 3 位小数）；只用于加载性能统计。
 - 忽略路径：站点配置的 `exclude` 规则在入库前匹配规范化路径，命中的上报直接丢弃（返回 `204`，不写入）；自定义事件同样按当前页路径匹配。
@@ -94,9 +101,11 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 - 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
 - `exclude` 规则：每条以 `/` 开头、最多 80 字、最多 30 条；不含 `*` 时按前缀匹配（`/admin` 命中 `/admin`、`/admin/x`、`/admin?tab=1`，不命中 `/administrator`）；含 `*` 时按通配符整串匹配。
 
-### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1][&share=<只读分享令牌>]`
+### `GET /api/stats?site=<id>&days=1|7|30|90[&from=YYYY-MM-DD&to=YYYY-MM-DD][&fresh=1][&share=<只读分享令牌>]`
 
-返回：`site`（含 `goal`、`labels`、`funnel`、`retention`、`cors`）、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/props/newUv/returningUv，设置目标时还有 `goal`，设置漏斗时还有 `funnel`）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`props` 为事件属性汇总；`newUv` / `returningUv` 为新访客与回访访客（同一自然月内、当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions }`，`rate` 为百分比；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）；`titles` 为页面路径 → 自动采集到的页面标题（只保留仍在热门页面内的）；`journeys` 为常见路径 `[[[页面, …], 次数], …]`（最多 8 条）；`durHist` 为停留时长 5 档（10 秒内 / 10–30 秒 / 30–60 秒 / 1–3 分钟 / 3 分钟以上）的会话数，`depthHist` 为访问深度 5 档（1 / 2 / 3–5 / 6–10 / ≥11 页）的会话数；`heat` 为 7×24 矩阵（第 0 行为周一，按浏览量）；`funnel = { steps: [{ step, count, rate, drop }], entered, completed, tracked, rate, prevCompleted, sampled }`，`rate` / `drop` 为百分比，`tracked` 为含会话步骤序列的可统计访问次数（整体转化率分母，兼容升级前没有序列的旧日聚合），`sampled` 表示当日会话或页面过多、结果为抽样估算；`flows` 为页面流向 `[[from, to, count], …]`（最多 8 条，来自会话步骤序列里相邻页面）；`read = { n, avgSec, avgDepth, edHist, sdHist }` 为内容阅读（`avgSec` 平均可见阅读秒数、`avgDepth` 平均滚动深度百分比、`edHist` 阅读时长 5 档、`sdHist` 滚动深度 5 档），没有阅读样本时为 `null`；`perf = { n, lcp, ttfb, dcl, load, cls, lcpHist, ttfbHist, clsHist }` 为加载性能（`lcp` 单位毫秒，只统计有 LCP 的样本；`cls` 为平均值保留 3 位小数；`lcpHist` / `ttfbHist` 各 5 档、`clsHist` 4 档），没有性能样本时为 `null`；`retention` 仅 `days >= 30` 时计算，为 `{ weeks: 8, rows: [{ start, end, size, rates }] }`（最新队列在前，`rates[j]` 为第 j 周回访占比，未到的周不出现），不足 30 天时为 `null`。
+返回：`site`（含 `goal`、`labels`、`funnel`、`retention`、`cors`、`notes`、`webhookOn`；不返回 Webhook 地址）、`days`、`from`、`to`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/languages/screens/events/props/newUv/returningUv，设置目标时还有 `goal`，设置漏斗时还有 `funnel`）、`prev`、`realtime`、`recent[]`、`notes[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`props` 为事件属性汇总，`languages` 为浏览器语言分布，`screens` 为屏幕宽度档位分布（`xs/sm/md/lg/xl/xxl`）；`newUv` / `returningUv` 为新访客与回访访客（同一自然月内、当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions }`，`rate` 为百分比；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP），统计区间不含今天时为空数组、`realtime` 为 0；`titles` 为页面路径 → 自动采集到的页面标题（只保留仍在热门页面内的）；`journeys` 为常见路径 `[[[页面, …], 次数], …]`（最多 8 条）；`durHist` 为停留时长 5 档（10 秒内 / 10–30 秒 / 30–60 秒 / 1–3 分钟 / 3 分钟以上）的会话数，`depthHist` 为访问深度 5 档（1 / 2 / 3–5 / 6–10 / ≥11 页）的会话数；`heat` 为 7×24 矩阵（第 0 行为周一，按浏览量）；`funnel = { steps: [{ step, count, rate, drop }], entered, completed, tracked, rate, prevCompleted, sampled }`，`rate` / `drop` 为百分比，`tracked` 为含会话步骤序列的可统计访问次数（整体转化率分母，兼容升级前没有序列的旧日聚合），`sampled` 表示当日会话或页面过多、结果为抽样估算；`flows` 为页面流向 `[[from, to, count], …]`（最多 8 条，来自会话步骤序列里相邻页面）；`read = { n, avgSec, avgDepth, edHist, sdHist, pages }` 为内容阅读（`avgSec` 平均可见阅读秒数、`avgDepth` 平均滚动深度百分比、`edHist` 阅读时长 5 档、`sdHist` 滚动深度 5 档、`pages` 为页面阅读明细 `[[页面, 次数, 平均阅读秒, 平均读完%], …]` 最多 8 条），没有阅读样本时为 `null`；`perf = { n, lcp, ttfb, dcl, load, cls, lcpHist, ttfbHist, clsHist, pages }` 为加载性能（`lcp` 单位毫秒，只统计有 LCP 的样本；`cls` 为平均值保留 3 位小数；`lcpHist` / `ttfbHist` 各 5 档、`clsHist` 4 档；`pages` 为较慢页面明细 `[[页面, 次数, 平均 LCP, 平均 TTFB, LCP 样本数], …]` 最多 8 条，按平均 LCP 降序），没有性能样本时为 `null`；`retention` 仅 `days >= 30` 时计算，为 `{ weeks: 8, rows: [{ start, end, size, rates }] }`（最新队列在前，`rates[j]` 为第 j 周回访占比，未到的周不出现），不足 30 天时为 `null`；`notes` 为落在统计区间内的事件标注 `[{ d, t }, …]`。
+
+自定义区间：同时传 `from` 与 `to`（`YYYY-MM-DD`）时按区间统计，`days` 由区间跨度决定（含首尾，1–90 天）；`to` 不能晚于站点时区的今天，区间倒置、结束晚于今天或超过 90 天时自动退回近 `days` 天。上一周期为紧邻区间开始日期之前的等长区间。
 
 鉴权：`public: true` 的站点无需登录；私有站点需 `Authorization: Bearer <会话 token>`，或该站点的只读分享令牌（查询参数 `share=` 或请求头 `X-Share-Token`，无效或过期返回 401）。
 
@@ -129,10 +138,11 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 
 | action | 参数 | 说明 |
 | --- | --- | --- |
-| `sites.list` | — | 站点列表 |
-| `sites.create` | `id, name, domains, public?, exclude?, goal?, labels?, funnel?, retention?, cors?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 忽略路径；`goal` 转化目标（事件名或 `/路径`）；`labels` 页面别名（对象或 `路径 = 名称` 文本行）；`funnel` 转化漏斗（2–6 步的数组或每行一步的文本，以 `/` 开头为页面路径，其余为事件名）；`retention` 数据保留天数（0 永久，或 30–3650）；`cors` 跨域来源白名单（数组或按行 / 逗号分隔，最多 10 条） |
-| `sites.update` | `id, name?, domains?, public?, tz?, exclude?, goal?, labels?, funnel?, retention?, cors?` | 修改站点；传空串 / 空对象可清除目标、别名或漏斗；`retention` / `cors` 传新值覆盖（设为 30 天以上时立即清理过期数据） |
-| `sites.delete` | `id` | 删除站点并清理其明细、小时缓存、日聚合与分享令牌 |
+| `sites.list` | — | 站点列表（含各站点 `webhook: { url, type }`，仅管理接口返回，公开接口只给 `webhookOn`） |
+| `sites.create` | `id, name, domains, public?, exclude?, goal?, labels?, funnel?, retention?, cors?, notes?, webhookUrl?, webhookType?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 忽略路径；`goal` 转化目标（事件名或 `/路径`）；`labels` 页面别名（对象或 `路径 = 名称` 文本行）；`funnel` 转化漏斗（2–6 步的数组或每行一步的文本，以 `/` 开头为页面路径，其余为事件名）；`retention` 数据保留天数（0 永久，或 30–3650）；`cors` 跨域来源白名单（数组或按行 / 逗号分隔，最多 10 条）；`notes` 事件标注（`[{ d, t }]` 或 `YYYY-MM-DD = 文字` 文本行，最多 20 条）；`webhookUrl` 异常提醒地址（只接受公网 `https://`，留空不启用）；`webhookType` 为 `auto`（默认）/ `wecom` / `feishu` / `dingtalk` / `json` |
+| `sites.update` | `id, name?, domains?, public?, tz?, exclude?, goal?, labels?, funnel?, retention?, cors?, notes?, webhookUrl?, webhookType?` | 修改站点；传空串 / 空对象可清除目标、别名或漏斗；`retention` / `cors` 传新值覆盖（设为 30 天以上时立即清理过期数据）；`notes` 传新值覆盖；`webhookUrl` 传空串关闭提醒，`webhookType` 单独传可改推送类型 |
+| `sites.delete` | `id` | 删除站点并清理其明细、小时缓存、日聚合、分享令牌与提醒去重记录 |
+| `hook.test` | `site, url, type?, name?` | 用当前填写的地址与类型立刻发送一条测试消息，返回 `{ ok, type, status }`；地址不合法 400，目标返回错误或超时 502 |
 | `shares.list` | `site` | 列出该站点的分享令牌（含过期状态） |
 | `shares.create` | `site, days?, label?` | 生成分享令牌；`days` 取 0（永久）/ 7 / 30 / 90 / 365，默认 30；`label` 为备注（≤ 40 字） |
 | `shares.update` | `site, token, days` | 修改分享令牌的有效期（从当前时间重新计算） |
@@ -142,7 +152,8 @@ npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后�
 ## 存储模型
 
 ```
-meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, goal, labels, funnel, retention, cors, createdAt, updatedAt }
+meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, goal, labels, funnel, retention, cors, notes, hook, createdAt, updatedAt }
+meta/notify/<site>.json                 异常提醒去重记录 { day, sent: [提醒文字…], at }
 meta/share/<token>.json                 只读分享令牌 { token, site, days, label, expiresAt, lastUsedAt, createdAt }
 meta/auth.json                          管理员账号：用户名、scrypt 盐与哈希、自动生成的访客哈希盐
 ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
@@ -214,7 +225,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 ## 隐私口径
 
-采集：页面路径（去跟踪参数）、页面标题（浏览器 `document.title`，≤ 80 字）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、会话内的页面与事件步骤序列（只含路径与事件名，不含访客标识）、滚动深度与可见阅读时长（页面隐藏/离开时上报一次）、页面加载性能（LCP / TTFB / CLS / 完整加载耗时，仅数值）、自定义事件名与事件属性（含自动记录的外链域名 / 下载文件名，不存完整目标地址；属性值由站长通过 `track` 主动传入，最多 5 个键值）。
+采集：页面路径（去跟踪参数）、页面标题（浏览器 `document.title`，≤ 80 字）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、浏览器语言标签（如 `zh-cn`，≤ 16 字）、屏幕宽度档位（只存 `xs`–`xxl` 六档，不存分辨率）、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、会话内的页面与事件步骤序列（只含路径与事件名，不含访客标识）、滚动深度与可见阅读时长（页面隐藏/离开时上报一次）、页面加载性能（LCP / TTFB / CLS / 完整加载耗时，仅数值）、自定义事件名与事件属性（含自动记录的外链域名 / 下载文件名，不存完整目标地址；属性值由站长通过 `track` 主动传入，最多 5 个键值）。
 
 不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
 
@@ -238,6 +249,11 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 页面流向来自会话步骤序列（与常见路径同源），升级前已结算的旧日聚合不参与统计。
 - 分享令牌以明文存在自己的 Blob 存储里，链接等同于该站点的只读密码；泄露后在分享弹窗里撤销即可，撤销立即生效。
 - 数据保留清理靠读取看板或保存设置触发，没有独立定时任务：长期无人访问的站点，过期数据会等到下一次读取或保存设置时才清理。
-- 周报与异常提醒是界面侧规则计算（对比昨日 / 近 7 日、目标转化率），不发送外部通知；样本较小时不触发，避免误报。
+- 周报是界面侧规则计算（对比前 7 天）；异常提醒的判断规则在前端提醒条与服务端 Webhook 各有一份（阈值一致），样本较小时不触发以避免误报。
+- 异常提醒 Webhook 不依赖定时任务：只在读取看板统计时顺带检查，实例内 15 分钟最多检查一次、请求超时 8 秒；同一站点同一天相同的提醒只推一次（`meta/notify/<site>.json` 去重）；长期没人打开看板时不会主动推送；只接受公网 `https://` 地址，拒绝 IP 字面量与内网主机名；Webhook 地址保存在站点配置里，仅管理接口返回（公开统计接口只给 `webhookOn` 布尔值）。
+- 语言与屏幕尺寸从升级后开始采集，旧日聚合没有 `languages` / `screens`；浏览器未上报时不计入；语言按标签原样小写保存（最多 30 种），屏幕宽度只保留 6 档。
+- 自定义日期区间最长 90 天，结束日期不能晚于站点时区的今天；留存表在自定义区间下以区间结束日为锚点向前取 56 天（不足时只显示已有队列）。
+- 页面阅读明细与较慢页面明细只统计升级后的数据：单日最多保留 60 个页面的阅读明细与 40 个页面的性能明细（按次数截断），合并多天后各取前 8 条；页面阅读按次数排序，慢页面按平均 LCP 降序（没有 LCP 的页面排在最后）。
+- 事件标注最多 20 条、每条文字 ≤ 60 字，只在统计区间内显示；同一天可以有多条标注，趋势图会在该日期画一个标记并在提示里列出当天全部标注。
 - CORS 白名单与统计读取限流按实例生效；`*` 会允许任意网页跨域读取公开数据或已授权的分享令牌数据，请谨慎配置。
 - 多管理员 / 成员权限未提供：仍是单管理员账号 + 只读分享令牌。
