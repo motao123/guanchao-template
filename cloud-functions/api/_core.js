@@ -1,5 +1,5 @@
 import { getStore } from "@edgeone/pages-blob";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { readAuth, verifySessionToken } from "./_auth.js";
 
 /* 观潮 · 公共工具：存储、鉴权、来源判断、User-Agent 解析、时间与路径规范化 */
@@ -398,9 +398,29 @@ export function refHost(raw, site) {
   }
 }
 
-export function visitorHash(env, siteId, date, ip, ua) {
-  const salt = (env && env.HASH_SALT) || "guanchao-2026-fallback";
-  return createHmac("sha256", salt).update(`${date}|${siteId}|${ip || "-"}|${ua || "-"}`).digest("hex").slice(0, 14);
+/** 从页面原始地址解析推广渠道（utm_source / utm_medium / utm_campaign），返回归类用的展示串 */
+export function utmOf(raw, maxLen = 96) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  let u;
+  try {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) u = new URL(s);
+    else u = new URL(s.startsWith("/") ? s : "/" + s, "https://place.invalid");
+  } catch (err) {
+    return "";
+  }
+  const pick = (name) => {
+    for (const [k, v] of u.searchParams.entries()) {
+      if (k.toLowerCase() !== name) continue;
+      const clean = String(v || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+      if (clean && !/^[\s\/]+$/.test(clean)) return clean.slice(0, 40);
+    }
+    return "";
+  };
+  const parts = [pick("utm_source"), pick("utm_medium"), pick("utm_campaign")].filter(Boolean);
+  if (!parts.length) return "";
+  const out = parts.join(" / ");
+  return out.length > maxLen ? out.slice(0, maxLen) : out;
 }
 
 export function cleanEventName(raw) {

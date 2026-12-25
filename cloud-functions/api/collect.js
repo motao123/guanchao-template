@@ -10,6 +10,7 @@ import {
   parseUa,
   normPath,
   refHost,
+  utmOf,
   cleanEventName,
   dateKeyInTz,
   hourInTz,
@@ -104,6 +105,7 @@ export async function onRequestPost({ request, env }) {
     if (throttled(ip, now)) return noContent();
 
     const kind = body.k === "e" ? "e" : "p";
+    const campaign = utmOf(body.p);
     const path = normPath(body.p) || "/";
     let name = "";
     if (kind === "e") {
@@ -133,6 +135,7 @@ export async function onRequestPost({ request, env }) {
     };
     if (name) ev.e = name;
     if (country) ev.c = country;
+    if (kind === "p" && campaign) ev.u = campaign;
 
     const key = `ev/${siteId}/${date}/${String(hour).padStart(2, "0")}/${now.toString(36).padStart(9, "0")}-${rand4()}.json`;
     await db.setJSON(key, ev);

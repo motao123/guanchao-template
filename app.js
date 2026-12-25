@@ -237,7 +237,12 @@
     }
   }
 
+  let modalTrigger = null;
   function openModal(title, html) {
+    if ($("#modal").hidden) {
+      const active = document.activeElement;
+      modalTrigger = active && active !== document.body ? active : null;
+    }
     $("#modalTitle").textContent = title;
     $("#modalBody").innerHTML = html;
     $("#modal").hidden = false;
@@ -251,6 +256,11 @@
     $("#modal").hidden = true;
     $("#modalBody").innerHTML = "";
     document.body.style.overflow = "";
+    const back = modalTrigger;
+    modalTrigger = null;
+    if (back && back.isConnected && typeof back.focus === "function") {
+      try { back.focus(); } catch (err) {}
+    }
   }
   function openConfirm(opt) {
     openModal(opt.title, `<p class="modal-note">${opt.html}</p>
@@ -736,6 +746,36 @@
     return `<div class="rank-list${opt.cls ? " " + opt.cls : ""}">${rows.join("")}</div>${more}`;
   }
 
+  /* 卡片内维度切换：点击或方向键切换，只更新当前卡片，不重绘整页 */
+  function bindMiniTabs(rootSel, tabs, onPick) {
+    const root = $(rootSel);
+    if (!root) return;
+    const btns = $$(".mini-tabs button", root);
+    const pick = (key, moveFocus) => {
+      btns.forEach((b) => {
+        const on = b.getAttribute("data-tab") === key;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on ? "true" : "false");
+        b.tabIndex = on ? 0 : -1;
+        if (on && moveFocus) b.focus();
+      });
+      onPick(key);
+    };
+    btns.forEach((b, i) => {
+      b.addEventListener("click", () => pick(b.getAttribute("data-tab")));
+      b.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight" && ev.key !== "Home" && ev.key !== "End") return;
+        ev.preventDefault();
+        let next = i;
+        if (ev.key === "ArrowLeft") next = (i - 1 + btns.length) % btns.length;
+        else if (ev.key === "ArrowRight") next = (i + 1) % btns.length;
+        else if (ev.key === "Home") next = 0;
+        else next = btns.length - 1;
+        pick(btns[next].getAttribute("data-tab"), true);
+      });
+    });
+  }
+
   function card(title, sub, bodyHtml, extraCls) {
     return `<div class="card${extraCls ? " " + extraCls : ""}">
       <div class="card-head"><div><h2 class="card-title">${title}</h2>${sub ? `<p class="card-sub">${sub}</p>` : ""}</div></div>
@@ -754,6 +794,8 @@
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
     const prevAvg = prev.sessions ? (prev.dur || 0) / prev.sessions : 0;
     const empty = r.pv === 0 && (!r.events || r.events.length === 0);
+    let pageTabs = [];
+    let sourceTabs = [];
 
     const banner = readOnly
       ? `<div class="readonly-banner">
@@ -801,10 +843,32 @@
           <div class="device-body" id="deviceChart"></div>
         </div>`;
 
-      const pagesCard = card("热门页面", "按浏览量 · 共 " + r.pages.length + " 个页面",
-        `<div class="card-body">${rankList(r.pages, { total: r.pv, limit: 8, empty: "还没有页面访问" })}</div>`);
-      const refsCard = card("来源", "访客从哪里来 · 站内跳转记为直接访问",
-        `<div class="card-body">${rankList(r.refs, { total: r.pv, limit: 8, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" })}</div>`);
+      pageTabs = [
+        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问" },
+        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据" },
+        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 按访问次数", list: r.exits || [], total: r.sessions, empty: "还没有退出页面数据" },
+      ];
+      sourceTabs = [
+        { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
+        { key: "campaigns", label: "推广渠道", sub: "带 utm 参数的访问 · 按浏览量", list: r.campaigns || [], total: r.pv, empty: '还没有推广渠道数据<div class="empty-tip">在链接后加 <span class="ic">utm_source=wechat</span> 等参数，访问会自动归类到这里</div>' },
+      ];
+      const miniTabsHtml = (label, tabs) => `<div class="mini-tabs" role="tablist" aria-label="${label}">
+          ${tabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" class="${i === 0 ? "active" : ""}">${t.label}</button>`).join("")}
+        </div>`;
+      const pagesCard = `<div class="card" id="pagesCard">
+          <div class="card-head">
+            <div><h2 class="card-title" id="pagesTitle">${pageTabs[0].title}</h2><p class="card-sub" id="pagesSub">${pageTabs[0].sub}</p></div>
+            ${miniTabsHtml("页面维度", pageTabs)}
+          </div>
+          <div class="card-body" id="pagesBody">${rankList(pageTabs[0].list, { total: pageTabs[0].total, limit: 8, empty: pageTabs[0].empty })}</div>
+        </div>`;
+      const refsCard = `<div class="card" id="sourcesCard">
+          <div class="card-head">
+            <div><h2 class="card-title">来源</h2><p class="card-sub" id="sourcesSub">${sourceTabs[0].sub}</p></div>
+            ${miniTabsHtml("来源维度", sourceTabs)}
+          </div>
+          <div class="card-body" id="sourcesBody">${rankList(sourceTabs[0].list, { total: sourceTabs[0].total, limit: 8, nameFn: sourceTabs[0].nameFn, cls: sourceTabs[0].cls, empty: sourceTabs[0].empty })}</div>
+        </div>`;
 
       const row4 = [];
       if (r.browsers && r.browsers.length) {
@@ -844,6 +908,7 @@
           </div>
         </div>
         <div class="dash-controls">
+          ${s.public ? `<button class="icon-btn bordered" id="shareBtn" type="button" title="复制看板链接" aria-label="复制看板链接">${icon("link")}</button>` : ""}
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
             ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
@@ -870,6 +935,32 @@
     }
     const exb = $("#exportBtn");
     if (exb) exb.addEventListener("click", () => exportSiteCsv(data));
+    const sb = $("#shareBtn");
+    if (sb) {
+      sb.addEventListener("click", async () => {
+        const link = `${location.origin}${location.pathname}#/site/${encodeURIComponent(s.id)}?days=${days}`;
+        const ok = await copyText(link);
+        toast(ok ? "看板链接已复制" : "复制失败，请手动复制地址栏链接");
+      });
+    }
+    bindMiniTabs("#pagesCard", pageTabs, (key) => {
+      const t = pageTabs.find((x) => x.key === key);
+      if (!t) return;
+      const title = $("#pagesTitle");
+      if (title) title.textContent = t.title;
+      const sub = $("#pagesSub");
+      if (sub) sub.textContent = t.sub;
+      const body = $("#pagesBody");
+      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty });
+    });
+    bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
+      const t = sourceTabs.find((x) => x.key === key);
+      if (!t) return;
+      const sub = $("#sourcesSub");
+      if (sub) sub.textContent = t.sub;
+      const body = $("#sourcesBody");
+      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, nameFn: t.nameFn, cls: t.cls, empty: t.empty });
+    });
     const ebCopy = $("#ebCopy");
     if (ebCopy) {
       ebCopy.addEventListener("click", async () => {
@@ -1455,6 +1546,7 @@
             <ul>
               <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）</span></li>
               <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
+              <li>${icon("check")}<span>推广渠道（链接里的 utm_source / utm_medium / utm_campaign）</span></li>
               <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
@@ -1620,7 +1712,10 @@
       rows.push([]);
     };
     block("热门页面", "pages");
+    block("入口页面", "entries");
+    block("退出页面", "exits");
     block("来源", "refs", prettySource);
+    block("推广渠道", "campaigns");
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
     block("浏览器", "browsers", (k) => BROWSER_NAMES[k] || k);
     block("操作系统", "os", (k) => OS_NAMES[k] || k);

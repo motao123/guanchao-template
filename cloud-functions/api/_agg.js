@@ -16,6 +16,7 @@ const MAP_LIMITS = {
   os: 20,
   countries: 80,
   events: 40,
+  campaigns: 40,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -41,6 +42,7 @@ export function emptyAgg(siteId, date, scope, hour) {
     os: {},
     countries: {},
     events: {},
+    campaigns: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -112,6 +114,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     inc(agg.browsers, ev.b || "other");
     inc(agg.os, ev.o || "other");
     inc(agg.countries, ev.c || "unknown");
+    if (ev.u) inc(agg.campaigns, ev.u);
     if (ev.v) seen.add(ev.v);
 
     const vid = ev.v || "anonymous";
@@ -392,19 +395,6 @@ export async function finalizeDay(db, site, date) {
   return agg;
 }
 
-/** 只要已有聚合就不再碰明细，用于对比期（上一周期）与概览 */
-export async function readDayLite(db, site, date) {
-  const ck = `${site.id}|${date}`;
-  const hit = dayCache.get(ck);
-  if (hit && Date.now() - hit.at < DAY_CACHE_MS) return hit.value;
-  const cached = await db.get(aggKey(site.id, date), { type: "json", consistency: "strong" }).catch(() => null);
-  if (cached && typeof cached === "object" && Number.isFinite(cached.pv)) {
-    dayCache.set(ck, { at: Date.now(), value: cached });
-    return cached;
-  }
-  return null;
-}
-
 function pairs(map, limit) {
   const arr = Object.entries(map || {});
   arr.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
@@ -421,7 +411,9 @@ function rangeShape(agg) {
     hours: agg.hours,
     pages: pairs(agg.pages, 50),
     entries: pairs(agg.entries, 20),
+    exits: pairs(agg.exits, 20),
     refs: pairs(agg.refs, 30),
+    campaigns: pairs(agg.campaigns, 20),
     devices: pairs(agg.devices, 6),
     browsers: pairs(agg.browsers, 12),
     os: pairs(agg.os, 12),

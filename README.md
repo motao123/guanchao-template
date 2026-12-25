@@ -18,10 +18,10 @@
 
 ## 功能
 
-- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图、热门页面、来源、浏览器、操作系统、地区、自定义事件。
+- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；页面（热门 / 入口 / 退出）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件；支持导出 CSV。
 - **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数。
-- **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免口令只读查看。
+- **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免登录只读查看，看板右上角可一键复制分享链接。
 - **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；不需要配置任何环境变量。忘记密码可在 Makers 控制台删除 Blob 存储里的 `meta/auth.json` 后重新设置。
 - **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 日期|站点|IP|UA)` 截断 14 位，按天换盐；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
 - **界面**：浅色 / 深色双主题；桌面侧边栏 + 移动端抽屉；390px 无横向溢出；无任何外部依赖与第三方字体。
@@ -29,7 +29,8 @@
 ## 目录结构
 
 ```
-index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南）
+tests/                  自动化测试（node:test + 内存 Blob）：聚合、账号鉴权、采集与统计接口
+index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
 t.js                    统计脚本（约 2.9 KB 未压缩，无依赖）
@@ -49,6 +50,13 @@ cloud-functions/api/
 
 > 改动 `app.js` / `style.css` 后，请把 `index.html` 里对应的 `?v=` 数字加一：`edgeone.json` 已给这两个文件设置一年的 immutable 缓存，`t.js` 为 5 分钟缓存，其余静态文件保持平台默认（`max-age=0` + ETag）。
 
+## 测试
+
+```bash
+npm install   # 仅首次，安装 @edgeone/pages-blob；测试使用内存 Blob，不访问线上数据
+npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口
+```
+
 ## 接口
 
 ### `POST /api/collect`
@@ -60,12 +68,13 @@ cloud-functions/api/
 ```
 
 - `s` 站点编号；`k` 为 `p`（浏览）或 `e`（自定义事件，`e` 为事件名，≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）。
+- 推广渠道：服务端会从 `p` 的查询串里解析 `utm_source`、`utm_medium`、`utm_campaign`，按「来源 / 媒介 / 活动」拼成标签（每段最多 40 字、整体最多 96 字）存进事件字段 `u`，仅页面浏览记录该字段；`p` 入库前仍会去掉 `utm_*` 参数。
 - 校验：站点存在、`Origin`/`Referer` 主机在站点允许域名内（支持 `*.example.com` 与 `*`）、UA 非机器人、非预取；同一 IP 每分钟最多 120 次（实例内）。
 - 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
 
 ### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1]`
 
-返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/refs/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
+返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
 
 ### `GET /api/captcha`
 
@@ -154,7 +163,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 ## 隐私口径
 
-采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名。
+采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名。
 
 不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
 
@@ -164,3 +173,4 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 当天实时视图按小时缓存，跨小时边界的会话会被拆成两段（日结算时按完整明细重算，不受影响）。
 - 实例内限流与实时缓存不跨实例；高并发下极少数事件可能因限流被丢弃。
 - 删除站点会清理该站点的明细、小时缓存与日聚合，不可恢复。
+- 推广渠道依赖链接中携带 `utm_*` 参数；升级前已结算的历史日聚合没有 `campaigns` 字段，读取时按空值兼容，不会报错。
