@@ -1131,6 +1131,21 @@ function rangeShape(agg) {
     pageStats.push([p, pv, Math.round(ps[0]), Math.round(ps[1]), ps[3] ? Math.round(ps[2] / ps[3]) : 0]);
     if (pageStats.length >= 20) break;
   }
+  // 推广明细：把「来源 / 媒介 / 活动」标签拆回三列（缺失的列留空），按浏览量排序
+  const utmMap = new Map();
+  for (const [label, n] of pairs(agg.campaigns, 40)) {
+    const parts = String(label).split(" / ");
+    const src = parts[0] || "";
+    const med = parts.length > 1 ? parts[1] : "";
+    const camp = parts.length > 2 ? parts.slice(2).join(" / ") : "";
+    const key = `${src}\t${med}\t${camp}`;
+    utmMap.set(key, (utmMap.get(key) || 0) + (Number(n) || 0));
+  }
+  const utms = Array.from(utmMap.entries()).map(([k, n]) => {
+    const [src, med, camp] = k.split("\t");
+    return [src || "", med || "", camp || "", n];
+  });
+  utms.sort((a, b) => b[3] - a[3] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1143,6 +1158,7 @@ function rangeShape(agg) {
     exits: pairs(agg.exits, 20),
     refs: pairs(agg.refs, 30),
     campaigns: pairs(agg.campaigns, 20),
+    utms: utms.slice(0, 20),
     channels: pairs(agg.channels, 8),
     devices: pairs(agg.devices, 6),
     browsers: pairs(agg.browsers, 12),
@@ -1283,6 +1299,21 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   for (const a of prevAggs) {
     if (a && Array.isArray(a.visitors)) for (const v of a.visitors) prevSeen.add(v);
   }
+  // 逐日新老访客：以「上一周期 + 本周期此前日期」为已出现集合（区间内首次出现算新访客）
+  const seenBefore = new Set(prevSeen);
+  for (let i = 0; i < rangeAggs.length; i++) {
+    const a = rangeAggs[i];
+    const uniq = new Set(a && Array.isArray(a.visitors) ? a.visitors : []);
+    let nw = 0;
+    let rt = 0;
+    for (const v of uniq) {
+      if (seenBefore.has(v)) rt += 1;
+      else nw += 1;
+    }
+    for (const v of uniq) seenBefore.add(v);
+    series[i].newUv = nw;
+    series[i].returningUv = rt;
+  }
   const dayCount = new Map();
   for (const a of rangeAggs) {
     if (!a || !Array.isArray(a.visitors)) continue;
@@ -1320,6 +1351,44 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     rangeOut.goal = rangeOut.goals[0];
   }
 
+  // 事件分析明细（前 20 个事件）：每日次数、上期总数与属性分布，用于事件详情弹窗
+  rangeOut.eventDetail = (rangeOut.events || []).slice(0, 20).map(([name, total]) => {
+    const pre = name + " · ";
+    const props = [];
+    for (const [k, n] of Object.entries(range.props || {})) {
+      if (!k.startsWith(pre)) continue;
+      props.push([k.slice(pre.length), n]);
+    }
+    props.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+    return {
+      name,
+      total,
+      prevTotal: (prevAgg.events && prevAgg.events[name]) || 0,
+      series: rangeAggs.map((a) => (a && a.events && a.events[name]) || 0),
+      props: props.slice(0, 8),
+    };
+  });
+
+  // 页面分析明细（前 20 个页面）：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出与页面标题
+  const pstatMap = range.pstat || {};
+  const entriesMap = range.entries || {};
+  const exitsMap = range.exits || {};
+  const titlesMap = range.titles || {};
+  rangeOut.pageDetail = (rangeOut.pages || []).slice(0, 20).map(([page, pv]) => {
+    const ps = pstatMap[page] || [0, 0, 0, 0];
+    return {
+      page,
+      pv,
+      sessions: Math.round(ps[0] || 0),
+      bounces: Math.round(ps[1] || 0),
+      avgSec: ps[3] ? Math.round(ps[2] / ps[3]) : 0,
+      entries: entriesMap[page] || 0,
+      exits: exitsMap[page] || 0,
+      title: titlesMap[page] || "",
+      series: rangeAggs.map((a) => (a && a.pages && a.pages[page]) || 0),
+    };
+  });
+
   // 活跃热力图：周一至周日 × 24 小时（来自各日聚合的 hours）
   const heat = Array.from({ length: 7 }, () => new Array(24).fill(0));
   for (let i = 0; i < dateList.length; i++) {
@@ -1338,10 +1407,15 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     const total = new Array(funnelSteps.length).fill(0);
     let sampled = false;
     let tracked = 0; // 含会话步骤序列的访问次数（升级前的旧日聚合没有序列，不计入分母）
+    const completedSeries = [];
     for (const a of rangeAggs) {
-      if (!a) continue;
+      if (!a) {
+        completedSeries.push(0);
+        continue;
+      }
       const c = funnelCounts(a, funnelSteps);
       for (let i = 0; i < total.length; i++) total[i] += c[i];
+      completedSeries.push(c[c.length - 1]);
       if (Array.isArray(a.journeys)) tracked += a.sessions || 0;
       if (a.journeySkipped) sampled = true;
     }
@@ -1362,6 +1436,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       rate: tracked ? (completed / tracked) * 100 : 0,
       prevCompleted,
       sampled,
+      // 逐日完整完成次数（与 series 对齐），用于漏斗卡片的迷你趋势柱图
+      series: completedSeries,
     };
     // 完成漏斗的会话按入口来源归因
     const fs = funnelSources(range, funnelSteps, 6);

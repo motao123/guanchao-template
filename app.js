@@ -768,6 +768,92 @@
     return fmt(Math.round(n));
   }
 
+  /** 推广明细表：来源 / 媒介 / 活动 / 浏览量 */
+  function utmTable(list) {
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) return `<div class="empty-mini">还没有推广明细数据：链接带上 <span class="ic">utm_source</span> 等参数后，这里会拆出来源、媒介与活动。</div>`;
+    const body = rows.map(([src, med, camp, n]) => `<tr><td class="ps-page" title="${esc([src, med, camp].filter(Boolean).join(" / "))}">${esc(src || "—")}</td><td>${esc(med || "—")}</td><td class="ps-camp">${esc(camp || "—")}</td><td>${fmt(n)}</td></tr>`).join("");
+    return `<div class="ps-wrap"><table class="ps-table ps-utm"><thead><tr><th>来源</th><th>媒介</th><th>活动</th><th>浏览</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  /** 弹窗里的每日柱状图（复用实时柱图样式） */
+  function detailBarsHtml(series, dates) {
+    const vals = Array.isArray(series) ? series : [];
+    const total = vals.reduce((a, b) => a + (Number(b) || 0), 0);
+    if (!vals.length || !total) return `<div class="empty-mini">这个周期内没有数据</div>`;
+    const max = Math.max(1, ...vals.map((v) => Number(v) || 0));
+    const bars = vals.map((v, i) => {
+      const num = Number(v) || 0;
+      const h = num > 0 ? Math.max(8, Math.round((num / max) * 100)) : 3;
+      const d = dates && dates[i] ? dates[i].slice(5) : "";
+      return `<i class="${num > 0 ? "" : "is-zero"}" style="height:${h}%" title="${esc(d + "：" + num)}"></i>`;
+    }).join("");
+    const first = dates && dates[0] ? dates[0].slice(5) : "";
+    const last = dates && dates[dates.length - 1] ? dates[dates.length - 1].slice(5) : "";
+    return `<div class="live-bars md-bars">${bars}</div><div class="live-axis"><span>${esc(first)}</span><span>每日</span><span>${esc(last)}</span></div>`;
+  }
+
+  function periodText(data) {
+    if (!data) return "";
+    if (data.from && data.to) return data.from === data.to ? data.to : `${data.from} ~ ${data.to}`;
+    return "";
+  }
+
+  /** 事件详情弹窗：每日次数、上期 / 日均 / 占比与属性分布 */
+  function openEventModal(site, name, data) {
+    const list = data && data.range && Array.isArray(data.range.eventDetail) ? data.range.eventDetail : [];
+    const d = list.find((x) => x.name === name);
+    if (!d) { toast("这个事件没有更多明细"); return; }
+    const dates = (data.series || []).map((x) => x.d);
+    const total = d.total || 0;
+    const prev = d.prevTotal || 0;
+    const rate = data.range.sessions ? ((total / data.range.sessions) * 100).toFixed(1) + "%" : "—";
+    const avg = dates.length ? (total / dates.length).toFixed(1) : "0";
+    const props = Array.isArray(d.props) ? d.props : [];
+    const propRows = props.length
+      ? `<div class="md-rank">${props.map(([k, v], i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(k)}">${esc(k)}</span><b>${fmt(v)}</b></div>`).join("")}</div>`
+      : `<div class="empty-mini">这个事件没有带属性；可用 <span class="ic">guanchao.track("事件名", { 键: "值" })</span> 传入。</div>`;
+    openModal(`事件 · ${name}`, `<div class="detail-modal">
+        <p class="detail-sub">自定义事件 · ${esc(periodText(data))}${d.total ? "" : " · 当前周期内未发生"}</p>
+        <div class="md-stats">
+          <div><small>区间次数</small><b>${fmt(total)}</b></div>
+          <div><small>上期次数</small><b>${fmt(prev)}</b></div>
+          <div><small>日均次数</small><b>${avg}</b></div>
+          <div><small>占访问次数</small><b>${rate}</b></div>
+        </div>
+        <h4 class="md-title">每日次数</h4>
+        <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
+        <h4 class="md-title">属性分布 <small>Top ${props.length}</small></h4>
+        ${propRows}
+      </div>`);
+  }
+
+  /** 页面详情弹窗：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出 */
+  function openPageModal(site, page, data) {
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
+    const list = data && data.range && Array.isArray(data.range.pageDetail) ? data.range.pageDetail : [];
+    const d = list.find((x) => x.page === page);
+    if (!d) { toast("这个页面没有更多明细"); return; }
+    const name = pageDisplayName(labels, titles, page);
+    const dates = (data.series || []).map((x) => x.d);
+    const br = d.sessions ? ((d.bounces / d.sessions) * 100).toFixed(1) + "%" : "—";
+    const stay = d.avgSec ? plainDur(d.avgSec) : "—";
+    openModal(`页面 · ${name}`, `<div class="detail-modal">
+        <p class="detail-sub">页面路径 <span class="ic">${esc(page)}</span>${d.title && d.title !== name ? ` · 标题：${esc(d.title)}` : ""} · ${esc(periodText(data))}</p>
+        <div class="md-stats md-stats-5">
+          <div><small>浏览量</small><b>${fmt(d.pv)}</b></div>
+          <div><small>访问次数</small><b>${fmt(d.sessions)}</b></div>
+          <div><small>跳出率</small><b>${br}</b></div>
+          <div><small>平均停留</small><b>${esc(stay)}</b></div>
+          <div><small>入口 / 退出</small><b>${fmt(d.entries)} / ${fmt(d.exits)}</b></div>
+        </div>
+        <h4 class="md-title">每日浏览量</h4>
+        <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
+        <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
+      </div>`);
+  }
+
   /** 页面表现表：每页浏览量、访问次数、跳出率与平均停留 */
   function pageStatsTable(list, nameFn) {
     const rows = Array.isArray(list) ? list : [];
@@ -775,7 +861,7 @@
     const body = rows.map(([p, pv, sess, bounces, avgSec]) => {
       const br = sess ? (bounces / sess) * 100 : 0;
       const label = nameFn ? nameFn(p) : p;
-      return `<tr><td class="ps-page" title="${esc(label)}">${esc(label)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
+      return `<tr class="ps-row" data-page="${esc(p)}" title="点击查看页面明细"><td class="ps-page">${esc(label)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
     }).join("");
     return `<div class="ps-wrap"><table class="ps-table">
         <thead><tr><th>页面</th><th>浏览</th><th>访问</th><th>跳出率</th><th>平均停留</th></tr></thead>
@@ -797,7 +883,8 @@
       const w = Math.max(2, Math.round((v / max) * 100));
       const pct = opt.pctFn ? opt.pctFn(k, v) : (total > 0 ? (v / total) * 100 : 0);
       const pctTxt = pct == null ? "" : pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
-      rows.push(`<div class="rank${i >= limit ? " extra" : ""}">
+      const actAttr = opt.act ? ` data-rank-act="${esc(opt.act)}" data-key="${esc(k)}"` : "";
+      rows.push(`<div class="rank${i >= limit ? " extra" : ""}${opt.act ? " is-clickable" : ""}"${actAttr}>
         <div class="rank-line">
           <span class="rank-name" title="${esc(label)}"><span class="rank-idx">${i + 1}</span>${esc(label)}</span>
           <span class="rank-num">${fmt(v)}<em>${pctTxt}</em></span>
@@ -946,7 +1033,7 @@
           <div class="kpi"><div class="kpi-label">${icon("clock")}平均停留</div><div class="kpi-value">${r.sessions ? kpiDur(avgDur) : "—"}</div><div class="kpi-foot">${prev.sessions && prevAvg > 0 ? deltaChip(avgDur, prevAvg, prevLabel) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
         </section>`;
 
-      const trendMetricNow = ["pvuv", "sessions", "bounce", "stay"].includes(state.trendMetric) ? state.trendMetric : "pvuv";
+      const trendMetricNow = ["pvuv", "newret", "sessions", "bounce", "stay"].includes(state.trendMetric) ? state.trendMetric : "pvuv";
       const trendNotes = Array.isArray(data.notes) ? data.notes : [];
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
@@ -954,7 +1041,7 @@
             ${singleDay ? "" : `<div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>`}
           </div>
           ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
-            ${[["pvuv", "浏览与访客"], ["sessions", "访问次数"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
+            ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
           </div>`}
           <div class="chart-wrap" id="trendChart"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
@@ -965,15 +1052,16 @@
         </div>`;
 
       pageTabs = [
-        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: pageName },
-        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: pageName },
-        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: pageName },
-        { key: "stats", label: "表现", title: "页面表现", sub: "每页的访问次数、跳出率与平均停留 · 按浏览量", list: [], total: 0, table: "pageStats", empty: "升级后新产生的访问才有页面表现数据" },
+        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面 · 点击查看明细", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: pageName, act: "page" },
+        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: pageName, act: "page" },
+        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: pageName, act: "page" },
+        { key: "stats", label: "表现", title: "页面表现", sub: "每页的访问次数、跳出率与平均停留 · 按浏览量 · 点击查看明细", list: [], total: 0, table: "pageStats", empty: "升级后新产生的访问才有页面表现数据" },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
         { key: "channels", label: "渠道归类", sub: "按访问次数 · 按入口来源与 utm 媒介自动归类", list: r.channels || [], total: r.sessions, nameFn: channelName, cls: "bars-sea", empty: '还没有渠道数据<div class="empty-tip">来源会按搜索引擎 / 社交媒体 / 付费推广 / 邮件营销等自动归类</div>' },
         { key: "campaigns", label: "推广渠道", sub: "带 utm 参数的访问 · 按浏览量", list: r.campaigns || [], total: r.pv, empty: '还没有推广渠道数据<div class="empty-tip">在链接后加 <span class="ic">utm_source=wechat</span> 等参数，访问会自动归类到这里</div>' },
+        { key: "utms", label: "推广明细", sub: "按来源 / 媒介 / 活动拆分 · 按浏览量", list: [], total: 0, table: "utms", empty: "还没有推广明细数据" },
       ];
       const miniTabsHtml = (label, tabs) => `<div class="mini-tabs" role="tablist" aria-label="${label}">
           ${tabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.key}" aria-selected="${i === 0}" tabindex="${i === 0 ? 0 : -1}" class="${i === 0 ? "active" : ""}">${t.label}</button>`).join("")}
@@ -983,7 +1071,7 @@
             <div><h2 class="card-title" id="pagesTitle">${pageTabs[0].title}</h2><p class="card-sub" id="pagesSub">${pageTabs[0].sub}</p></div>
             ${miniTabsHtml("页面维度", pageTabs)}
           </div>
-          <div class="card-body" id="pagesBody">${rankList(pageTabs[0].list, { total: pageTabs[0].total, limit: 8, empty: pageTabs[0].empty, nameFn: pageTabs[0].nameFn })}</div>
+          <div class="card-body" id="pagesBody">${rankList(pageTabs[0].list, { total: pageTabs[0].total, limit: 8, empty: pageTabs[0].empty, nameFn: pageTabs[0].nameFn, act: pageTabs[0].act })}</div>
         </div>`;
       const refsCard = `<div class="card" id="sourcesCard">
           <div class="card-head">
@@ -1034,7 +1122,10 @@
       }
       if (r.events && r.events.length) {
         const evTotal = r.events.reduce((a, b) => a + b[1], 0);
-        row4.push(card("自定义事件", "由 guanchao.track 记录", `<div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
+        row4.push(`<div class="card" id="eventsCard">
+            <div class="card-head"><div><h2 class="card-title">自定义事件</h2><p class="card-sub">由 guanchao.track 记录 · 点击查看明细</p></div></div>
+            <div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral", act: "event" }).replace(/<em>[^<]*<\/em>/g, "")}</div>
+          </div>`);
       }
       if (r.props && r.props.length) {
         const propTotal = r.props.reduce((a, b) => a + b[1], 0);
@@ -1168,12 +1259,18 @@
               <div class="fn-meta">${sub}</div>
             </div>`;
         }).join("");
+        const fSeries = Array.isArray(funnel.series) ? funnel.series : [];
+        const fMax = Math.max(1, ...fSeries);
+        const fSpark = fSeries.length > 1 && fSeries.some((v) => v > 0)
+          ? `<div class="fn-trend"><span class="fn-trend-label">每日完成</span><div class="goal-spark" title="每日完整完成次数">${fSeries.map((v) => `<i style="height:${v > 0 ? Math.max(16, Math.round((v / fMax) * 100)) : 6}%"></i>`).join("")}</div></div>`
+          : "";
         funnelBody = `<div class="fn-steps">${rows}</div>
           <div class="fn-sum">
             <span><small>完整完成</small><b>${fmt(funnel.completed)}</b></span>
             <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
             ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
           </div>
+          ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
           ${funnel.sampled ? `<p class="fn-note">访问量较大时，按每日最多 4000 次访问的步骤序列统计，结果为样本估算。</p>` : ""}`;
       } else if (configuredFunnel) {
@@ -1420,15 +1517,33 @@
       const sub = $("#pagesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#pagesBody");
-      if (body) body.innerHTML = t.table === "pageStats" ? pageStatsTable(r.pageStats, pageName) : rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn });
+      if (body) body.innerHTML = t.table === "pageStats" ? pageStatsTable(r.pageStats, pageName) : rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn, act: t.act });
     });
+    const pagesCardEl = $("#pagesCard");
+    if (pagesCardEl) {
+      pagesCardEl.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-more]")) return;
+        const row = ev.target.closest(".rank[data-rank-act='page'], .ps-row[data-page]");
+        if (!row) return;
+        const page = row.getAttribute("data-page") || row.getAttribute("data-key");
+        if (page) openPageModal(s, page, data);
+      });
+    }
+    const eventsCardEl = $("#eventsCard");
+    if (eventsCardEl) {
+      eventsCardEl.addEventListener("click", (ev) => {
+        const row = ev.target.closest(".rank[data-rank-act='event']");
+        if (!row) return;
+        openEventModal(s, row.getAttribute("data-key"), data);
+      });
+    }
     bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
       const t = sourceTabs.find((x) => x.key === key);
       if (!t) return;
       const sub = $("#sourcesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#sourcesBody");
-      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, nameFn: t.nameFn, cls: t.cls, empty: t.empty });
+      if (body) body.innerHTML = t.table === "utms" ? utmTable(r.utms) : rankList(t.list, { total: t.total, limit: 8, nameFn: t.nameFn, cls: t.cls, empty: t.empty });
     });
     $$("#funnelCard [data-funnel-edit]").forEach((btn) => {
       btn.addEventListener("click", () => openFunnelModal(s, funnelEditSteps, data));
@@ -1502,6 +1617,7 @@
 
   const TREND_METRICS = {
     pvuv: { label: "浏览与访客", sub: "浏览量 / 访客数" },
+    newret: { label: "新老访客", sub: "新访客 = 区间及上一周期内首次出现 · 回访 = 此前已出现" },
     sessions: { label: "访问次数", sub: "访问次数（会话）· 30 分钟内连续浏览算一次访问" },
     bounce: { label: "跳出率", sub: "跳出率 = 只浏览 1 个页面的访问 ÷ 访问次数" },
     stay: { label: "平均停留", sub: "平均停留 = 访问停留时长 ÷ 访问次数" },
@@ -1531,6 +1647,9 @@
     if (metric === "pvuv") {
       return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"><i class="uv prev"></i>上期访客</span>` : "");
     }
+    if (metric === "newret") {
+      return item("pv", "新访客") + item("uv", "回访访客");
+    }
     const name = TREND_METRICS[metric].label;
     return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期${name}</span>` : "");
   }
@@ -1540,9 +1659,10 @@
     if (days === 1) { renderHours(el, data.range.hours || [], data); return; }
     const series = data.series || [];
     const prevSeries = Array.isArray(data.prevSeries) && data.prevSeries.length === series.length ? data.prevSeries : null;
-    const cmp = !!(state.cmpOn && prevSeries);
     const metric = trendMetricKey();
-    const dual = metric === "pvuv";
+    const dualNew = metric === "newret";
+    const dual = metric === "pvuv" || dualNew;
+    const cmp = !!(state.cmpOn && prevSeries && !dualNew);
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
@@ -1550,14 +1670,18 @@
     if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp);
     const subEl = $("#trendSub");
     if (subEl) subEl.textContent = TREND_METRICS[metric].sub;
+    const cmpBtnEl = $("#cmpBtn");
+    if (cmpBtnEl) cmpBtnEl.hidden = dualNew;
 
     const pad = { l: 40, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
-    const cur = series.map((d) => (dual ? d.pv || 0 : trendVal(d, metric)));
-    const sec = dual ? series.map((d) => d.uv || 0) : null;
-    const prev = cmp ? prevSeries.map((d) => (dual ? d.pv || 0 : trendVal(d, metric))) : null;
-    const prevSec = cmp && dual ? prevSeries.map((d) => d.uv || 0) : null;
+    const firstVal = (d) => (metric === "pvuv" ? d.pv || 0 : dualNew ? d.newUv || 0 : trendVal(d, metric));
+    const secondVal = (d) => (metric === "pvuv" ? d.uv || 0 : d.returningUv || 0);
+    const cur = series.map(firstVal);
+    const sec = dual ? series.map(secondVal) : null;
+    const prev = cmp ? prevSeries.map(firstVal) : null;
+    const prevSec = cmp && metric === "pvuv" ? prevSeries.map(secondVal) : null;
     const maxV = Math.max(1, ...cur, ...(sec || []), ...(prev || []), ...(prevSec || []));
     let nice = niceMax(maxV, 4);
     if (metric === "bounce") nice = Math.min(100, Math.max(10, nice));
@@ -1675,7 +1799,11 @@
         dotUv.setAttribute("visibility", "hidden");
       }
       let rows = "";
-      if (dual) {
+      if (dualNew) {
+        rows = `<div class="row"><span><i style="background:${cAqua}"></i>新访客</span><em>${fmt(p.newUv || 0)}</em></div>
+          <div class="row"><span><i style="background:${cCoral}"></i>回访访客</span><em>${fmt(p.returningUv || 0)}</em></div>
+          <div class="row"><span>访客合计</span><em>${fmt(p.uv)}</em></div>`;
+      } else if (dual) {
         rows = `<div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
           <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
           <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>`;
@@ -3173,6 +3301,12 @@
     block("来源", "refs", prettySource);
     block("渠道归类（按访问次数）", "channels", channelName);
     block("推广渠道", "campaigns");
+    if (Array.isArray(r.utms) && r.utms.length) {
+      rows.push(["推广明细"]);
+      rows.push(["来源", "媒介", "活动", "浏览量"]);
+      for (const [src, med, camp, n] of r.utms) rows.push([src, med, camp, n]);
+      rows.push([]);
+    }
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
     block("浏览器", "browsers", (k) => BROWSER_NAMES[k] || k);
     block("操作系统", "os", (k) => OS_NAMES[k] || k);

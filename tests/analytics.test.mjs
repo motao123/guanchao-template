@@ -856,3 +856,49 @@ test("buildStats 返回页面表现、脚本错误、目标每日转化与趋势
   assert.equal(typeof st.prevSeries[0].bounces, "number");
   assert.equal(typeof st.prevSeries[0].dur, "number");
 });
+
+test("新老访客逐日、事件/页面分析明细、漏斗每日完成与推广明细", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "d19", tz: TZ, domains: ["d19.test"], goals: ["注册"], funnel: ["/", "/thanks", "注册"] };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const y = Date.UTC(2026, 11, 24, 2, 0, 0);
+  // 昨天：会话 a（/ → /thanks → 注册，带属性 plan=pro，来自百度 cpc）；会话 b（单页 /，来自知乎 referral）
+  await db.setJSON("ev/d19/2026-12-24/10/0001.json", ev({ t: y, p: "/", r: "https://www.baidu.com/s?wd=1", u: "baidu / cpc / 品牌词", v: "a", h: 10 }));
+  await db.setJSON("ev/d19/2026-12-24/10/0002.json", ev({ t: y + 8000, p: "/thanks", v: "a", h: 10 }));
+  await db.setJSON("ev/d19/2026-12-24/10/0003.json", { t: y + 12000, k: "e", e: "注册", p: "/thanks", v: "a", h: 10, a: { plan: "pro" } });
+  await db.setJSON("ev/d19/2026-12-24/10/0004.json", ev({ t: y + 3600000, p: "/", r: "https://zhihu.com/q/1", u: "zhihu / referral", v: "b", h: 10 }));
+  // 今天：老访客 a 再次访问 /thanks（单页跳出）
+  await db.setJSON("ev/d19/2026-12-25/13/0001.json", ev({ t: now - 3600000, p: "/thanks", v: "a", h: 13 }));
+
+  const st = await buildStats(db, site, 2, now, { fresh: true });
+  // 逐日新老访客：昨天 2 位新访客，今天 1 位回访
+  assert.deepEqual(st.series.map((x) => [x.newUv, x.returningUv]), [[2, 0], [0, 1]]);
+  // 推广明细拆成 来源 / 媒介 / 活动 / 浏览
+  assert.deepEqual(st.range.utms, [["baidu", "cpc", "品牌词", 1], ["zhihu", "referral", "", 1]]);
+  // 事件分析明细
+  assert.equal(st.range.eventDetail.length, 1);
+  const evd = st.range.eventDetail[0];
+  assert.equal(evd.name, "注册");
+  assert.equal(evd.total, 1);
+  assert.equal(evd.prevTotal, 0);
+  assert.deepEqual(evd.series, [1, 0]);
+  assert.deepEqual(evd.props, [["plan=pro", 1]]);
+  // 页面分析明细
+  const byPage = Object.fromEntries(st.range.pageDetail.map((x) => [x.page, x]));
+  assert.equal(byPage["/"].pv, 2);
+  assert.equal(byPage["/"].sessions, 2);
+  assert.equal(byPage["/"].bounces, 1);
+  assert.equal(byPage["/"].avgSec, 8);
+  assert.equal(byPage["/"].entries, 2);
+  assert.equal(byPage["/"].exits, 1);
+  assert.deepEqual(byPage["/"].series, [2, 0]);
+  assert.equal(byPage["/thanks"].pv, 2);
+  assert.equal(byPage["/thanks"].sessions, 2);
+  assert.equal(byPage["/thanks"].bounces, 1);
+  assert.equal(byPage["/thanks"].avgSec, 0);
+  assert.deepEqual(byPage["/thanks"].series, [1, 1]);
+  // 漏斗每日完整完成次数
+  assert.deepEqual(st.range.funnel.series, [1, 0]);
+  assert.equal(st.range.funnel.completed, 1);
+});

@@ -1057,3 +1057,43 @@ test("清空站点统计数据：保留站点配置与分享令牌，只删明�
 
   await callAdmin({ action: "sites.delete", id: "clear-api", token });
 });
+
+test("统计接口返回新老访客逐日、事件 / 页面分析明细、漏斗每日完成与推广明细", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "detail-api", name: "明细接口", domains: "detail.test", public: true, goals: "注册", funnel: ["/a", "/b", "注册"] }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://detail.test" };
+  await collect({ s: "detail-api", k: "p", p: "/a?utm_source=wechat&utm_medium=social&utm_campaign=年终", r: "https://www.baidu.com/s?wd=1", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "detail-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "detail-api", k: "e", e: "注册", p: "/b", a: { plan: "pro" }, z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.1" });
+  await collect({ s: "detail-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.2" });
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=detail-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  // 推广明细：来源 / 媒介 / 活动 / 浏览
+  assert.deepEqual(data.range.utms, [["wechat", "social", "年终", 1]]);
+  // 事件明细：每日次数、上期、属性
+  assert.equal(data.range.eventDetail.length, 1);
+  assert.equal(data.range.eventDetail[0].name, "注册");
+  assert.equal(data.range.eventDetail[0].total, 1);
+  assert.equal(data.range.eventDetail[0].prevTotal, 0);
+  assert.deepEqual(data.range.eventDetail[0].series, [1]);
+  assert.deepEqual(data.range.eventDetail[0].props, [["plan=pro", 1]]);
+  // 页面明细
+  const pages = Object.fromEntries(data.range.pageDetail.map((x) => [x.page, x]));
+  assert.equal(pages["/a"].pv, 1);
+  assert.equal(pages["/a"].entries, 1);
+  assert.equal(pages["/b"].pv, 2);
+  assert.equal(pages["/b"].sessions, 2);
+  assert.equal(pages["/b"].bounces, 1);
+  assert.deepEqual(pages["/b"].series, [2]);
+  // 漏斗每日完成 + 逐日新老访客
+  assert.deepEqual(data.range.funnel.series, [1]);
+  assert.equal(data.range.funnel.completed, 1);
+  assert.equal(data.series.length, 1);
+  assert.equal(data.series[0].newUv, 2);
+  assert.equal(data.series[0].returningUv, 0);
+  await callAdmin({ action: "sites.delete", id: "detail-api" }, { token });
+});
