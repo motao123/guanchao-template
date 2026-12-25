@@ -9,6 +9,7 @@ import {
   parseExclude,
   parseGoal,
   parseLabels,
+  parseFunnel,
   parseRetention,
   parseCors,
   publicSite,
@@ -91,9 +92,10 @@ export async function onRequestPost({ request, env }) {
       const exclude = parseExclude(body.exclude);
       const goal = parseGoal(body.goal);
       const labels = parseLabels(body.labels);
+      const funnel = parseFunnel(body.funnel);
       const retention = parseRetention(body.retention);
       const cors = parseCors(body.cors);
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, retention, cors, createdAt: now, updatedAt: now };
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, funnel, retention, cors, createdAt: now, updatedAt: now };
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
       return json({ ok: true, site: publicSite(site) });
@@ -122,6 +124,7 @@ export async function onRequestPost({ request, env }) {
       if (body.exclude !== undefined) next.exclude = parseExclude(body.exclude);
       if (body.goal !== undefined) next.goal = parseGoal(body.goal);
       if (body.labels !== undefined) next.labels = parseLabels(body.labels);
+      if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);
       if (body.cors !== undefined) next.cors = parseCors(body.cors);
       await db.setJSON(siteKey(id), next);

@@ -122,11 +122,12 @@ export function verifySessionToken(auth, env, token, now = Date.now()) {
   return payload;
 }
 
-/* ---------- 访客哈希（与站点数据绑定；salt 来自环境变量或初始化盐） ---------- */
+/* ---------- 访客哈希（与站点数据绑定；salt 来自环境变量或初始化盐）
+   scope 传入「年-月」（按月加盐轮换）：同月内可做跨天去重与回访识别，次月自动换新。 */
 
-export function visitorHashWithSalt(salt, siteId, date, ip, ua) {
+export function visitorHashWithSalt(salt, siteId, scope, ip, ua) {
   return createHmac("sha256", String(salt || ""))
-    .update(`${date}|${siteId}|${ip || "-"}|${ua || "-"}`)
+    .update(`${scope}|${siteId}|${ip || "-"}|${ua || "-"}`)
     .digest("hex")
     .slice(0, 14);
 }

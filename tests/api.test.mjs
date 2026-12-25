@@ -236,7 +236,8 @@ test("采集：路径去 utm、解析推广渠道、按初始化盐做访客哈�
 
   const authRec = await readAuth(db, { refresh: true });
   const date = keys[0].split("/")[2];
-  assert.equal(raw.v, visitorHashWithSalt(authRec.hashSalt, "a-site", date, ip, ua));
+  // 访客哈希按月轮换（同月内可跨天去重 / 识别回访）
+  assert.equal(raw.v, visitorHashWithSalt(authRec.hashSalt, "a-site", date.slice(0, 7), ip, ua));
 
   // 自定义事件：只记事件名，不记推广渠道
   const evRes = await collect({ s: "a-site", k: "e", e: "复制代码", p: "/post?utm_source=wechat", z: "Asia/Shanghai" }, { ip: "1.2.3.5" });
@@ -584,4 +585,60 @@ test("数据保留、只读 API 跨域（CORS）与分享令牌备注/改期/最
   // 清理
   await callAdmin({ action: "sites.delete", id: "share-meta", token });
   await callAdmin({ action: "sites.delete", id: "ret-site", token });
+});
+
+test("页面标题采集、漏斗配置与统计接口联动", async () => {
+  dropLiveCache();
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "fn-api",
+    name: "漏斗站",
+    domains: "fnapi.test",
+    funnel: "/landing\n/thanks\n注册成功",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.funnel, ["/landing", "/thanks", "注册成功"]);
+
+  await collect({ s: "fn-api", k: "p", p: "/landing", ti: "落地页标题", z: "Asia/Shanghai" }, { origin: "https://fnapi.test", ip: "8.8.4.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "fn-api", k: "p", p: "/thanks", ti: "感谢页", z: "Asia/Shanghai" }, { origin: "https://fnapi.test", ip: "8.8.4.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  // 事件不存标题
+  await collect({ s: "fn-api", k: "e", e: "注册成功", p: "/thanks", ti: "不应被记录", z: "Asia/Shanghai" }, { origin: "https://fnapi.test", ip: "8.8.4.1" });
+  const stored = evKeys().map((k) => JSON.parse(db.store.get(k)));
+  assert.equal(stored.find((e) => e.k === "p" && e.p === "/landing").ti, "落地页标题");
+  assert.equal(stored.find((e) => e.k === "e").ti, undefined);
+
+  let res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=fn-api&days=1&fresh=1", { method: "GET", token }), env });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.site.funnel.length, 3);
+  assert.equal(data.range.titles["/landing"], "落地页标题");
+  assert.equal(data.range.titles["/thanks"], "感谢页");
+  assert.equal(data.range.funnel.entered, 1);
+  assert.equal(data.range.funnel.completed, 1);
+  assert.deepEqual(data.range.funnel.steps.map((x) => x.count), [1, 1, 1]);
+  assert.equal(data.range.funnel.rate, 100);
+  assert.equal(data.range.funnel.prevCompleted, 0);
+  assert.deepEqual(data.range.journeys[0], [["/landing", "/thanks"], 1]);
+  assert.equal(data.range.heat.length, 7);
+  assert.equal(data.range.durHist.length, 5);
+  assert.equal(data.range.depthHist.length, 5);
+
+  // 清除漏斗后不再返回 funnel 字段，标题与路径仍保留
+  r = await callAdmin({ action: "sites.update", id: "fn-api", funnel: "", token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.funnel, []);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=fn-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data2 = await res.json();
+  assert.equal("funnel" in data2.range, false);
+  assert.equal(data2.range.titles["/landing"], "落地页标题");
+
+  // 单步漏斗视为未设置
+  r = await callAdmin({ action: "sites.update", id: "fn-api", funnel: "/only-one", token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.site.funnel, []);
+
+  r = await callAdmin({ action: "sites.delete", id: "fn-api", token });
+  assert.equal(r.status, 200);
 });

@@ -155,6 +155,7 @@ export function publicSite(site) {
     exclude: site.exclude || [],
     goal: site.goal || "",
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
+    funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
     createdAt: site.createdAt || 0,
@@ -203,6 +204,21 @@ export function parseGoal(input) {
   if (!s) return "";
   if (s[0] === "/") return normPath(s, 160) || "";
   return s.slice(0, 40);
+}
+
+/** 转化漏斗：2–6 步，每步是事件名或以 / 开头的页面路径；不足 2 步则视为未设置 */
+export function parseFunnel(input) {
+  const arr = Array.isArray(input) ? input : String(input == null ? "" : input).split(/[\n\r]+/);
+  const out = [];
+  for (const raw of arr) {
+    const s = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    if (!s) continue;
+    const step = s[0] === "/" ? normPath(s, 160) : cleanEventName(s);
+    if (!step) continue;
+    out.push(step);
+    if (out.length >= 6) break;
+  }
+  return out.length >= 2 ? out : [];
 }
 
 /** 页面别名：接受对象或「路径 = 名称」文本行；最多 30 条，名称 ≤ 40 字 */

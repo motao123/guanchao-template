@@ -87,6 +87,12 @@ function rand4() {
   return Math.random().toString(36).slice(2, 6).padEnd(4, "0");
 }
 
+/** 页面标题：去控制字符、压缩空白，最多 80 字 */
+function cleanTitle(raw) {
+  if (raw == null) return "";
+  return String(raw).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
 export async function onRequestPost({ request, env }) {
   try {
     const len = Number(request.headers.get("content-length") || 0);
@@ -137,8 +143,10 @@ export async function onRequestPost({ request, env }) {
     const hour = hourInTz(now, tz);
     const uaInfo = parseUa(ua);
     const country = clientCountry(request) || countryFromTz(body.z);
+    const title = kind === "p" ? cleanTitle(body.ti) : "";
 
-    // 访客哈希盐：环境变量 HASH_SALT 优先，否则用初始化时生成的随机盐
+    // 访客哈希盐：环境变量 HASH_SALT 优先，否则用初始化时生成的随机盐；
+    // 标识按月轮换（同月内可跨天去重 / 识别回访，次月自动换新），原始 IP 不入库。
     const authRec = await readAuth(db);
     const salt = baseSecret(env, authRec);
     const ev = {
@@ -150,8 +158,9 @@ export async function onRequestPost({ request, env }) {
       b: uaInfo.b,
       o: uaInfo.o,
       h: hour,
-      v: visitorHashWithSalt(salt, siteId, date, ip, ua),
+      v: visitorHashWithSalt(salt, siteId, date.slice(0, 7), ip, ua),
     };
+    if (title) ev.ti = title;
     if (name) {
       ev.e = name;
       const props = cleanProps(body.a);

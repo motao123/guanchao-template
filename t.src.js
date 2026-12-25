@@ -44,6 +44,11 @@
         r: isSpa ? "" : (d.referrer || ""),
         z: tz
       };
+      // 页面标题：给看板的页面排行显示可读名称（最多 80 字，服务端还会再清洗）
+      if (kind === "p") {
+        var ti = String(d.title || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 80);
+        if (ti) payload.ti = ti;
+      }
       if (props) payload.a = props;
       var body = JSON.stringify(payload);
       if (nav.sendBeacon && !isSpa) {

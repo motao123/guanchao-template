@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseLabels, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired } from "../cloud-functions/api/_agg.js";
+import { utmOf, parseExclude, parseGoal, parseLabels, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate } from "../cloud-functions/api/_core.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -313,4 +313,143 @@ test("purgeExpired 按保留天数清理过期日聚合、明细与小时缓存"
 
   // 未设置保留天数不清理
   assert.equal(await purgeExpired(db, { id: "purge-site", tz: TZ }, now, { force: true }), 0);
+});
+
+test("parseFunnel：2–6 步，页面路径与事件名规范化", () => {
+  assert.deepEqual(parseFunnel(" /pricing?utm_source=x&a=1 \n 复制代码 \n\n"), ["/pricing?a=1", "复制代码"]);
+  assert.deepEqual(parseFunnel(["/x", "", "注册", "a".repeat(50)]), ["/x", "注册", "a".repeat(40)]);
+  assert.deepEqual(parseFunnel("仅一步"), []);
+  assert.equal(parseFunnel(["/1", "/2", "/3", "/4", "/5", "/6", "/7"]).length, 6);
+  assert.deepEqual(parseFunnel(["/a", "a\u0000b"]), ["/a", "ab"]);
+  assert.deepEqual(parseFunnel(""), []);
+  assert.deepEqual(parseFunnel(null), []);
+});
+
+test("aggregate 记录页面标题、停留/深度分布与会话步骤序列", () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/a", v: "v1", h: 10, ti: "页面 A" }),
+    ev({ t: t0 + 20000, p: "/b", v: "v1", h: 10, ti: "页面 B" }),
+    ev({ t: t0 + 25000, p: "/b", v: "v1", h: 10 }),
+    { t: t0 + 28000, k: "e", e: "注册", p: "/b", v: "v1", h: 10 },
+    { t: t0 + 30000, k: "e", e: "复制代码", p: "/b", v: "v1", h: 10 },
+    ev({ t: t0 + 31 * 60000, p: "/a", v: "v1", h: 10 }),
+    ev({ t: t0 + 60000, p: "/c", v: "v2", h: 10, ti: "  C   页  " }),
+  ];
+  const agg = aggregate(events, { siteId: "s1", date: "2026-12-25", scope: "day" });
+  assert.equal(agg.pv, 5);
+  assert.equal(agg.sessions, 3);
+  assert.deepEqual(agg.titles, { "/a": "页面 A", "/b": "页面 B", "/c": "C 页" });
+  // 停留：25 秒 / 0 秒 / 0 秒；深度：3 页 / 1 页 / 1 页
+  assert.deepEqual(agg.durHist, [2, 1, 0, 0, 0]);
+  assert.deepEqual(agg.depthHist, [2, 0, 1, 0, 0]);
+  assert.deepEqual(agg.jpages, ["/a", "/b", "/c"]);
+  assert.deepEqual(agg.jevents, ["注册", "复制代码"]);
+  assert.deepEqual(agg.journeys, ["0,1,e0,e1", "2", "0"]);
+  assert.equal(agg.journeySkipped, 0);
+
+  // 漏斗按会话内顺序匹配；先到 /a 再到 /b 最后到「复制代码」
+  assert.deepEqual(funnelCounts(agg, ["/a", "/b", "复制代码"]), [2, 1, 1]);
+  assert.deepEqual(funnelCounts(agg, ["/a", "注册"]), [2, 1]);
+  assert.deepEqual(funnelCounts(agg, ["/b", "/a"]), [1, 0]); // 到过 /b，但之后没有再去 /a
+  assert.deepEqual(funnelCounts(agg, ["/missing", "注册"]), [0, 0]);
+  assert.deepEqual(topJourneys(agg), [[["/a", "/b"], 1]]);
+
+  // 连续重复页面不会重复占步骤；缺字段的旧聚合不影响漏斗
+  assert.deepEqual(funnelCounts({ journeys: ["0"], jpages: ["/a"] }, ["/a", "/a"]), [1, 0]);
+});
+
+test("mergeAggs 跨日重映射路径索引并保留标题与分布", () => {
+  const t0 = Date.UTC(2026, 11, 24, 2, 0, 0);
+  const a1 = aggregate([
+    ev({ t: t0, p: "/x", v: "m1", h: 9, ti: "X 页" }),
+    ev({ t: t0 + 1000, p: "/y", v: "m1", h: 9, ti: "Y 页" }),
+    ev({ t: t0 + 5000, p: "/y", v: "m2", h: 9 }),
+  ], { siteId: "m1", date: "2026-12-24", scope: "day" });
+  const a2 = aggregate([
+    ev({ t: t0 + 60000, p: "/y", v: "m3", h: 10, ti: "Y 新" }),
+    ev({ t: t0 + 120000, p: "/z", v: "m3", h: 10, ti: "Z 页" }),
+  ], { siteId: "m1", date: "2026-12-25", scope: "day" });
+  assert.deepEqual(a1.jpages, ["/x", "/y"]);
+  assert.deepEqual(a2.jpages, ["/y", "/z"]);
+
+  const merged = mergeAggs([a1, a2], { siteId: "m1", date: "2026-12-25", scope: "range" });
+  assert.deepEqual(merged.jpages, ["/x", "/y", "/z"]);
+  assert.deepEqual(merged.journeys, ["0,1", "1", "1,2"]);
+  assert.equal(merged.titles["/y"], "Y 新");
+  assert.deepEqual(merged.titles, { "/x": "X 页", "/y": "Y 新", "/z": "Z 页" });
+  assert.deepEqual(merged.durHist, [2, 0, 0, 1, 0]);
+  assert.deepEqual(merged.depthHist, [1, 2, 0, 0, 0]);
+  assert.deepEqual(topJourneys(merged), [[["/x", "/y"], 1], [["/y", "/z"], 1]]);
+
+  // 不需要路径序列时（例如上一周期概览）不合并 journeys
+  const skipped = mergeAggs([a1, a2], { siteId: "m1", date: "2026-12-25", scope: "prev", journeys: false });
+  assert.deepEqual(skipped.journeys, []);
+  assert.equal(skipped.pv, 5);
+});
+
+test("buildStats：漏斗逐日统计、常见路径、标题、热力图与上期完成数", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "fn-site", tz: TZ, domains: ["fn.test"], public: false, funnel: ["/", "/signup", "注册"] };
+  const now = Date.UTC(2026, 11, 25, 4, 20, 0); // 北京时间 2026-12-25（周五）12:20
+
+  // 昨天（2026-12-24 周四 10 点）：3 个会话，漏斗 3 → 2 → 1，2 条 / → /signup 路径
+  const y = Date.UTC(2026, 11, 24, 2, 0, 0);
+  const yEvents = [
+    ev({ t: y, p: "/", v: "y1", h: 10, ti: "首页" }),
+    ev({ t: y + 60000, p: "/signup", v: "y1", h: 10, ti: "注册页" }),
+    { t: y + 90000, k: "e", e: "注册", p: "/signup", v: "y1", h: 10 },
+    ev({ t: y + 5 * 60000, p: "/", v: "y2", h: 10 }),
+    ev({ t: y + 6 * 60000, p: "/signup", v: "y2", h: 10 }),
+    ev({ t: y + 10 * 60000, p: "/", v: "y3", h: 10 }),
+  ];
+  for (let i = 0; i < yEvents.length; i++) await db.setJSON(`ev/fn-site/2026-12-24/10/000${i}.json`, yEvents[i]);
+
+  // 今天（12 点）：2 个会话，漏斗 2 → 1 → 1
+  const tEvents = [
+    ev({ t: now - 10 * 60000, p: "/", v: "t1", h: 12, ti: "首页" }),
+    ev({ t: now - 9 * 60000, p: "/signup", v: "t1", h: 12, ti: "注册页" }),
+    { t: now - 8 * 60000, k: "e", e: "注册", p: "/signup", v: "t1", h: 12 },
+    ev({ t: now - 5 * 60000, p: "/", v: "t2", h: 12 }),
+  ];
+  for (let i = 0; i < tEvents.length; i++) await db.setJSON(`ev/fn-site/2026-12-25/12/000${i}.json`, tEvents[i]);
+
+  const today = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(today.range.pv, 3);
+  assert.equal(today.range.sessions, 2);
+  assert.equal(today.range.funnel.entered, 2);
+  assert.equal(today.range.funnel.completed, 1);
+  assert.equal(today.range.funnel.prevCompleted, 1);
+  assert.deepEqual(today.range.funnel.steps.map((x) => x.count), [2, 1, 1]);
+  assert.equal(today.range.funnel.steps[1].rate, 50);
+  assert.equal(today.range.funnel.steps[2].drop, 0);
+  assert.equal(today.range.funnel.rate, 50);
+  assert.equal(today.range.funnel.sampled, false);
+  assert.deepEqual(today.range.journeys, [[["/", "/signup"], 1]]);
+  assert.deepEqual(today.range.titles, { "/": "首页", "/signup": "注册页" });
+  // 今天周五 → 行 4（周一为 0），12 点 3 次浏览
+  assert.equal(today.range.heat.length, 7);
+  assert.equal(today.range.heat[4][12], 3);
+  assert.equal(today.range.durHist.length, 5);
+  assert.equal(today.range.durHist[3], 1); // 1 分钟停留
+  assert.equal(today.range.depthHist[1], 1); // 2 页
+
+  const week = await buildStats(db, site, 7, now, { fresh: true });
+  assert.equal(week.range.funnel.entered, 5);
+  assert.equal(week.range.funnel.completed, 2);
+  assert.equal(week.range.funnel.prevCompleted, 0); // 近 7 天的上一周期是 12-12 ~ 12-18，没有数据
+  assert.deepEqual(week.range.funnel.steps.map((x) => x.count), [5, 3, 2]);
+  assert.equal(week.range.funnel.rate, 40);
+  assert.deepEqual(week.range.journeys, [[["/", "/signup"], 3]]);
+  // 周四 10 点 5 次；周五 12 点 3 次
+  assert.equal(week.range.heat[3][10], 5);
+  assert.equal(week.range.heat[4][12], 3);
+  assert.deepEqual(week.range.durHist, [2, 0, 0, 3, 0]);
+  assert.deepEqual(week.range.depthHist, [2, 3, 0, 0, 0]);
+  assert.deepEqual(week.range.titles, { "/": "首页", "/signup": "注册页" });
+
+  // 未设置漏斗时不返回 funnel 字段
+  const noFunnel = await buildStats(db, { ...site, funnel: [] }, 1, now, { fresh: true });
+  assert.equal("funnel" in noFunnel.range, false);
 });

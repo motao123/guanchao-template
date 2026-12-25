@@ -7,6 +7,28 @@ export const VISITOR_CAP = 5000;
 export const RANGE_DAYS_MAX = 90;
 export const RECENT_LIMIT = 15;
 
+/* 漏斗 / 常见路径：按天保留会话步骤序列。单日最多 JOURNEY_CAP 个会话，每个会话最多 JOURNEY_STEPS_MAX 步；
+   单日最多引用 JOURNEY_TOKENS_MAX 个页面与 JOURNEY_EVENTS_MAX 个事件名；合并多天时最多保留 JOURNEY_MERGED_CAP 条并均匀抽样。 */
+export const JOURNEY_CAP = 4000;
+export const JOURNEY_STEPS_MAX = 16;
+export const JOURNEY_TOKENS_MAX = 240;
+export const JOURNEY_EVENTS_MAX = 80;
+export const JOURNEY_MERGED_CAP = 8000;
+
+const DUR_BOUNDS = [10, 30, 60, 180]; // 秒：<10s / 10–29s / 30–59s / 1–3 分钟 / ≥3 分钟
+const DEPTH_BOUNDS = [2, 3, 6, 11]; // 页：1 / 2 / 3–5 / 6–10 / ≥11
+
+function bucketIndex(value, bounds) {
+  for (let i = 0; i < bounds.length; i++) if (value < bounds[i]) return i;
+  return bounds.length;
+}
+
+function normHist(arr, n) {
+  const out = new Array(n).fill(0);
+  if (Array.isArray(arr)) for (let i = 0; i < n; i++) out[i] = Math.max(0, Math.round(Number(arr[i]) || 0));
+  return out;
+}
+
 const MAP_LIMITS = {
   pages: 80,
   entries: 40,
@@ -46,6 +68,13 @@ export function emptyAgg(siteId, date, scope, hour) {
     events: {},
     props: {},
     campaigns: {},
+    titles: {},
+    durHist: [0, 0, 0, 0, 0],
+    depthHist: [0, 0, 0, 0, 0],
+    jpages: [],
+    jevents: [],
+    journeys: [],
+    journeySkipped: 0,
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -81,25 +110,57 @@ function trimAgg(agg) {
   agg.sessions = Math.round(agg.sessions || 0);
   agg.bounces = Math.round(agg.bounces || 0);
   agg.dur = Math.round(agg.dur || 0);
+  // 页面标题只保留仍在热门页面里的；旧聚合没有这些字段时补默认值
+  const titles = {};
+  const pages = agg.pages || {};
+  if (agg.titles && typeof agg.titles === "object") {
+    for (const k in agg.titles) {
+      const v = agg.titles[k];
+      if (typeof v === "string" && v && Object.prototype.hasOwnProperty.call(pages, k)) titles[k] = v.slice(0, 80);
+    }
+  }
+  agg.titles = titles;
+  agg.durHist = normHist(agg.durHist, 5);
+  agg.depthHist = normHist(agg.depthHist, 5);
+  agg.jpages = Array.isArray(agg.jpages) ? agg.jpages.slice(0, JOURNEY_TOKENS_MAX) : [];
+  agg.jevents = Array.isArray(agg.jevents) ? agg.jevents.slice(0, JOURNEY_EVENTS_MAX) : [];
+  agg.journeys = Array.isArray(agg.journeys) ? agg.journeys.slice(0, JOURNEY_MERGED_CAP) : [];
+  agg.journeySkipped = Math.max(0, Math.round(agg.journeySkipped || 0));
   return agg;
 }
 
 /**
  * 把一批原始事件聚合成一个 agg。
  * 会话：同一访客 30 分钟无新浏览即断开；跳出：一次会话只看了 1 个页面。
+ * 同时记录会话步骤序列（journeys，用于漏斗与常见路径）、停留/访问深度分布与页面标题。
  */
 export function aggregate(events, { siteId, date, scope = "day", hour = null }) {
   const agg = emptyAgg(siteId, date, scope, hour);
   const list = events.filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e")).sort((a, b) => a.t - b.t);
   const open = new Map();
+  const sessions = [];
   const seen = new Set();
 
   const close = (s) => {
     agg.sessions += 1;
     if (s.n === 1) agg.bounces += 1;
     const gap = Math.max(0, s.last - s.start);
-    agg.dur += Math.min(gap, 4 * 60 * 60 * 1000) / 1000;
+    const sec = Math.min(gap, 4 * 60 * 60 * 1000) / 1000;
+    agg.dur += sec;
+    agg.durHist[bucketIndex(sec, DUR_BOUNDS)] += 1;
+    agg.depthHist[bucketIndex(s.n, DEPTH_BOUNDS)] += 1;
     inc(agg.exits, s.exitPath);
+  };
+  const begin = (vid, ev, p) => {
+    const s = { start: ev.t, last: ev.t, n: 1, exitPath: p, seq: [p] };
+    open.set(vid, s);
+    sessions.push(s);
+    inc(agg.entries, p);
+    return s;
+  };
+  const addStep = (s, step) => {
+    if (s.seq.length >= JOURNEY_STEPS_MAX) return;
+    if (s.seq[s.seq.length - 1] !== step) s.seq.push(step);
   };
 
   for (const ev of list) {
@@ -116,6 +177,8 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
             pn += 1;
           }
         }
+        const s = open.get(ev.v || "anonymous");
+        if (s && ev.t - s.last <= SESSION_GAP_MS) addStep(s, "e:" + ev.e);
       }
       continue;
     }
@@ -131,25 +194,55 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     inc(agg.countries, ev.c || "unknown");
     if (ev.u) inc(agg.campaigns, ev.u);
     if (ev.v) seen.add(ev.v);
+    if (typeof ev.ti === "string" && ev.ti.trim()) agg.titles[p] = ev.ti.replace(/\s+/g, " ").trim().slice(0, 80);
 
     const vid = ev.v || "anonymous";
     let s = open.get(vid);
     if (!s) {
-      s = { start: ev.t, last: ev.t, n: 1, exitPath: p };
-      open.set(vid, s);
-      inc(agg.entries, p);
+      s = begin(vid, ev, p);
     } else if (ev.t - s.last > SESSION_GAP_MS) {
       close(s);
-      s = { start: ev.t, last: ev.t, n: 1, exitPath: p };
-      open.set(vid, s);
-      inc(agg.entries, p);
+      s = begin(vid, ev, p);
     } else {
       s.n += 1;
       s.last = ev.t;
       s.exitPath = p;
+      addStep(s, p);
     }
   }
   for (const s of open.values()) close(s);
+
+  // 会话步骤编码：页面 → 数字索引（如 "0"），事件 → "e" + 索引；按会话建立顺序最多保留 JOURNEY_CAP 个
+  const pageIdx = new Map();
+  const eventIdx = new Map();
+  for (const s of sessions) {
+    if (agg.journeys.length >= JOURNEY_CAP) break;
+    const tokens = [];
+    for (const step of s.seq) {
+      if (step.length > 2 && step.charCodeAt(0) === 101 && step.charCodeAt(1) === 58) {
+        const name = step.slice(2);
+        let idx = eventIdx.get(name);
+        if (idx === undefined) {
+          if (agg.jevents.length >= JOURNEY_EVENTS_MAX) continue;
+          idx = agg.jevents.length;
+          agg.jevents.push(name);
+          eventIdx.set(name, idx);
+        }
+        tokens.push("e" + idx);
+      } else {
+        let idx = pageIdx.get(step);
+        if (idx === undefined) {
+          if (agg.jpages.length >= JOURNEY_TOKENS_MAX) continue;
+          idx = agg.jpages.length;
+          agg.jpages.push(step);
+          pageIdx.set(step, idx);
+        }
+        tokens.push(String(idx));
+      }
+    }
+    if (tokens.length) agg.journeys.push(tokens.join(","));
+  }
+  agg.journeySkipped = Math.max(0, sessions.length - agg.journeys.length);
 
   const all = Array.from(seen);
   if (all.length > VISITOR_CAP) {
@@ -161,12 +254,22 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
   return trimAgg(agg);
 }
 
-/** 合并若干个 agg（小时 / 多天 / 今日实时），用于 UV 跨段去重与维度求和 */
-export function mergeAggs(list, { siteId, date, scope = "range" } = {}) {
+/** 合并若干个 agg（小时 / 多天 / 今日实时），用于 UV 跨段去重与维度求和。
+ *  journeys=false 时跳过路径序列合并（例如上一周期只需要概览计数）。 */
+export function mergeAggs(list, { siteId, date, scope = "range", journeys = true } = {}) {
   const out = emptyAgg(siteId || "", date || "", scope, null);
   if (scope === "range") delete out.hour;
   const seen = new Set();
   let overflow = 0;
+  const pageOut = new Map();
+  const eventOut = new Map();
+  let jSeen = 0;
+  let jSkip = 0;
+  let seed = 20261225;
+  const rand = () => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return seed;
+  };
   for (const a of list) {
     if (!a) continue;
     out.pv += a.pv || 0;
@@ -176,16 +279,126 @@ export function mergeAggs(list, { siteId, date, scope = "range" } = {}) {
     overflow += a.visitorsOverflow || 0;
     if (Array.isArray(a.visitors)) for (const v of a.visitors) seen.add(v);
     if (Array.isArray(a.hours)) for (let i = 0; i < 24; i++) out.hours[i] += a.hours[i] || 0;
+    if (Array.isArray(a.durHist)) for (let i = 0; i < 5; i++) out.durHist[i] += Number(a.durHist[i]) || 0;
+    if (Array.isArray(a.depthHist)) for (let i = 0; i < 5; i++) out.depthHist[i] += Number(a.depthHist[i]) || 0;
+    jSkip += Number(a.journeySkipped) || 0;
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
       const dst = out[name];
       for (const k in src) dst[k] = (dst[k] || 0) + src[k];
     }
+    if (a.titles && typeof a.titles === "object") {
+      for (const k in a.titles) {
+        const t = a.titles[k];
+        if (typeof t === "string" && t) out.titles[k] = t.slice(0, 80);
+      }
+    }
+    if (!journeys || !Array.isArray(a.journeys) || !a.journeys.length) continue;
+    // 把来源聚合里的页面 / 事件索引改写到合并后的索引表
+    const pTo = [];
+    const pFrom = Array.isArray(a.jpages) ? a.jpages : [];
+    for (const path of pFrom) {
+      let oi = pageOut.get(path);
+      if (oi === undefined) {
+        if (out.jpages.length >= JOURNEY_TOKENS_MAX) oi = -1;
+        else {
+          oi = out.jpages.length;
+          out.jpages.push(path);
+          pageOut.set(path, oi);
+        }
+      }
+      pTo.push(oi);
+    }
+    const eTo = [];
+    const eFrom = Array.isArray(a.jevents) ? a.jevents : [];
+    for (const name of eFrom) {
+      let oi = eventOut.get(name);
+      if (oi === undefined) {
+        if (out.jevents.length >= JOURNEY_EVENTS_MAX) oi = -1;
+        else {
+          oi = out.jevents.length;
+          out.jevents.push(name);
+          eventOut.set(name, oi);
+        }
+      }
+      eTo.push(oi);
+    }
+    for (const raw of a.journeys) {
+      if (typeof raw !== "string" || !raw) continue;
+      const next = [];
+      for (const tk of raw.split(",")) {
+        if (!tk) continue;
+        if (tk.charCodeAt(0) === 101) {
+          const oi = eTo[Number(tk.slice(1))];
+          if (oi >= 0) next.push("e" + oi);
+        } else {
+          const oi = pTo[Number(tk)];
+          if (oi >= 0) next.push(String(oi));
+        }
+      }
+      if (!next.length) continue;
+      const s = next.join(",");
+      jSeen += 1;
+      if (out.journeys.length < JOURNEY_MERGED_CAP) out.journeys.push(s);
+      else {
+        // 长周期跨日均匀抽样，避免只保留最早几天
+        const pick = rand() % jSeen;
+        if (pick < JOURNEY_MERGED_CAP) out.journeys[pick] = s;
+      }
+    }
   }
   out.visitors = Array.from(seen);
   out.visitorsOverflow = overflow;
+  out.journeySkipped = jSkip + Math.max(0, jSeen - out.journeys.length);
   return trimAgg(out);
+}
+
+/** 单个聚合上的漏斗：返回每一步到达的会话数（按会话内步骤先后顺序贪心匹配） */
+export function funnelCounts(agg, steps) {
+  const counts = new Array(steps.length).fill(0);
+  if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length) return counts;
+  const pageIndex = new Map();
+  (agg.jpages || []).forEach((p, i) => pageIndex.set(p, String(i)));
+  const eventIndex = new Map();
+  (agg.jevents || []).forEach((e, i) => eventIndex.set(e, "e" + i));
+  const want = steps.map((step) => (step[0] === "/" ? pageIndex.get(step) : eventIndex.get(step)) || null);
+  if (want.some((w) => w === null)) return counts;
+  for (const raw of agg.journeys) {
+    if (typeof raw !== "string") continue;
+    let k = 0;
+    for (const token of raw.split(",")) {
+      if (k < want.length && token === want[k]) k += 1;
+    }
+    for (let i = 0; i < k; i++) counts[i] += 1;
+  }
+  return counts;
+}
+
+/** 合并聚合上的常见路径：只看页面步骤，返回 [[页面数组, 次数], ...]（单页会话不算路径） */
+export function topJourneys(agg, limit = 8) {
+  if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length) return [];
+  const pages = Array.isArray(agg.jpages) ? agg.jpages : [];
+  const map = new Map();
+  for (const raw of agg.journeys) {
+    if (typeof raw !== "string") continue;
+    const seq = [];
+    for (const token of raw.split(",")) {
+      if (!token || token.charCodeAt(0) === 101) continue;
+      const p = pages[Number(token)];
+      if (typeof p !== "string" || !p) continue;
+      if (seq[seq.length - 1] === p) continue;
+      seq.push(p);
+    }
+    if (seq.length < 2) continue;
+    const key = seq.join("\n");
+    const hit = map.get(key);
+    if (hit) hit[1] += 1;
+    else map.set(key, [seq, 1]);
+  }
+  const arr = Array.from(map.values());
+  arr.sort((a, b) => b[1] - a[1] || b[0].length - a[0].length || (a[0][0] < b[0][0] ? -1 : 1));
+  return arr.slice(0, limit);
 }
 
 /* -------------------- 存储层 -------------------- */
@@ -503,6 +716,9 @@ function rangeShape(agg) {
     countries: pairs(agg.countries, 20),
     events: pairs(agg.events, 20),
     props: pairs(agg.props, 20),
+    durHist: normHist(agg.durHist, 5),
+    depthHist: normHist(agg.depthHist, 5),
+    titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
   };
 }
 
@@ -571,7 +787,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   delete range.hour;
 
   const prevAggs = dayAggs.slice(pastDates.length);
-  const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev" });
+  const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev", journeys: false });
 
   // 新访客 / 回访访客：当前周期出现 2 天及以上，或上一周期也出现过，计为回访
   const prevSeen = new Set();
@@ -604,6 +820,48 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       conversions,
       rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
       prevConversions: countGoal(prevAgg),
+    };
+  }
+
+  // 活跃热力图：周一至周日 × 24 小时（来自各日聚合的 hours）
+  const heat = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  for (let i = 0; i < dateList.length; i++) {
+    const a = rangeAggs[i];
+    if (!a || !Array.isArray(a.hours)) continue;
+    const [yy, mm, dd] = dateList[i].split("-").map(Number);
+    const row = (new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay() + 6) % 7; // 0 = 周一
+    for (let h = 0; h < 24; h++) heat[row][h] += Number(a.hours[h]) || 0;
+  }
+  rangeOut.heat = heat;
+
+  // 常见访问路径（合并后的会话序列，只看页面）与逐日统计的转化漏斗
+  rangeOut.journeys = topJourneys(range, 8);
+  const funnelSteps = Array.isArray(site.funnel) ? site.funnel : [];
+  if (funnelSteps.length >= 2) {
+    const total = new Array(funnelSteps.length).fill(0);
+    let sampled = false;
+    for (const a of rangeAggs) {
+      if (!a) continue;
+      const c = funnelCounts(a, funnelSteps);
+      for (let i = 0; i < total.length; i++) total[i] += c[i];
+      if (a.journeySkipped) sampled = true;
+    }
+    let prevCompleted = 0;
+    for (const a of prevAggs) if (a) prevCompleted += funnelCounts(a, funnelSteps)[funnelSteps.length - 1];
+    const entered = total[0];
+    const completed = total[total.length - 1];
+    rangeOut.funnel = {
+      steps: funnelSteps.map((step, i) => ({
+        step,
+        count: total[i],
+        rate: entered ? (total[i] / entered) * 100 : 0,
+        drop: i === 0 || !total[i - 1] ? 0 : (1 - total[i] / total[i - 1]) * 100,
+      })),
+      entered,
+      completed,
+      rate: range.sessions ? (completed / range.sessions) * 100 : 0,
+      prevCompleted,
+      sampled,
     };
   }
 

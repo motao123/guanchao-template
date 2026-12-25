@@ -792,6 +792,11 @@
     </div>`;
   }
 
+  /** 页面展示名：站点设置的别名 → 自动采集的页面标题 → 原始路径 */
+  function pageDisplayName(labels, titles, k) {
+    return (labels && labels[k]) || (titles && titles[k]) || k;
+  }
+
   function paintSite(data, readOnly) {
     const s = data.site;
     const r = data.range;
@@ -811,8 +816,11 @@
     const depth = r.sessions ? r.pv / r.sessions : 0;
     const recent = Array.isArray(data.recent) ? data.recent : [];
     const labels = s && s.labels && typeof s.labels === "object" ? s.labels : {};
+    const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
+    const pageName = (k) => pageDisplayName(labels, titles, k);
     let pageTabs = [];
     let sourceTabs = [];
+    let funnelEditSteps = [];
 
     const sharedView = readOnly && state.shareToken;
     const banner = readOnly
@@ -862,9 +870,9 @@
         </div>`;
 
       pageTabs = [
-        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: (k) => labels[k] || k },
-        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: (k) => labels[k] || k },
-        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: (k) => labels[k] || k },
+        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: pageName },
+        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: pageName },
+        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: pageName },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
@@ -926,7 +934,7 @@
         const dt = new Date(v.t);
         const time = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
         const meta = [prettySource(v.r || "direct"), DEVICE_NAMES[v.d] || "其他设备", BROWSER_NAMES[v.b] || v.b || "", v.c ? countryName(v.c) : ""].filter(Boolean).join(" · ");
-        return `<div class="recent-row"><div class="recent-top"><span class="recent-time">${time}</span><span class="recent-path" title="${esc(v.p)}">${esc(v.p)}</span></div><span class="recent-meta" title="${esc(meta)}">${esc(meta)}</span></div>`;
+        return `<div class="recent-row"><div class="recent-top"><span class="recent-time">${time}</span><span class="recent-path" title="${esc(v.p)}">${esc(pageName(v.p))}</span></div><span class="recent-meta" title="${esc(meta)}">${esc(meta)}</span></div>`;
       }).join("");
       const recentCard = `<div class="card recent-card">
           <div class="card-head">
@@ -936,6 +944,126 @@
           <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">今天还没有页面访问</div>`}</div>
         </div>`;
 
+      /* ---------- 转化漏斗 / 常见路径 ---------- */
+      const canEdit = !!state.token && !readOnly;
+      const funnel = r.funnel && Array.isArray(r.funnel.steps) ? r.funnel : null;
+      const configuredFunnel = Array.isArray(s.funnel) && s.funnel.length >= 2 ? s.funnel : null;
+      funnelEditSteps = funnel ? funnel.steps.map((x) => x.step) : (configuredFunnel || []);
+      let funnelBody = "";
+      if (funnel && funnel.entered > 0) {
+        const rows = funnel.steps.map((st, i) => {
+          const isEvent = st.step[0] !== "/";
+          const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
+          const sub = i === 0
+            ? `进入漏斗的访问 · 占全部访问 ${r.sessions ? ((st.count / r.sessions) * 100).toFixed(1) : "0.0"}%`
+            : `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%`;
+          return `<div class="fn-step">
+              <div class="fn-row">
+                <span class="fn-name" title="${esc(st.step)}"><i class="fn-idx">${i + 1}</i><em class="fn-tag${isEvent ? " is-event" : ""}">${isEvent ? "事件" : "页面"}</em><span class="fn-label">${esc(pageName(st.step))}</span></span>
+                <span class="fn-val"><b>${fmt(st.count)}</b>${i > 0 ? `<em>${(st.rate || 0).toFixed(1)}%</em>` : ""}</span>
+              </div>
+              <div class="fn-bar"><i style="width:${w}%"></i></div>
+              <div class="fn-meta">${sub}</div>
+            </div>`;
+        }).join("");
+        funnelBody = `<div class="fn-steps">${rows}</div>
+          <div class="fn-sum">
+            <span><small>完整完成</small><b>${fmt(funnel.completed)}</b></span>
+            <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
+            ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
+          </div>
+          ${funnel.sampled ? `<p class="fn-note">访问量较大时，按每日最多 4000 次访问的步骤序列统计，结果为样本估算。</p>` : ""}`;
+      } else if (configuredFunnel) {
+        funnelBody = `<div class="fn-empty">
+            <p>当前周期内还没有访问走完漏斗第一步。漏斗按新产生的访问统计，设置后需要新的访问才会出现数据。</p>
+            ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
+          </div>`;
+      } else {
+        funnelBody = `<div class="fn-empty">
+            <p>设置 2–6 步转化步骤（页面路径或自定义事件），看清访客从进入到完成目标，每一步到了多少人、在哪一步流失。</p>
+            ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-funnel-edit>${icon("plus")}<span>设置转化漏斗</span></button>` : `<span class="fn-hint">站长还没有设置漏斗</span>`}
+          </div>`;
+      }
+      const funnelCard = `<div class="card funnel-card" id="funnelCard">
+          <div class="card-head">
+            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序` : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
+            ${canEdit && (funnel || configuredFunnel) ? `<button class="btn btn-ghost btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
+          </div>
+          <div class="card-body">${funnelBody}</div>
+        </div>`;
+
+      const journeys = Array.isArray(r.journeys) ? r.journeys : [];
+      const journeysBody = journeys.length
+        ? `<div class="jr-list">${journeys.map(([seq, n], i) => {
+            const share = r.sessions ? (n / r.sessions) * 100 : 0;
+            const steps = (seq || []).map((p) => `<span class="jr-step" title="${esc(p)}">${esc(pageName(p))}</span>`).join(`<span class="jr-arrow">${icon("chevron")}</span>`);
+            return `<div class="jr-row"><span class="jr-idx">${i + 1}</span><span class="jr-steps">${steps}</span><span class="jr-num">${fmt(n)}<em>${share >= 10 ? Math.round(share) : share.toFixed(1)}%</em></span></div>`;
+          }).join("")}</div>`
+        : `<div class="empty-mini">还没有「连续看 2 个及以上页面」的访问路径。单页访问较多时，这里会保持为空。</div>`;
+      const journeysCard = `<div class="card journeys-card" id="journeysCard">
+          <div class="card-head"><div><h2 class="card-title">常见路径</h2><p class="card-sub">访客在一个会话里连续浏览的页面路线 · 按访问次数</p></div></div>
+          <div class="card-body">${journeysBody}</div>
+        </div>`;
+
+      /* ---------- 活跃时段热力图 ---------- */
+      let heatCard = "";
+      const heat = Array.isArray(r.heat) ? r.heat : null;
+      if (days > 1 && heat && heat.length === 7) {
+        const WK = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+        let maxHeat = 0;
+        let totalHeat = 0;
+        let peak = { d: 0, h: 0, v: 0 };
+        heat.forEach((row, d) => (row || []).forEach((v, h) => {
+          const n = Number(v) || 0;
+          totalHeat += n;
+          if (n > maxHeat) maxHeat = n;
+          if (n > peak.v) peak = { d, h, v: n };
+        }));
+        const heatLevel = (v) => {
+          if (!v) return 0;
+          const q = v / maxHeat;
+          return q >= 0.78 ? 5 : q >= 0.55 ? 4 : q >= 0.32 ? 3 : q >= 0.14 ? 2 : 1;
+        };
+        const hourHead = `<span class="hm-corner"></span>` + Array.from({ length: 24 }, (_, h) => `<span class="hm-hour">${h % 3 === 0 ? h : ""}</span>`).join("");
+        const heatRows = heat.map((row, d) => `<span class="hm-day">${WK[d]}</span>` + (row || []).map((v, h) => {
+          const n = Number(v) || 0;
+          const tip = `${WK[d]} ${pad2(h)}:00–${pad2((h + 1) % 24)}:00 · ${fmt(n)} 次浏览${totalHeat ? ` · 占 ${((n / totalHeat) * 100).toFixed(1)}%` : ""}`;
+          return `<span class="hm-cell l${heatLevel(n)}" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+        }).join("")).join("");
+        heatCard = `<div class="card heat-card" id="heatCard">
+            <div class="card-head">
+              <div><h2 class="card-title">活跃时段</h2><p class="card-sub">周一至周日 × 24 小时 · 按浏览量${peak.v ? ` · 最活跃 ${WK[peak.d]} ${peak.h} 时（${fmt(peak.v)} 次）` : ""}</p></div>
+              <div class="hm-legend" aria-hidden="true"><span>少</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l5"></i><span>多</span></div>
+            </div>
+            <div class="card-body">
+              <div class="hm-grid" role="img" aria-label="周一至周日各时段浏览量热力图">${hourHead}${heatRows}</div>
+              ${totalHeat ? "" : `<div class="empty-mini" style="margin-top:8px">这个周期还没有时段数据</div>`}
+            </div>
+          </div>`;
+      }
+
+      /* ---------- 停留与访问深度分布 ---------- */
+      const distBlock = (title, names, vals) => {
+        const arr = Array.isArray(vals) ? vals : [];
+        const sum = arr.reduce((a, b) => a + (Number(b) || 0), 0);
+        if (!sum) return "";
+        const max = Math.max(1, ...arr.map((v) => Number(v) || 0));
+        const rows = names.map((label, i) => {
+          const v = Number(arr[i]) || 0;
+          const pct = (v / sum) * 100;
+          return `<div class="dq-row"><span class="dq-label">${label}</span><div class="dq-bar"><i style="width:${v ? Math.max(3, (v / max) * 100) : 0}%"></i></div><b>${pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%"}</b></div>`;
+        }).join("");
+        return `<div class="dq-block"><h3>${title}<small>共 ${fmt(sum)} 次访问</small></h3><div class="dq-rows">${rows}</div></div>`;
+      };
+      const dqHtml = [
+        distBlock("停留时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist),
+        distBlock("访问深度", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist),
+      ].filter(Boolean).join("");
+      const qualityCard = `<div class="card quality-card" id="qualityCard">
+          <div class="card-head"><div><h2 class="card-title">停留与访问深度</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔</p></div></div>
+          <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}</div>
+        </div>`;
+
       const alerts = computeHealthAlerts(data);
       const alertHtml = alerts.length
         ? `<div class="alert-strip" role="status">${alerts.map((a) => `<div class="alert-item ${a.level}">${icon("shield")}<span>${esc(a.text)}</span></div>`).join("")}</div>`
@@ -943,7 +1071,9 @@
       body = `${alertHtml}${kpis}${insight}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
-        ${recentCard}
+        <div class="grid-2">${funnelCard}${journeysCard}</div>
+        ${heatCard}
+        <div class="grid-2">${recentCard}${qualityCard}</div>
         ${row4Html}`;
     }
 
@@ -1017,6 +1147,9 @@
       if (sub) sub.textContent = t.sub;
       const body = $("#sourcesBody");
       if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, nameFn: t.nameFn, cls: t.cls, empty: t.empty });
+    });
+    $$("#funnelCard [data-funnel-edit]").forEach((btn) => {
+      btn.addEventListener("click", () => openFunnelModal(s, funnelEditSteps, data));
     });
     const ebCopy = $("#ebCopy");
     if (ebCopy) {
@@ -1708,6 +1841,116 @@
     }
   }
 
+  /* ================= 转化漏斗配置 ================= */
+
+  function openFunnelModal(site, steps, data) {
+    const current = Array.isArray(steps) ? steps.slice(0, 6) : [];
+    while (current.length < 2) current.push("");
+    const r = (data && data.range) || {};
+    const labels = site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
+    const opts = [];
+    const seen = new Set();
+    const addOpt = (v) => { if (v && !seen.has(v)) { seen.add(v); opts.push(v); } };
+    current.forEach(addOpt);
+    (Array.isArray(site.funnel) ? site.funnel : []).forEach(addOpt);
+    (r.pages || []).forEach(([k]) => addOpt(k));
+    (r.events || []).forEach(([k]) => addOpt(k));
+    const datalist = `<datalist id="fnList">${opts.map((v) => {
+      const nm = pageDisplayName(labels, titles, v);
+      const hint = nm && nm !== v ? nm : (v[0] === "/" ? "页面路径" : "自定义事件");
+      return `<option value="${esc(v)}">${esc(hint)}</option>`;
+    }).join("")}</datalist>`;
+    const rowHtml = (val, i) => `<div class="fn-field" data-fn-row>
+        <span class="fn-field-no">${i + 1}</span>
+        <input type="text" list="fnList" maxlength="160" data-fn-input placeholder="${i === 0 ? "页面路径，例如 /" : i === 1 ? "下一步：页面 / 或事件，例如 复制代码" : "再添加一步（可留空）"}" value="${esc(val || "")}" spellcheck="false" autocomplete="off">
+        <button class="icon-btn fn-del" type="button" data-fn-del title="删除这一步" aria-label="删除这一步">${icon("close")}</button>
+      </div>`;
+    openModal("设置转化漏斗", `<form class="modal-form fn-form" id="fnForm" novalidate>
+        <p class="modal-note">按访客在一个会话里的先后顺序填写 2–6 步：以 <span class="ic">/</span> 开头的是页面路径，其余按自定义事件名匹配（例如 <span class="ic">复制代码</span>）。可手动输入，也可以从下拉建议里选。</p>
+        <div class="fn-fields" id="fnFields">${current.map(rowHtml).join("")}</div>
+        <button class="btn btn-soft btn-sm fn-add" id="fnAdd" type="button"${current.length >= 6 ? " disabled" : ""}>${icon("plus")}<span>添加一步</span></button>
+        ${datalist}
+        <p class="form-error" id="fnError" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-soft" data-close="1">取消</button>
+          ${site.funnel && site.funnel.length ? `<button type="button" class="btn btn-ghost danger-text" id="fnClear">清除漏斗</button>` : ""}
+          <button type="submit" class="btn btn-primary" id="fnSave">保存漏斗</button>
+        </div>
+      </form>`);
+
+    const form = $("#fnForm");
+    const fields = $("#fnFields");
+    const errEl = $("#fnError");
+    const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
+    const renumber = () => {
+      const rows = $$("[data-fn-row]", fields);
+      rows.forEach((row, i) => { const n = $(".fn-field-no", row); if (n) n.textContent = String(i + 1); });
+      const add = $("#fnAdd");
+      if (add) add.disabled = rows.length >= 6;
+    };
+    if (fields) {
+      fields.addEventListener("click", (ev) => {
+        const del = ev.target.closest("[data-fn-del]");
+        if (!del) return;
+        const rows = $$("[data-fn-row]", fields);
+        if (rows.length <= 2) { toast("漏斗至少需要 2 步"); return; }
+        del.closest("[data-fn-row]").remove();
+        renumber();
+      });
+    }
+    const addBtn = $("#fnAdd");
+    if (addBtn) {
+      addBtn.addEventListener("click", () => {
+        const rows = $$("[data-fn-row]", fields);
+        if (rows.length >= 6) return;
+        fields.insertAdjacentHTML("beforeend", rowHtml("", rows.length));
+        renumber();
+        const inputs = $$("[data-fn-input]", fields);
+        const last = inputs[inputs.length - 1];
+        if (last) last.focus();
+      });
+    }
+    const saveFunnel = async (list, okMsg) => {
+      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, funnel: list } });
+      state.sites = null;
+      if (res && res.site) site.funnel = Array.isArray(res.site.funnel) ? res.site.funnel : [];
+      closeModal();
+      toast(okMsg);
+      if (state.route.name === "site" && state.route.id === site.id) await refreshSite(site.id, state.siteReadOnly, { manual: true });
+    };
+    if (form) {
+      form.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        if (errEl) errEl.hidden = true;
+        const vals = $$("[data-fn-input]", fields).map((el) => el.value.trim()).filter(Boolean);
+        if (vals.length < 2) return fail("至少填写 2 个步骤（页面路径或事件名）。");
+        if (vals.some((v) => v[0] !== "/" && v.length > 40)) return fail("事件名最多 40 个字。");
+        if (vals.some((v) => v.length > 160)) return fail("页面路径太长了。");
+        const btn = $("#fnSave");
+        if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
+        try {
+          await saveFunnel(vals, "漏斗已保存");
+        } catch (err) {
+          if (btn) { btn.disabled = false; btn.textContent = "保存漏斗"; }
+          fail(err.message || "保存失败，请稍后再试。");
+        }
+      });
+    }
+    const clearBtn = $("#fnClear");
+    if (clearBtn) {
+      clearBtn.addEventListener("click", async () => {
+        clearBtn.disabled = true;
+        try {
+          await saveFunnel([], "漏斗已清除");
+        } catch (err) {
+          clearBtn.disabled = false;
+          fail(err.message || "清除失败，请稍后再试。");
+        }
+      });
+    }
+  }
+
   /* ================= 周报与健康提醒 ================= */
 
   function plainDur(sec) {
@@ -1774,9 +2017,10 @@
     const r = data.range || {};
     const prev = data.prev || {};
     const labels = s.labels && typeof s.labels === "object" ? s.labels : {};
+    const titles = r.titles && typeof r.titles === "object" ? r.titles : {};
     const series = data.series || [];
     const period = series.length ? `${series[0].d} ~ ${series[series.length - 1].d}` : (data.today || "");
-    const labelOf = (k) => labels[k] || k;
+    const labelOf = (k) => pageDisplayName(labels, titles, k);
     const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
     const prevBounce = prev.sessions ? (prev.bounces / prev.sessions) * 100 : 0;
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
@@ -1792,6 +2036,9 @@
     ];
     if (r.goal) {
       metrics.push(["目标转化 · " + r.goal.name, fmt(r.goal.conversions || 0) + " 次", `转化率 ${(r.goal.rate || 0).toFixed(1)}%${r.goal.prevConversions ? ` · 上期 ${fmt(r.goal.prevConversions)} 次` : ""}`]);
+    }
+    if (r.funnel) {
+      metrics.push(["转化漏斗", `完成 ${fmt(r.funnel.completed || 0)} 次`, `整体转化率 ${(r.funnel.rate || 0).toFixed(1)}%${r.funnel.prevCompleted ? ` · 上期 ${fmt(r.funnel.prevCompleted)} 次` : ""}`]);
     }
     const top = (title, arr, nameFn) => {
       const list = (arr || []).slice(0, 5);
@@ -1866,7 +2113,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 3.0 KB（terser 压缩后，gzip 传输约 1.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 3.1 KB（terser 压缩后，gzip 传输约 1.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -1887,7 +2134,7 @@
           <div class="card">
             <h4>${icon("check")}采集了什么</h4>
             <ul>
-              <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）</span></li>
+              <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）与页面标题（最多 80 字，用于页面排行显示）</span></li>
               <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
               <li>${icon("check")}<span>推广渠道（链接里的 utm_source / utm_medium / utm_campaign）</span></li>
               <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
@@ -1900,7 +2147,7 @@
             <h4>${icon("shield")}不采集什么</h4>
             <ul>
               <li class="off">${icon("shield")}<span>不用 Cookie，不写浏览器本地存储</span></li>
-              <li class="off">${icon("shield")}<span>不保存访客原始 IP（按天加盐哈希后只用于去重）</span></li>
+              <li class="off">${icon("shield")}<span>不保存访客原始 IP（按月加盐哈希后只用于去重）</span></li>
               <li class="off">${icon("shield")}<span>不记录鼠标轨迹、不录屏、不跨站追踪</span></li>
               <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报</span></li>
             </ul>
@@ -1911,7 +2158,8 @@
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
-              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名与忽略路径</span></li>
+              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名与忽略路径；看板上可以设置转化漏斗</span></li>
+              <li>${icon("check")}<span>看板还提供常见路径、活跃时段热力图与停留/访问深度分布</span></li>
               <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
@@ -2057,7 +2305,13 @@
       for (const [k, v] of list) rows.push([nameFn ? nameFn(k) : k, v]);
       rows.push([]);
     };
-    const labelOf = (k) => (s.labels && s.labels[k] ? s.labels[k] + "（" + k + "）" : k);
+    const labelOf = (k) => {
+      const alias = s.labels && s.labels[k];
+      const title = r.titles && r.titles[k];
+      if (alias) return alias + "（" + k + "）";
+      if (title && title !== k) return title + "（" + k + "）";
+      return k;
+    };
     block("热门页面", "pages", labelOf);
     block("入口页面", "entries", labelOf);
     block("退出页面", "exits", labelOf);
@@ -2069,6 +2323,25 @@
     block("地区", "countries", countryName);
     block("自定义事件", "events");
     block("事件属性", "props");
+    if (r.funnel && Array.isArray(r.funnel.steps)) {
+      rows.push(["转化漏斗", "到达次数", "到达率", "较上一步流失"]);
+      r.funnel.steps.forEach((st, i) => rows.push([`${i + 1}. ` + labelOf(st.step), st.count, (st.rate || 0).toFixed(1) + "%", i > 0 ? (st.drop || 0).toFixed(1) + "%" : ""]));
+      rows.push(["完整完成", r.funnel.completed || 0, "整体转化率 " + (r.funnel.rate || 0).toFixed(1) + "%"]);
+      rows.push([]);
+    }
+    if (Array.isArray(r.journeys) && r.journeys.length) {
+      rows.push(["常见路径", "访问次数"]);
+      for (const [seq, n] of r.journeys) rows.push([(seq || []).map(labelOf).join(" → "), n]);
+      rows.push([]);
+    }
+    const distCsv = (title, names, vals) => {
+      if (!Array.isArray(vals) || !vals.some((v) => Number(v) > 0)) return;
+      rows.push([title, "访问次数"]);
+      names.forEach((label, i) => rows.push([label, vals[i] || 0]));
+      rows.push([]);
+    };
+    distCsv("停留时长分布", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist);
+    distCsv("访问深度分布", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist);
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     try {
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
