@@ -845,7 +845,7 @@
         </div>
         <div class="dash-controls">
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
-            ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
+            ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
           <button class="icon-btn bordered" id="exportBtn" type="button" title="导出 CSV" aria-label="导出 CSV">${icon("download")}</button>

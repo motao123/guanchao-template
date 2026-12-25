@@ -19,7 +19,7 @@
 ## 功能
 
 - **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图、热门页面、来源、浏览器、操作系统、地区、自定义事件。
-- **周期**：今日 / 近 7 天 / 近 30 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
+- **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数。
 - **多站点**：一个控制台管理多个站点；每个站点有独立编号与允许域名；可设为「公开看板」免口令只读查看。
 - **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；不需要配置任何环境变量。忘记密码可在 Makers 控制台删除 Blob 存储里的 `meta/auth.json` 后重新设置。
@@ -63,7 +63,7 @@ cloud-functions/api/
 - 校验：站点存在、`Origin`/`Referer` 主机在站点允许域名内（支持 `*.example.com` 与 `*`）、UA 非机器人、非预取；同一 IP 每分钟最多 120 次（实例内）。
 - 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
 
-### `GET /api/stats?site=<id>&days=1|7|30[&fresh=1]`
+### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1]`
 
 返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/refs/devices/browsers/os/countries/events）、`prev`、`realtime`、`generatedAt`。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
 
@@ -160,7 +160,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 ## 已知边界
 
-- 依赖 EdgeOne Makers Cloud Functions 与 Blob；每次看板读取会按日期读取日聚合（30 天 + 上一周期约 60 次读），首次结算某天会读取当天全部明细。
+- 依赖 EdgeOne Makers Cloud Functions 与 Blob；看板读取优先命中实例内缓存与日聚合，某天第一次被读取时会读取当天全部明细并结算为日聚合。
 - 当天实时视图按小时缓存，跨小时边界的会话会被拆成两段（日结算时按完整明细重算，不受影响）。
 - 实例内限流与实时缓存不跨实例；高并发下极少数事件可能因限流被丢弃。
 - 删除站点会清理该站点的明细、小时缓存与日聚合，不可恢复。
