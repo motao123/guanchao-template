@@ -841,13 +841,13 @@
     const stay = d.avgSec ? plainDur(d.avgSec) : "—";
     openModal(`页面 · ${name}`, `<div class="detail-modal">
         <p class="detail-sub">页面路径 <span class="ic">${esc(page)}</span>${d.title && d.title !== name ? ` · 标题：${esc(d.title)}` : ""} · ${esc(periodText(data))}</p>
-        <div class="md-stats md-stats-5">
+        <div class="md-stats">
           <div><small>浏览量</small><b>${fmt(d.pv)}</b></div>
           <div><small>访问次数</small><b>${fmt(d.sessions)}</b></div>
           <div><small>跳出率</small><b>${br}</b></div>
           <div><small>平均停留</small><b>${esc(stay)}</b></div>
-          <div><small>入口 / 退出</small><b>${fmt(d.entries)} / ${fmt(d.exits)}</b></div>
         </div>
+        <p class="md-meta">入口页面 <b>${fmt(d.entries)}</b> 次 · 退出页面 <b>${fmt(d.exits)}</b> 次</p>
         <h4 class="md-title">每日浏览量</h4>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
