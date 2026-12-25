@@ -856,7 +856,8 @@
   async function openSessionsModal(site) {
     openModal(`${site.name || site.id} · 最近会话`, `<div id="sessionsBox"><div class="empty-mini">读取会话中…</div></div>`);
     try {
-      const readOnly = !!state.siteReadOnly;
+      const demo = typeof isDemoRole === "function" && isDemoRole();
+      const readOnly = !!state.siteReadOnly && !demo;
       const share = readOnly ? state.shareToken : "";
       const qs = `site=${encodeURIComponent(site.id)}&fresh=1${share ? `&share=${encodeURIComponent(share)}` : ""}`;
       const data = await api(`/api/sessions?${qs}`, readOnly ? {} : { token: state.token });
