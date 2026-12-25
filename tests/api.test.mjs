@@ -327,3 +327,136 @@ test("账号接口同 IP 每分钟最多 30 次尝试", async () => {
   }
   assert.equal(last, 429);
 });
+
+test("轻量目标、页面别名与事件属性接口联动", async () => {
+  dropLiveCache();
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "feature-site",
+    name: "目标测试站",
+    domains: "feature.test",
+    goal: "/signup",
+    labels: "/signup = 注册页\n/ = 首页\ninvalid",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.site.goal, "/signup");
+  assert.deepEqual(r.data.site.labels, { "/signup": "注册页", "/": "首页" });
+
+  await collect({ s: "feature-site", k: "p", p: "/signup", z: "Asia/Shanghai" }, { origin: "https://feature.test", ip: "7.7.7.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "feature-site", k: "p", p: "/", z: "Asia/Shanghai" }, { origin: "https://feature.test", ip: "7.7.7.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "feature-site", k: "p", p: "/blog", z: "Asia/Shanghai" }, { origin: "https://feature.test", ip: "7.7.7.2" });
+
+  // 事件属性：合法键值保留，对象 / 数组 / 空值丢弃，最多 5 个键
+  let res = await collect({
+    s: "feature-site", k: "e", e: "复制代码",
+    a: { lang: "zh", plan: "pro", nested: { x: 1 }, list: [1, 2], empty: "", flag: true, extra: "sixth", more: "seventh" },
+    p: "/signup", z: "Asia/Shanghai",
+  }, { origin: "https://feature.test", ip: "7.7.7.1" });
+  assert.equal(res.status, 204);
+  res = await collect({ s: "feature-site", k: "e", e: "复制代码", a: { lang: "zh" }, p: "/signup", z: "Asia/Shanghai" }, { origin: "https://feature.test", ip: "7.7.7.2" });
+  assert.equal(res.status, 204);
+  const evt = evKeys().map((k) => JSON.parse(db.store.get(k))).find((e) => e.k === "e" && e.e === "复制代码" && e.a && e.a.flag);
+  assert.ok(evt, "should store event with props");
+  assert.deepEqual(evt.a, { lang: "zh", plan: "pro", flag: "true", extra: "sixth", more: "seventh" });
+
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=feature-site&days=1&fresh=1", { method: "GET", token }), env });
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.site.goal, "/signup");
+  assert.deepEqual(data.site.labels, { "/signup": "注册页", "/": "首页" });
+  assert.equal(data.range.goal.name, "/signup");
+  assert.equal(data.range.goal.conversions, 1);
+  assert.equal(data.range.goal.rate, 50);
+  assert.equal(data.range.goal.prevConversions, 0);
+  const props = Object.fromEntries(data.range.props);
+  assert.equal(props["复制代码 · lang=zh"], 2);
+  assert.equal(props["复制代码 · plan=pro"], 1);
+  assert.equal(props["复制代码 · flag=true"], 1);
+
+  // 改成事件目标
+  r = await callAdmin({ action: "sites.update", id: "feature-site", goal: "复制代码", token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.site.goal, "复制代码");
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=feature-site&days=1&fresh=1", { method: "GET", token }), env });
+  const data2 = await res.json();
+  assert.equal(data2.range.goal.name, "复制代码");
+  assert.equal(data2.range.goal.conversions, 2);
+});
+
+test("只读分享令牌：创建、分享查询、API 头、过期、越权、撤销与站点清理", async () => {
+  dropLiveCache();
+  let r = await callAdmin({ action: "shares.create", site: "a-site", days: 7 }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const sh = r.data.share;
+  assert.match(sh.token, /^st_[a-z0-9]{24}$/);
+  assert.equal(sh.site, "a-site");
+  assert.equal(sh.days, 7);
+  assert.ok(sh.expiresAt > Date.now());
+
+  let res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=a-site&days=1&fresh=1&share=${sh.token}`, { method: "GET" }), env });
+  assert.equal(res.status, 200);
+  let data = await res.json();
+  assert.equal(data.ok, true);
+  assert.ok(data.range.pv >= 1);
+
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=a-site&days=1", { method: "GET", headers: { "x-share-token": sh.token } }), env });
+  assert.equal(res.status, 200);
+
+  // 没带令牌、伪造令牌
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=a-site&days=1", { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=a-site&days=1&share=st_000000000000000000000000", { method: "GET" }), env });
+  assert.equal(res.status, 401);
+
+  // 令牌不能跨站点使用
+  r = await callAdmin({ action: "sites.create", id: "other-site", name: "另一个站", domains: "other.test" }, { token });
+  assert.equal(r.status, 200);
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=other-site&days=1&share=${sh.token}`, { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=other-site&days=1", { method: "GET", headers: { "x-share-token": sh.token } }), env });
+  assert.equal(res.status, 401);
+
+  // 列表与状态
+  r = await callAdmin({ action: "shares.list", site: "a-site" }, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.shares.length, 1);
+  assert.equal(r.data.shares[0].token, sh.token);
+  assert.equal(r.data.shares[0].expired, false);
+
+  // 过期失效
+  const rec = JSON.parse(db.store.get(`meta/share/${sh.token}.json`));
+  rec.expiresAt = Date.now() - 1000;
+  db.store.set(`meta/share/${sh.token}.json`, JSON.stringify(rec));
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=a-site&days=1&share=${sh.token}`, { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  const both = await res.json();
+  assert.match(both.error, /分享链接无效或已过期/);
+  r = await callAdmin({ action: "shares.list", site: "a-site" }, { token });
+  assert.equal(r.data.shares[0].expired, true);
+
+  // 越权撤销 / 正常撤销
+  r = await callAdmin({ action: "shares.delete", site: "other-site", token: sh.token }, { token });
+  assert.equal(r.status, 404);
+  r = await callAdmin({ action: "shares.delete", site: "a-site", token: sh.token }, { token });
+  assert.equal(r.status, 200);
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=a-site&days=1&share=${sh.token}`, { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  assert.equal(await db.get(`meta/share/${sh.token}.json`), null);
+
+  // 删除站点会清掉分享令牌
+  r = await callAdmin({ action: "shares.create", site: "other-site", days: 0 }, { token });
+  assert.equal(r.status, 200);
+  const tk2 = r.data.share.token;
+  assert.equal(r.data.share.expiresAt, 0);
+  assert.ok(db.store.has(`meta/share/${tk2}.json`));
+  r = await callAdmin({ action: "sites.delete", id: "other-site", token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.removed.shares, 1);
+  assert.equal(db.store.has(`meta/share/${tk2}.json`), false);
+
+  // 清理 feature-site 供后续用例
+  r = await callAdmin({ action: "sites.delete", id: "feature-site", token });
+  assert.equal(r.status, 200);
+});

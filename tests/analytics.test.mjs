@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, isExcluded, hourInTz, dateKeyInTz } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, parseLabels, isExcluded, hourInTz, dateKeyInTz } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -183,4 +183,72 @@ test("新老访客：昨天来过的访客算回访，首次出现算新访客",
   assert.equal(weekStats.range.returningUv, 1);
   assert.equal(weekStats.range.newUv, 1);
   assert.equal(weekStats.range.returningUv + weekStats.range.newUv, weekStats.range.uv);
+});
+
+
+test("parseGoal / parseLabels：目标与页面别名规范化", () => {
+  assert.equal(parseGoal(" 复制代码 "), "复制代码");
+  assert.equal(parseGoal("/signup"), "/signup");
+  assert.equal(parseGoal(" /pricing?utm_source=x&a=1 "), "/pricing?a=1");
+  assert.equal(parseGoal(""), "");
+  assert.equal(parseGoal(null), "");
+  assert.equal(parseGoal("x".repeat(60)).length, 40);
+  assert.equal(parseGoal("/" + "p".repeat(200)).length, 160);
+
+  assert.deepEqual(
+    parseLabels("/pricing = 价格方案\n/tools/ = 工具页；\nno-eq\n\n = 空"),
+    { "/pricing": "价格方案", "/tools/": "工具页" }
+  );
+  assert.deepEqual(parseLabels({ download: "下载页", "/a": "A", "": "x", "/b": "" }), { "/download": "下载页", "/a": "A" });
+  const many = {};
+  for (let i = 0; i < 40; i++) many["/p" + i] = "页" + i;
+  assert.equal(Object.keys(parseLabels(many)).length, 30);
+  assert.equal(parseLabels("/long = " + "名".repeat(50))["/long"].length, 40);
+  assert.deepEqual(parseLabels("/x\u0000y = a\u001fb"), { "/xy": "ab" });
+  assert.deepEqual(parseLabels(""), {});
+});
+
+test("事件属性聚合与轻量目标转化统计（事件目标 / 页面目标）", async () => {
+  dropLiveCache();
+  const t0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  const events = [
+    ev({ t: t0 - 120000, p: "/pricing", v: "g1", h: 12 }),
+    ev({ t: t0 - 60000, p: "/", v: "g1", h: 12 }),
+    ev({ t: t0 - 10000, p: "/about", v: "g3", h: 12 }),
+    { t: t0 - 70000, k: "e", e: "复制代码", a: { lang: "zh", plan: "pro" }, p: "/pricing", v: "g1", h: 12 },
+    { t: t0 - 50000, k: "e", e: "复制代码", a: { lang: "zh" }, p: "/pricing", v: "g2", h: 12 },
+    { t: t0 - 40000, k: "e", e: "外链 · github.com", p: "/", v: "g2", h: 12 },
+  ];
+  const agg = aggregate(events, { siteId: "goal-site", date: "2026-12-25", scope: "day" });
+  assert.equal(agg.events["复制代码"], 2);
+  assert.deepEqual(agg.props, { "复制代码 · lang=zh": 2, "复制代码 · plan=pro": 1 });
+
+  const db = memoryDb();
+  const site = { id: "goal-site", tz: TZ, domains: ["goal.test"], public: false, goal: "复制代码", labels: { "/pricing": "价格" } };
+  const now = t0;
+  for (let i = 0; i < events.length; i++) {
+    await db.setJSON(`ev/goal-site/2026-12-25/12/000${i + 1}.json`, events[i]);
+  }
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(st.range.goal.name, "复制代码");
+  assert.equal(st.range.goal.conversions, 2);
+  assert.equal(st.range.sessions, 2);
+  assert.equal(st.range.goal.rate, 100);
+  assert.equal(st.range.goal.prevConversions, 0);
+  assert.deepEqual(st.range.props, [["复制代码 · lang=zh", 2], ["复制代码 · plan=pro", 1]]);
+  assert.equal(st.range.events.find(([k]) => k === "外链 · github.com")[1], 1);
+
+  const sitePage = { ...site, id: "goal-page", goal: "/pricing" };
+  const db2 = memoryDb();
+  for (let i = 0; i < events.length; i++) {
+    await db2.setJSON(`ev/goal-page/2026-12-25/12/000${i + 1}.json`, events[i]);
+  }
+  const st2 = await buildStats(db2, sitePage, 1, now, { fresh: true });
+  assert.equal(st2.range.goal.name, "/pricing");
+  assert.equal(st2.range.goal.conversions, 1);
+  assert.equal(st2.range.goal.rate, 50);
+
+  // 未设置目标时不返回 goal 字段
+  const st3 = await buildStats(db2, { ...sitePage, goal: "" }, 1, now, { fresh: true });
+  assert.equal("goal" in st3.range, false);
 });

@@ -7,12 +7,15 @@ import {
   dropSiteCache,
   parseDomains,
   parseExclude,
+  parseGoal,
+  parseLabels,
   publicSite,
   validTz,
   DEFAULT_TZ,
   SITE_RE,
 } from "./_core.js";
 import { dropLiveCache } from "./_agg.js";
+import { listShares, createShare, deleteShare, publicShare, removeSiteShares } from "./_share.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
    action: sites.list / sites.create / sites.update / sites.delete / debug */
@@ -84,7 +87,9 @@ export async function onRequestPost({ request, env }) {
       const existing = await db.get(siteKey(id), { type: "json", consistency: "strong" }).catch(() => null);
       if (existing) return json({ ok: false, error: `站点编号「${id}」已被使用。` }, 409);
       const exclude = parseExclude(body.exclude);
-      const site = { id, name, domains, tz, public: !!body.public, exclude, createdAt: now, updatedAt: now };
+      const goal = parseGoal(body.goal);
+      const labels = parseLabels(body.labels);
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, createdAt: now, updatedAt: now };
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
       return json({ ok: true, site: publicSite(site) });
@@ -111,6 +116,8 @@ export async function onRequestPost({ request, env }) {
       }
       if (body.public !== undefined) next.public = !!body.public;
       if (body.exclude !== undefined) next.exclude = parseExclude(body.exclude);
+      if (body.goal !== undefined) next.goal = parseGoal(body.goal);
+      if (body.labels !== undefined) next.labels = parseLabels(body.labels);
       await db.setJSON(siteKey(id), next);
       dropSiteCache(id);
       dropLiveCache(id);
@@ -129,8 +136,36 @@ export async function onRequestPost({ request, env }) {
         events: await cleanupPrefix(db, `ev/${id}/`),
         hours: await cleanupPrefix(db, `hour/${id}/`),
         days: await cleanupPrefix(db, `agg/${id}/`),
+        shares: await removeSiteShares(db, id).catch(() => 0),
       };
       return json({ ok: true, id, removed });
+    }
+
+    if (action === "shares.list") {
+      const id = String(body.site || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const site = await getSite(db, id, { refresh: true });
+      if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      return json({ ok: true, shares: await listShares(db, site.id, now) });
+    }
+
+    if (action === "shares.create") {
+      const id = String(body.site || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const site = await getSite(db, id, { refresh: true });
+      if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      const rec = await createShare(db, site.id, body.days, now);
+      return json({ ok: true, share: publicShare(rec, now) });
+    }
+
+    if (action === "shares.delete") {
+      const id = String(body.site || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const site = await getSite(db, id, { refresh: true });
+      if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      const done = await deleteShare(db, site.id, body.token);
+      if (!done) return json({ ok: false, error: "没有找到这条分享链接。" }, 404);
+      return json({ ok: true });
     }
 
     if (action === "debug") {

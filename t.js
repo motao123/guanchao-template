@@ -32,18 +32,20 @@
 
   var lastPath = "";
 
-  function send(kind, name, isSpa) {
+  function send(kind, name, isSpa, props) {
     try {
       var tz = "";
       try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (err) {}
-      var body = JSON.stringify({
+      var payload = {
         s: site,
         k: kind,
         e: name || "",
         p: (loc.pathname || "/") + (loc.search || ""),
         r: isSpa ? "" : (d.referrer || ""),
         z: tz
-      });
+      };
+      if (props) payload.a = props;
+      var body = JSON.stringify(payload);
       if (nav.sendBeacon && !isSpa) {
         var blob = new Blob([body], { type: "text/plain;charset=UTF-8" });
         if (nav.sendBeacon(endpoint, blob)) return;
@@ -120,10 +122,28 @@
     w.addEventListener("popstate", function () { pageview(true); });
   }
 
+  // 事件属性：最多 5 个键值，键 ≤ 20 字、值 ≤ 40 字，只接受简单类型
+  function cleanProps(props) {
+    if (!props || typeof props !== "object" || Object.prototype.toString.call(props) === "[object Array]") return null;
+    var out = {};
+    var n = 0;
+    for (var k in props) {
+      if (!Object.prototype.hasOwnProperty.call(props, k) || n >= 5) continue;
+      var key = String(k).trim().slice(0, 20);
+      var val = props[k];
+      if (!key || val == null || typeof val === "object") continue;
+      var sval = String(val).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 40);
+      if (!sval) continue;
+      out[key] = sval;
+      n++;
+    }
+    return n ? out : null;
+  }
+
   w.guanchao = {
-    track: function (name) {
+    track: function (name, props) {
       name = String(name == null ? "" : name).trim().slice(0, 40);
-      if (name) send("e", name, false);
+      if (name) send("e", name, false, cleanProps(props));
     }
   };
 })();

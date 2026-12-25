@@ -1,8 +1,9 @@
 import { getDb, getSite, json, adminDenied, publicSite, SITE_RE } from "./_core.js";
 import { buildStats, RANGE_DAYS_MAX } from "./_agg.js";
+import { verifyShare } from "./_share.js";
 
-/* 观潮 · 看板数据：GET /api/stats?site=<id>&days=1|7|30
-   公开站点（public:true）不登录也能看；其余站点需在 Authorization: Bearer <会话 token> 里带上登录后的 token */
+/* 观潮 · 看板数据：GET /api/stats?site=<id>&days=1|7|30|90[&share=<只读分享令牌>]
+   公开站点（public:true）不登录也能看；其余站点需会话 token（Authorization: Bearer）或该站点的只读分享令牌（query share / 请求头 X-Share-Token） */
 
 export async function onRequestGet({ request, env }) {
   try {
@@ -15,8 +16,16 @@ export async function onRequestGet({ request, env }) {
     if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
 
     if (!site.public) {
-      const denied = await adminDenied(request, env);
-      if (denied) return json({ ok: false, error: denied }, 401);
+      const share = String(url.searchParams.get("share") || request.headers.get("x-share-token") || "").trim();
+      let shared = false;
+      if (share) shared = await verifyShare(db, site.id, share);
+      if (!shared) {
+        const denied = await adminDenied(request, env);
+        if (denied) {
+          const msg = share ? "分享链接无效或已过期。" : denied;
+          return json({ ok: false, error: msg }, 401);
+        }
+      }
     }
 
     let days = parseInt(url.searchParams.get("days") || "7", 10);

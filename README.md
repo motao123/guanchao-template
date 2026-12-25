@@ -18,10 +18,13 @@
 
 ## 功能
 
-- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度）、最近访问明细；页面（热门 / 入口 / 退出，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件；支持导出 CSV。
+- **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度 / 目标转化）、最近访问明细；页面（热门 / 入口 / 退出，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件、事件属性；支持导出 CSV。
+- **转化目标**：站点设置里填一个事件名或页面路径（以 `/` 开头），看板显示转化次数、转化率（转化次数 ÷ 访问次数）与上期转化数。
+- **页面别名**：站点设置里按 `路径 = 名称` 配置别名（最多 30 条），看板页面排行与 CSV 中显示可读名称。
+- **分享链接 / 只读 API**：私有站点可在看板右上角生成带有效期的分享链接（7 / 30 / 90 天或永久），只授予该站点的只读看板与 `/api/stats` 读取权限；可随时撤销，删除站点时自动清理。
 - **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数；今日最近 15 次页面访问明细（时间、页面、来源、设备、地区，不显示访客 IP）。
-- **事件**：自定义事件 `guanchao.track(name)`；外链点击与常见文件下载由脚本自动记为 `外链 · 域名`、`下载 · 文件名`（可在 script 上关掉）。
+- **事件**：自定义事件 `guanchao.track(name, props?)`，可附带最多 5 个简单属性（键 ≤ 20 字、值 ≤ 40 字）；外链点击与常见文件下载由脚本自动记为 `外链 · 域名`、`下载 · 文件名`（可在 script 上关掉）。
 - **多站点**：一个控制台管理多个站点；每个站点有独立编号、允许域名与忽略路径（例如 `/admin`、`/preview/*`）；可设为「公开看板」免登录只读查看，看板右上角可一键复制分享链接。
 - **账号与登录**：首次打开设置管理员账号与密码（scrypt 加盐哈希），登录需账号 + 密码 + 4 位图形验证码，会话 token 7 天有效；改密码后其他设备立即下线；不需要配置任何环境变量。忘记密码可在 Makers 控制台删除 Blob 存储里的 `meta/auth.json` 后重新设置。
 - **隐私**：无 Cookie、不写 localStorage、不保存原始 IP；访客标识为 `HMAC-SHA256(盐, 日期|站点|IP|UA)` 截断 14 位，按天换盐；尊重 Do Not Track；过滤常见机器人与预取请求。地区分布优先用平台头，没有时按浏览器时区推断国家/地区码（不保存时区）。
@@ -34,19 +37,20 @@ tests/                  自动化测试（node:test + 内存 Blob）：聚合、
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
-t.js                    统计脚本（约 4.5 KB 未压缩、gzip 后约 1.9 KB，无依赖）
+t.js                    统计脚本（约 5.3 KB 未压缩、gzip 后约 2.2 KB，无依赖）
 manifest.json / robots.txt / favicon.ico
 brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
 cloud-functions/api/
   collect.js            POST /api/collect   接收事件（sendBeacon / fetch，text/plain JSON）
-  stats.js              GET  /api/stats     看板数据（公开站点免登录，其余需会话 token）
-  admin.js              POST /api/admin     站点增删改查、debug（需会话 token）
+  stats.js              GET  /api/stats     看板数据（公开站点免登录；私有站点需会话 token 或只读分享令牌）
+  admin.js              POST /api/admin     站点增删改查、分享令牌、debug（需会话 token）
   auth.js               POST /api/auth      管理员初始化、登录、改密码
   captcha.js            GET  /api/captcha   4 位图形验证码（SVG）
   _core.js              存储、鉴权、来源判断、UA 解析、路径规范化、时间与地区工具
   _agg.js               聚合（会话 / 跳出 / UV）、小时与日结算、实时视图、范围统计
   _auth.js              账号记录、密码哈希、会话 token、验证码签名（仅 node:crypto）
+  _share.js             只读分享令牌：创建、校验、列表、撤销与站点清理
 ```
 
 > 改动 `app.js` / `style.css` 后，请把 `index.html` 里对应的 `?v=` 数字加一：`edgeone.json` 已给这两个文件设置一年的 immutable 缓存，`t.js` 为 5 分钟缓存，其余静态文件保持平台默认（`max-age=0` + ETag）。
@@ -55,7 +59,7 @@ cloud-functions/api/
 
 ```bash
 npm install   # 仅首次，安装 @edgeone/pages-blob；测试使用内存 Blob，不访问线上数据
-npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口
+npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口、目标/属性/分享令牌
 ```
 
 ## 接口
@@ -68,16 +72,16 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 { "s": "tools", "k": "p", "e": "", "p": "/tool.html?t=b64-encode", "r": "https://www.baidu.com/s?wd=x", "z": "Asia/Shanghai" }
 ```
 
-- `s` 站点编号；`k` 为 `p`（浏览）或 `e`（自定义事件，`e` 为事件名，≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）。
+- `s` 站点编号；`k` 为 `p`（浏览）或 `e`（自定义事件，`e` 为事件名，≤ 40 字）；`p` 页面路径；`r` 来源地址；`z` 浏览器时区（只用于推断国家/地区）；`a` 为可选事件属性对象（仅事件，最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，存进事件字段 `a`）。
 - 忽略路径：站点配置的 `exclude` 规则在入库前匹配规范化路径，命中的上报直接丢弃（返回 `204`，不写入）；自定义事件同样按当前页路径匹配。
 - 推广渠道：服务端会从 `p` 的查询串里解析 `utm_source`、`utm_medium`、`utm_campaign`，按「来源 / 媒介 / 活动」拼成标签（每段最多 40 字、整体最多 96 字）存进事件字段 `u`，仅页面浏览记录该字段；`p` 入库前仍会去掉 `utm_*` 参数。
 - 校验：站点存在、`Origin`/`Referer` 主机在站点允许域名内（支持 `*.example.com` 与 `*`）、UA 非机器人、非预取；同一 IP 每分钟最多 120 次（实例内）。
 - 成功后返回 `204`。路径会去掉 hash 与 `utm_*`、`fbclid`、`gclid` 等跟踪参数，`/index.html` 归一为 `/`，`?t=` 这类业务参数保留。
 - `exclude` 规则：每条以 `/` 开头、最多 80 字、最多 30 条；不含 `*` 时按前缀匹配（`/admin` 命中 `/admin`、`/admin/x`、`/admin?tab=1`，不命中 `/administrator`）；含 `*` 时按通配符整串匹配。
 
-### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1]`
+### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1][&share=<只读分享令牌>]`
 
-返回：`site`、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/newUv/returningUv）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签；`newUv` / `returningUv` 为新访客与回访访客（当前周期出现 ≥2 天或上一周期也出现过算回访）；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）。`public: true` 的站点无需登录，其余需 `Authorization: Bearer <会话 token>`。
+返回：`site`（含 `goal`、`labels`）、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/props/newUv/returningUv，设置目标时还有 `goal`）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`props` 为事件属性汇总；`newUv` / `returningUv` 为新访客与回访访客（当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions }`，`rate` 为百分比；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）。`public: true` 的站点无需登录；私有站点需 `Authorization: Bearer <会话 token>`，或该站点的只读分享令牌（查询参数 `share=` 或请求头 `X-Share-Token`，无效或过期返回 401）。
 
 ### `GET /api/captcha`
 
@@ -103,15 +107,19 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 | action | 参数 | 说明 |
 | --- | --- | --- |
 | `sites.list` | — | 站点列表 |
-| `sites.create` | `id, name, domains, public?, exclude?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 为忽略路径 |
-| `sites.update` | `id, name?, domains?, public?, tz?, exclude?` | 修改站点 |
-| `sites.delete` | `id` | 删除站点并清理其明细、小时缓存与日聚合 |
+| `sites.create` | `id, name, domains, public?, exclude?, goal?, labels?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 忽略路径；`goal` 转化目标（事件名或 `/路径`）；`labels` 页面别名（对象或 `路径 = 名称` 文本行） |
+| `sites.update` | `id, name?, domains?, public?, tz?, exclude?, goal?, labels?` | 修改站点；传空串 / 空对象可清除目标或别名 |
+| `sites.delete` | `id` | 删除站点并清理其明细、小时缓存、日聚合与分享令牌 |
+| `shares.list` | `site` | 列出该站点的分享令牌（含过期状态） |
+| `shares.create` | `site, days?` | 生成分享令牌；`days` 取 0（永久）/ 7 / 30 / 90 / 365，默认 30 |
+| `shares.delete` | `site, token` | 撤销该站点的一条分享令牌 |
 | `debug` | — | 返回本次请求的头部名称与 IP/地区相关头部（用于核对平台头） |
 
 ## 存储模型
 
 ```
-meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, createdAt, updatedAt }
+meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, goal, labels, createdAt, updatedAt }
+meta/share/<token>.json                 只读分享令牌 { token, site, days, expiresAt, createdAt }
 meta/auth.json                          管理员账号：用户名、scrypt 盐与哈希、自动生成的访客哈希盐
 ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
 hour/<site>/<YYYY-MM-DD>/<HH>.json      过去小时的聚合缓存（当天结算后清理）
@@ -124,6 +132,9 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 - **时区**：按站点 `tz`（默认 `Asia/Shanghai`）切分自然日与小时；事件时间以服务器接收时间为准。
 - **最近访问**：读取时从当天原始明细取最新 15 条页面浏览（不额外存储，结算后随明细一并清理）。
 - **新老访客**：按范围内各日聚合的访客哈希集合推导，回访 = 当前周期出现 ≥2 天或上一周期也出现过；单日超过 5000 访客时为近似值。
+- **转化目标**：按合并后的页面 / 事件计数计算，转化率 = 转化次数 ÷ 访问次数；事件目标统计事件次数，页面目标统计该路径浏览量。
+- **事件属性**：原始事件的 `a` 按「事件名 · 键=值」汇总进聚合 `props`（最多 40 项），看板返回前 20 项。
+- **分享令牌**：`st_` + 24 位十六进制随机串，只授予单个站点的看板与 `/api/stats` 只读读取权限；过期或撤销后立即失效；删除站点时自动清理。
 
 ## 从零部署（控制台操作）
 
@@ -161,7 +172,8 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 ```
 
 - 放到 `</head>` 或 `</body>` 前；`defer` 异步加载，不阻塞首屏。
-- 自定义事件：`guanchao.track("复制代码")`（事件名 ≤ 40 字）。
+- 自定义事件：`guanchao.track("复制代码")`（事件名 ≤ 40 字）；可传第二个参数附带属性：`guanchao.track("复制代码", { lang: "zh", plan: "pro" })`（最多 5 个键，键 ≤ 20 字、值 ≤ 40 字，仅字符串 / 数字 / 布尔值）。
+- 转化目标、页面别名在站点表单里填写；私有看板的分享链接在右上角图标里生成与撤销，不需要改接入代码。
 - 自动事件：点击站外链接记为 `外链 · 域名`；点击常见文件类型（pdf、zip、docx 等）或带 `download` 属性的链接记为 `下载 · 文件名`；不记录完整目标地址。单个链接加 `data-no-track` 可跳过，script 标签加 `data-clicks="off"` 可关闭外链与下载自动记录。
 - 单页应用：脚本自动监听 `history.pushState / replaceState / popstate`，路由变化补发浏览量。
 - 可选属性：`data-host="https://chao.imotao.com"` 覆盖上报地址；`data-dnt="off"` 不遵守 Do Not Track。
@@ -171,7 +183,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 ## 隐私口径
 
-采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名（含自动记录的外链域名 / 下载文件名，不存完整目标地址）。
+采集：页面路径（去跟踪参数）、来源域名（站内跳转记为直接访问）、推广渠道（链接里的 utm_source / utm_medium / utm_campaign 拼成的归类标签）、由 UA 推导的设备类型 / 浏览器 / 操作系统、服务器时间、国家或地区（平台头或时区推断，仅存国家/地区码）、自定义事件名与事件属性（含自动记录的外链域名 / 下载文件名，不存完整目标地址；属性值由站长通过 `track` 主动传入，最多 5 个键值）。
 
 不采集：Cookie、localStorage、原始 IP（仅参与当日哈希后即丢弃）、鼠标轨迹、录屏、跨站标识。
 
@@ -184,3 +196,5 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 推广渠道依赖链接中携带 `utm_*` 参数；升级前已结算的历史日聚合没有 `campaigns` 字段，读取时按空值兼容，不会报错。
 - 最近访问依赖当天原始明细：当天结算前才有数据，跨天会清空；新老访客依赖访客哈希集合，超过去重上限（5000/天）时为近似值。
 - 外链与下载自动事件计入「自定义事件」维度，事件名上限 40 字，过长会被截断。
+- 转化目标基于日聚合的页面（Top 80）与事件（Top 40）计数，极长尾的目标可能显示为 0；事件属性只聚合 Top 40 个「事件名 · 键=值」并在看板显示 Top 20；升级前已结算的旧日聚合没有 `props`，读取时按空值兼容。
+- 分享令牌以明文存在自己的 Blob 存储里，链接等同于该站点的只读密码；泄露后在分享弹窗里撤销即可，撤销立即生效。

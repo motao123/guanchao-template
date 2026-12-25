@@ -18,6 +18,7 @@
     siteDays: 7,
     siteId: "",
     siteReadOnly: false,
+    shareToken: "",
     lastStats: null,
     timer: null,
     viewSeq: 0,
@@ -500,6 +501,7 @@
     if (route.name === "site") {
       const d = parseInt(route.params.get("days") || "7", 10);
       state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
+      state.shareToken = String(route.params.get("share") || "").trim();
       await openSite(route.id);
       return;
     }
@@ -527,8 +529,8 @@
 
   /* ================= 看板：打开与刷新 ================= */
 
-  function statsUrl(id, days, fresh) {
-    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${fresh ? "&fresh=1" : ""}`;
+  function statsUrl(id, days, fresh, share) {
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
   }
 
   async function openSite(id) {
@@ -537,6 +539,7 @@
     $("#view").innerHTML = dashboardSkeleton();
     window.scrollTo(0, 0);
     const seq = ++state.viewSeq;
+    const share = state.shareToken || "";
     let data = null;
     let readOnly = false;
 
@@ -556,12 +559,15 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays, true));
-        readOnly = !state.token;
+        data = await api(statsUrl(id, state.siteDays, true, share));
+        readOnly = true;
       }
     } catch (err) {
       if (seq !== state.viewSeq) return;
-      if (err.status === 401) { showLogin("这个站点需要登录后查看。"); return; }
+      if (err.status === 401) {
+        showLogin(share ? "分享链接无效或已过期，请登录后查看。" : "这个站点需要登录后查看。");
+        return;
+      }
       if (err.status === 404) { renderNotFound(id); return; }
       renderErrorView(err.message, () => openSite(id));
       return;
@@ -589,7 +595,10 @@
     state.refreshing = true;
     try {
       const manual = !!(opts && opts.manual);
-      const data = await api(statsUrl(id, state.siteDays, manual), readOnly ? {} : { token: state.token });
+      const data = await api(
+        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : ""),
+        readOnly ? {} : { token: state.token }
+      );
       if (state.route.name === "site" && state.route.id === id && data.days === state.siteDays) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;
@@ -801,12 +810,14 @@
     const returningUv = r.returningUv != null ? r.returningUv : 0;
     const depth = r.sessions ? r.pv / r.sessions : 0;
     const recent = Array.isArray(data.recent) ? data.recent : [];
+    const labels = s && s.labels && typeof s.labels === "object" ? s.labels : {};
     let pageTabs = [];
     let sourceTabs = [];
 
+    const sharedView = readOnly && state.shareToken;
     const banner = readOnly
       ? `<div class="readonly-banner">
-          <span><i></i>公开看板 · 只读查看</span>
+          <span><i></i>${sharedView ? "分享看板 · 只读查看" : "公开看板 · 只读查看"}</span>
           <a class="btn btn-sm btn-soft" href="${state.token ? "#/" : "#/sites"}">${state.token ? "返回控制台" : "登录进入控制台"}</a>
         </div>`
       : "";
@@ -851,9 +862,9 @@
         </div>`;
 
       pageTabs = [
-        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问" },
-        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据" },
-        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据" },
+        { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: (k) => labels[k] || k },
+        { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: (k) => labels[k] || k },
+        { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: (k) => labels[k] || k },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
@@ -867,7 +878,7 @@
             <div><h2 class="card-title" id="pagesTitle">${pageTabs[0].title}</h2><p class="card-sub" id="pagesSub">${pageTabs[0].sub}</p></div>
             ${miniTabsHtml("页面维度", pageTabs)}
           </div>
-          <div class="card-body" id="pagesBody">${rankList(pageTabs[0].list, { total: pageTabs[0].total, limit: 8, empty: pageTabs[0].empty })}</div>
+          <div class="card-body" id="pagesBody">${rankList(pageTabs[0].list, { total: pageTabs[0].total, limit: 8, empty: pageTabs[0].empty, nameFn: pageTabs[0].nameFn })}</div>
         </div>`;
       const refsCard = `<div class="card" id="sourcesCard">
           <div class="card-head">
@@ -893,14 +904,23 @@
         const evTotal = r.events.reduce((a, b) => a + b[1], 0);
         row4.push(card("自定义事件", "由 guanchao.track 记录", `<div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
       }
+      if (r.props && r.props.length) {
+        const propTotal = r.props.reduce((a, b) => a + b[1], 0);
+        row4.push(card("事件属性", "事件名 · 属性", `<div class="card-body">${rankList(r.props, { total: propTotal, limit: 6, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
+      }
       const row4Cls = row4.length === 4 ? "grid-4" : row4.length === 2 ? "grid-2" : "grid-3";
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
       const pctOf = (n) => (totalUv ? Math.round((n / totalUv) * 100) : 0);
-      const insight = `<div class="card insight-card" aria-label="访客结构">
+      const goal = r.goal || null;
+      const goalItem = goal
+        ? `<div class="insight-item"><small>目标转化</small><b>${fmt(goal.conversions)}</b><span title="${esc(goal.name)}">${esc(goal.name)} · 转化率 ${(goal.rate || 0).toFixed(1)}%${goal.prevConversions ? ` · 上期 ${fmt(goal.prevConversions)}` : ""}</span></div>`
+        : "";
+      const insight = `<div class="card insight-card${goal ? " cols-4" : ""}" aria-label="访客结构">
           <div class="insight-item"><small>新访客</small><b>${fmt(newUv)}</b><span>占访客 ${pctOf(newUv)}%</span></div>
           <div class="insight-item"><small>回访访客</small><b>${fmt(returningUv)}</b><span>${days === 1 ? "昨天也来过" : "多日到访或上期来过"} · ${pctOf(returningUv)}%</span></div>
           <div class="insight-item"><small>访问深度</small><b>${depth ? depth.toFixed(1) : "0"}<i>页/次</i></b><span>浏览量 ÷ 访问次数</span></div>
+          ${goalItem}
         </div>`;
       const recentRows = recent.map((v) => {
         const dt = new Date(v.t);
@@ -936,7 +956,7 @@
           </div>
         </div>
         <div class="dash-controls">
-          ${s.public ? `<button class="icon-btn bordered" id="shareBtn" type="button" title="复制看板链接" aria-label="复制看板链接">${icon("link")}</button>` : ""}
+          ${s.public ? `<button class="icon-btn bordered" id="shareBtn" data-share-mode="copy" type="button" title="复制看板链接" aria-label="复制看板链接">${icon("link")}</button>` : state.token && !readOnly ? `<button class="icon-btn bordered" id="shareBtn" data-share-mode="manage" type="button" title="分享与只读 API" aria-label="分享与只读 API">${icon("link")}</button>` : ""}
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
             ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
@@ -950,7 +970,8 @@
       b.addEventListener("click", () => {
         const d = Number(b.getAttribute("data-days"));
         if (d === state.siteDays) return;
-        location.hash = `#/site/${encodeURIComponent(s.id)}?days=${d}`;
+        const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}`;
+        location.hash = `#/site/${encodeURIComponent(s.id)}?${q}`;
       });
     });
     const rb = $("#refreshBtn");
@@ -966,6 +987,7 @@
     const sb = $("#shareBtn");
     if (sb) {
       sb.addEventListener("click", async () => {
+        if (sb.getAttribute("data-share-mode") === "manage") { openShareModal(s); return; }
         const link = `${location.origin}${location.pathname}#/site/${encodeURIComponent(s.id)}?days=${days}`;
         const ok = await copyText(link);
         toast(ok ? "看板链接已复制" : "复制失败，请手动复制地址栏链接");
@@ -979,7 +1001,7 @@
       const sub = $("#pagesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#pagesBody");
-      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn });
+      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn });
     });
     bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
       const t = sourceTabs.find((x) => x.key === key);
@@ -1470,6 +1492,7 @@
 
   function openSiteForm(site) {
     const editing = !!site;
+    const labelsText = Object.entries(site && site.labels && typeof site.labels === "object" ? site.labels : {}).map(([k, v]) => `${k} = ${v}`).join("\n");
     openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
         <label class="field"><span class="field-label">站点名称</span>
           <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
@@ -1485,6 +1508,14 @@
         <label class="field"><span class="field-label">忽略路径（可选）</span>
           <textarea id="sfExclude" placeholder="/admin&#10;/preview/*" spellcheck="false">${esc((site && site.exclude ? site.exclude : []).join("\n"))}</textarea>
           <span class="field-hint">每行一条，也可以用逗号分隔；<span class="ic">/admin</span> 会忽略 /admin 及其下的页面，支持 <span class="ic">*</span> 通配符。命中的访问不会记入统计。</span>
+        </label>
+        <label class="field"><span class="field-label">转化目标（可选）</span>
+          <input id="sfGoal" type="text" maxlength="40" placeholder="例如：复制代码 或 /signup" value="${esc(site && site.goal ? site.goal : "")}" spellcheck="false">
+          <span class="field-hint">填事件名（<span class="ic">guanchao.track</span> 记录的名称）或以 <span class="ic">/</span> 开头的页面路径；看板会显示转化次数与转化率（转化次数 ÷ 访问次数）。</span>
+        </label>
+        <label class="field"><span class="field-label">页面别名（可选）</span>
+          <textarea id="sfLabels" placeholder="/pricing = 价格方案&#10;/download = 下载页" spellcheck="false">${esc(labelsText)}</textarea>
+          <span class="field-hint">每行一条，写成 <span class="ic">路径 = 名称</span>；看板的页面排行会用别名代替原始路径。</span>
         </label>
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
@@ -1506,6 +1537,8 @@
       const id = editing ? site.id : $("#sfId").value.trim().toLowerCase();
       const domains = $("#sfDomains").value.trim();
       const exclude = $("#sfExclude").value.trim();
+      const goal = $("#sfGoal").value.trim();
+      const labels = $("#sfLabels").value.trim();
       const isPublic = $("#sfPublic").checked;
       if (!name) return fail("请填写站点名称。");
       if (!editing && !/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(id)) return fail("站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。");
@@ -1515,7 +1548,7 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -1527,6 +1560,107 @@
         fail(err.message || "保存失败，请稍后再试。");
       }
     });
+  }
+
+  /* ================= 分享链接 / 只读 API ================= */
+
+  function shareLinkFor(siteId, token) {
+    return `${location.origin}${location.pathname}#/site/${encodeURIComponent(siteId)}?days=7&share=${encodeURIComponent(token)}`;
+  }
+
+  function shareExpiryText(sh) {
+    if (sh.expired) return "已过期";
+    if (!sh.expiresAt) return "永久有效";
+    const d = new Date(sh.expiresAt);
+    return `有效期至 ${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+
+  function shareRowsHtml(site, shares) {
+    if (!shares.length) return `<div class="empty-mini">还没有分享链接。生成一条后，把链接发给对方即可只读查看看板。</div>`;
+    return shares.map((sh) => `<div class="share-row${sh.expired ? " is-expired" : ""}">
+        <div class="share-row-main">
+          <span class="share-link" title="${esc(shareLinkFor(site.id, sh.token))}">${esc(shareLinkFor(site.id, sh.token))}</span>
+          <span class="share-meta">${shareExpiryText(sh)} · ${sh.days ? `创建时选 ${sh.days} 天` : "创建时选永久"}</span>
+        </div>
+        <div class="share-row-actions">
+          <button class="btn btn-ghost btn-sm" type="button" data-copy="${esc(shareLinkFor(site.id, sh.token))}">复制链接</button>
+          <button class="btn btn-ghost btn-sm danger-text" type="button" data-share-revoke="${esc(sh.token)}">撤销</button>
+        </div>
+      </div>`).join("");
+  }
+
+  function renderShareBox(site, shares, error) {
+    const body = $("#shareBox");
+    if (!body) return;
+    const apiExample = `${location.origin}/api/stats?site=${site.id}&days=7&share=<令牌>`;
+    body.innerHTML = `<div class="share-box">
+        <div class="share-create">
+          <label class="field"><span class="field-label">新分享链接有效期</span>
+            <select id="shareDays" class="share-select">
+              <option value="7">7 天</option>
+              <option value="30" selected>30 天</option>
+              <option value="90">90 天</option>
+              <option value="0">永久</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" id="shareCreate" type="button">生成分享链接</button>
+        </div>
+        <p class="share-error form-error" id="shareError"${error ? "" : " hidden"}>${esc(error || "")}</p>
+        <div class="share-list" id="shareList">${shareRowsHtml(site, shares)}</div>
+        <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>，或带请求头 <span class="ic">X-Share-Token</span>。</p>
+      </div>`;
+    const errEl = $("#shareError");
+    const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
+    const createBtn = $("#shareCreate");
+    if (createBtn) {
+      createBtn.addEventListener("click", async () => {
+        const days = Number($("#shareDays").value);
+        createBtn.disabled = true;
+        createBtn.textContent = "生成中…";
+        try {
+          const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.create", site: site.id, days } });
+          const data = await loadShares(site.id);
+          renderShareBox(site, data.shareList);
+          const ok = await copyText(shareLinkFor(site.id, res.share.token));
+          toast(ok ? "分享链接已生成并复制" : "分享链接已生成");
+        } catch (err) {
+          createBtn.disabled = false;
+          createBtn.textContent = "生成分享链接";
+          fail(err.message || "生成失败，请稍后再试");
+        }
+      });
+    }
+    $$("[data-share-revoke]", body).forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tk = btn.getAttribute("data-share-revoke");
+        btn.disabled = true;
+        try {
+          await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.delete", site: site.id, token: tk } });
+          const data = await loadShares(site.id);
+          renderShareBox(site, data.shareList);
+          toast("分享链接已撤销");
+        } catch (err) {
+          btn.disabled = false;
+          fail(err.message || "撤销失败，请稍后再试");
+        }
+      });
+    });
+  }
+
+  async function loadShares(siteId) {
+    const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.list", site: siteId } });
+    return { shareList: Array.isArray(res.shares) ? res.shares : [] };
+  }
+
+  async function openShareModal(site) {
+    openModal("分享与只读 API", `<div id="shareBox"><div class="empty-mini">读取分享链接中…</div></div>`);
+    try {
+      const data = await loadShares(site.id);
+      renderShareBox(site, data.shareList);
+    } catch (err) {
+      const box = $("#shareBox");
+      if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "读取分享链接失败，请稍后再试。")}</p>`;
+    }
   }
 
   /* ================= 接入指南 ================= */
@@ -1557,12 +1691,12 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本未压缩约 4.5 KB（gzip 后约 1.9 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本未压缩约 5.3 KB（gzip 后约 2.2 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
             <p>外链点击与常见文件下载（pdf、zip、docx 等）会由脚本自动记为事件，例如 <span class="ic">外链 · github.com</span>、<span class="ic">下载 · report.pdf</span>，不需要额外代码；给 script 标签加 <span class="ic">data-clicks="off"</span> 可关闭，给单个链接加 <span class="ic">data-no-track</span> 可跳过。</p>
-            <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内：</p>
+            <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内；还可以传第二个参数附上最多 5 个属性，例如 <span class="ic">guanchao.track(&quot;复制代码&quot;, { lang: &quot;zh&quot; })</span>：</p>
             <div class="code-block">
               <pre>${esc(eventSnip)}</pre>
               <button class="code-copy" type="button" data-copy="${esc(eventSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
@@ -1584,7 +1718,7 @@
               <li>${icon("check")}<span>设备类型、浏览器、操作系统（按浏览器标识判断）</span></li>
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
-              <li>${icon("check")}<span>自定义事件名（含自动记录的外链点击、文件下载）</span></li>
+              <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
             </ul>
           </div>
           <div class="card">
@@ -1602,6 +1736,8 @@
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
+              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名与忽略路径</span></li>
+              <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
         </aside>
@@ -1734,6 +1870,7 @@
     const rows = [];
     rows.push(["观潮流量报表"]);
     rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
+    if (r.goal) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
     rows.push([]);
     rows.push(["日期", "浏览量", "访客数", "访问次数"]);
     for (const d of data.series || []) rows.push([d.d, d.pv, d.uv, d.sessions]);
@@ -1745,9 +1882,10 @@
       for (const [k, v] of list) rows.push([nameFn ? nameFn(k) : k, v]);
       rows.push([]);
     };
-    block("热门页面", "pages");
-    block("入口页面", "entries");
-    block("退出页面", "exits");
+    const labelOf = (k) => (s.labels && s.labels[k] ? s.labels[k] + "（" + k + "）" : k);
+    block("热门页面", "pages", labelOf);
+    block("入口页面", "entries", labelOf);
+    block("退出页面", "exits", labelOf);
     block("来源", "refs", prettySource);
     block("推广渠道", "campaigns");
     block("设备", "devices", (k) => DEVICE_NAMES[k] || k);
@@ -1755,6 +1893,7 @@
     block("操作系统", "os", (k) => OS_NAMES[k] || k);
     block("地区", "countries", countryName);
     block("自定义事件", "events");
+    block("事件属性", "props");
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
     try {
       const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });

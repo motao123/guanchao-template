@@ -153,6 +153,8 @@ export function publicSite(site) {
     tz: site.tz || DEFAULT_TZ,
     public: !!site.public,
     exclude: site.exclude || [],
+    goal: site.goal || "",
+    labels: site.labels && typeof site.labels === "object" ? site.labels : {},
     createdAt: site.createdAt || 0,
     updatedAt: site.updatedAt || 0,
   };
@@ -191,6 +193,41 @@ export function isExcluded(site, path) {
   const p = String(path || "/");
   for (const pattern of list) if (excludeRe(pattern).test(p)) return true;
   return false;
+}
+
+/** 轻量转化目标：事件名（如「复制代码」）或以 / 开头的页面路径；留空表示未设置 */
+export function parseGoal(input) {
+  const s = String(input == null ? "" : input).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!s) return "";
+  if (s[0] === "/") return normPath(s, 160) || "";
+  return s.slice(0, 40);
+}
+
+/** 页面别名：接受对象或「路径 = 名称」文本行；最多 30 条，名称 ≤ 40 字 */
+export function parseLabels(input) {
+  const out = {};
+  const add = (rawKey, rawVal) => {
+    let k = String(rawKey == null ? "" : rawKey).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    const v = String(rawVal == null ? "" : rawVal).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 40);
+    if (!k || !v) return;
+    if (k[0] !== "/") k = "/" + k;
+    if (k.length > 160) return;
+    const n = Object.keys(out).length;
+    if (n >= 30 && !(k in out)) return;
+    out[k] = v;
+  };
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    for (const [k, v] of Object.entries(input)) add(k, v);
+  } else {
+    for (const line of String(input == null ? "" : input).split(/[\n\r;；]+/)) {
+      const raw = line.trim();
+      if (!raw) continue;
+      const i = raw.indexOf("=");
+      if (i < 0) continue;
+      add(raw.slice(0, i), raw.slice(i + 1));
+    }
+  }
+  return out;
 }
 
 /* ---------- 请求来源、IP、UA ---------- */

@@ -17,6 +17,7 @@ const MAP_LIMITS = {
   os: 20,
   countries: 80,
   events: 40,
+  props: 40,
   campaigns: 40,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
@@ -43,6 +44,7 @@ export function emptyAgg(siteId, date, scope, hour) {
     os: {},
     countries: {},
     events: {},
+    props: {},
     campaigns: {},
   };
   if (scope === "hour") agg.hour = hour;
@@ -102,7 +104,19 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
 
   for (const ev of list) {
     if (ev.k === "e") {
-      if (ev.e) inc(agg.events, ev.e);
+      if (ev.e) {
+        inc(agg.events, ev.e);
+        if (ev.a && typeof ev.a === "object") {
+          let pn = 0;
+          for (const pk in ev.a) {
+            if (pn >= 5) break;
+            const pv = ev.a[pk];
+            if (pv == null || typeof pv === "object") continue;
+            inc(agg.props, `${ev.e} · ${pk}=${String(pv).slice(0, 40)}`.slice(0, 80));
+            pn += 1;
+          }
+        }
+      }
       continue;
     }
     agg.pv += 1;
@@ -443,6 +457,7 @@ function rangeShape(agg) {
     os: pairs(agg.os, 12),
     countries: pairs(agg.countries, 20),
     events: pairs(agg.events, 20),
+    props: pairs(agg.props, 20),
   };
 }
 
@@ -528,6 +543,23 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const returningUv = Math.min(returning, rangeOut.uv);
   rangeOut.returningUv = returningUv;
   rangeOut.newUv = Math.max(0, rangeOut.uv - returningUv);
+
+  // 轻量目标：事件名或页面路径的转化次数与转化率（转化次数 ÷ 访问次数）
+  const goal = site.goal || "";
+  if (goal) {
+    const countGoal = (agg) => {
+      if (!agg) return 0;
+      if (goal[0] === "/") return (agg.pages && agg.pages[goal]) || 0;
+      return (agg.events && agg.events[goal]) || 0;
+    };
+    const conversions = countGoal(range);
+    rangeOut.goal = {
+      name: goal,
+      conversions,
+      rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
+      prevConversions: countGoal(prevAgg),
+    };
+  }
 
   const value = {
     today,

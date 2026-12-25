@@ -66,6 +66,23 @@ function throttled(ip, now) {
   return b.n > 120;
 }
 
+/** 事件属性：最多 5 个键值，键 ≤ 20 字、值 ≤ 40 字，只接受简单类型 */
+function cleanProps(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const out = {};
+  let n = 0;
+  for (const [rawKey, rawVal] of Object.entries(input)) {
+    if (n >= 5) break;
+    const key = String(rawKey).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 20);
+    if (!key || rawVal == null || typeof rawVal === "object") continue;
+    const val = String(rawVal).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 40);
+    if (!val) continue;
+    out[key] = val;
+    n += 1;
+  }
+  return n ? out : null;
+}
+
 function rand4() {
   return Math.random().toString(36).slice(2, 6).padEnd(4, "0");
 }
@@ -135,7 +152,11 @@ export async function onRequestPost({ request, env }) {
       h: hour,
       v: visitorHashWithSalt(salt, siteId, date, ip, ua),
     };
-    if (name) ev.e = name;
+    if (name) {
+      ev.e = name;
+      const props = cleanProps(body.a);
+      if (props) ev.a = props;
+    }
     if (country) ev.c = country;
     if (kind === "p" && campaign) ev.u = campaign;
 
