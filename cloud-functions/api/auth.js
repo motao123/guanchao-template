@@ -15,11 +15,10 @@ import {
 
 /* 观潮 · 管理员账号与登录：POST /api/auth
    action:
-     status           读取是否已初始化、是否需要部署口令
-     setup            首次初始化管理员账号（部署口令 + 账号 + 密码 + 验证码）
+     status           读取是否已初始化管理员账号
+     setup            首次初始化管理员账号（账号 + 密码 + 验证码）
      login            账号 + 密码 + 验证码 登录，返回会话 token
-     change-password  修改密码（需已登录，返回新 token）
-     reset            用部署口令重设密码（需环境变量 ADMIN_TOKEN） */
+     change-password  修改密码（需已登录，返回新 token） */
 
 /* 同一实例内限制尝试频率：每 IP 每分钟最多 30 次，挡住脚本爆破 */
 const attempts = new Map();
@@ -55,21 +54,17 @@ export async function onRequestPost({ request, env }) {
   const db = getDb();
   const now = Date.now();
   const ip = clientIp(request);
-  const master = env && env.ADMIN_TOKEN;
 
   try {
     if (action === "status") {
       const auth = await readAuth(db, { refresh: true });
-      return json({ ok: true, initialized: !!auth, needSetupToken: !!master });
+      return json({ ok: true, initialized: !!auth });
     }
 
     if (action === "setup") {
       const existing = await readAuth(db, { refresh: true });
       if (existing) return bad("管理员账号已经设置过了，请直接登录。", 409);
       if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
-      if (master && !sameSecret(String(body.setupToken || ""), master)) {
-        return bad("部署口令不正确。", 401);
-      }
       const username = normalizeUsername(body.username);
       if (!username) return bad("账号需为 2–24 位中文、字母、数字或下划线。");
       if (!validPassword(body.password)) return bad("密码长度需为 6–64 位。");
@@ -125,25 +120,6 @@ export async function onRequestPost({ request, env }) {
       }
       if (!validPassword(body.newPassword)) return bad("新密码长度需为 6–64 位。");
       const { salt, hash } = hashPassword(body.newPassword);
-      const next = { ...auth, passSalt: salt, passHash: hash, updatedAt: now };
-      await db.setJSON(AUTH_KEY, next);
-      dropAuthCache();
-      const token = makeSessionToken(next, env, now);
-      return json({ ok: true, token, username: next.username });
-    }
-
-    if (action === "reset") {
-      if (!master) return bad("没有配置部署口令，无法在线重设密码；请在 README 里查看重置方法。");
-      if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
-      const auth = await readAuth(db, { refresh: true });
-      if (!auth) return bad("管理员账号还没有设置，请先完成初始化。", 409);
-      if (!sameSecret(String(body.setupToken || ""), master)) return bad("部署口令不正确。", 401);
-      const secret = baseSecret(env, auth);
-      if (!checkCaptcha(secret, body.captchaId, body.captchaAnswer, now)) {
-        return bad("验证码不正确或已过期，请重新获取。");
-      }
-      if (!validPassword(body.password)) return bad("新密码长度需为 6–64 位。");
-      const { salt, hash } = hashPassword(body.password);
       const next = { ...auth, passSalt: salt, passHash: hash, updatedAt: now };
       await db.setJSON(AUTH_KEY, next);
       dropAuthCache();

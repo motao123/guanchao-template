@@ -13,7 +13,6 @@
     user: localStorage.getItem("gc_user") || "",
     authMode: "login",
     captchaId: "",
-    needSetupToken: false,
     sites: null,
     route: { name: "overview" },
     siteDays: 7,
@@ -313,7 +312,7 @@
 
   function focusFirstAuth() {
     setTimeout(() => {
-      const inp = $("#authUser") || $("#authDeploy") || $("#authPass") || $("#authCaptcha");
+      const inp = $("#authUser") || $("#authPass") || $("#authCaptcha");
       if (inp) inp.focus();
     }, 40);
   }
@@ -330,21 +329,10 @@
         <label class="field" for="authUser"><span class="field-label">账号</span><input id="authUser" name="username" type="text" placeholder="2–24 位中文、字母、数字或下划线" autocomplete="username" spellcheck="false"></label>
         <label class="field" for="authPass"><span class="field-label">密码</span><input id="authPass" name="password" type="password" placeholder="至少 6 位" autocomplete="new-password"></label>
         <label class="field" for="authPass2"><span class="field-label">确认密码</span><input id="authPass2" type="password" placeholder="再输入一次密码" autocomplete="new-password"></label>
-        ${state.needSetupToken ? `<label class="field" for="authDeploy"><span class="field-label">部署口令</span><input id="authDeploy" type="password" placeholder="部署时设置的管理口令（ADMIN_TOKEN）" autocomplete="off"><span class="field-hint">Makers 环境变量里配置过 ADMIN_TOKEN，填写它确认是你本人部署。</span></label>` : ""}
         ${authCaptchaField()}
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>创建账号并进入</span></button>
         <p class="login-tip">账号、密码和访客哈希盐都保存在这个站点自己的数据里，不用配置任何环境变量。</p>`;
-    } else if (mode === "reset") {
-      html = `<h2>重设管理员密码</h2>
-        <p class="login-sub">用部署口令（ADMIN_TOKEN）重设密码。</p>
-        <label class="field" for="authDeploy"><span class="field-label">部署口令</span><input id="authDeploy" type="password" placeholder="部署时设置的管理口令" autocomplete="off"></label>
-        <label class="field" for="authPass"><span class="field-label">新密码</span><input id="authPass" type="password" placeholder="至少 6 位" autocomplete="new-password"></label>
-        <label class="field" for="authPass2"><span class="field-label">确认新密码</span><input id="authPass2" type="password" placeholder="再输入一次新密码" autocomplete="new-password"></label>
-        ${authCaptchaField()}
-        <p id="loginError" class="form-error" role="alert" hidden></p>
-        <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>重设密码并登录</span></button>
-        <p class="login-tip"><a href="#" class="login-link" id="toLoginLink">返回登录</a></p>`;
     } else {
       html = `<h2>进入控制台</h2>
         <p class="login-sub">输入账号、密码和验证码。</p>
@@ -353,15 +341,12 @@
         ${authCaptchaField()}
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
-        <p class="login-tip">登录状态保存在这台设备的浏览器里，7 天内免登录。<a href="#" class="login-link" id="toResetLink">忘记密码？</a></p>`;
+        <p class="login-tip">登录状态保存在这台设备的浏览器里，7 天内免登录。</p>
+        <p class="login-tip">忘记密码？在 Makers 控制台删除 Blob 存储里的 <span class="ic">meta/auth.json</span>，刷新页面后重新设置。</p>`;
     }
     box.innerHTML = html;
     const img = $("#authCaptchaImg");
     if (img) img.addEventListener("click", loadCaptcha);
-    const toReset = $("#toResetLink");
-    if (toReset) toReset.addEventListener("click", (ev) => { ev.preventDefault(); renderAuthForm("reset"); focusFirstAuth(); });
-    const toLogin = $("#toLoginLink");
-    if (toLogin) toLogin.addEventListener("click", (ev) => { ev.preventDefault(); renderAuthForm("login"); focusFirstAuth(); });
     loadCaptcha();
   }
 
@@ -379,7 +364,6 @@
       st = null;
     }
     if (st && st.ok) {
-      state.needSetupToken = !!st.needSetupToken;
       renderAuthForm(st.initialized ? "login" : "setup");
     } else {
       renderAuthForm("login");
@@ -392,7 +376,7 @@
     const btn = $("#loginBtn");
     if (!btn) return;
     btn.disabled = loading;
-    const label = state.authMode === "setup" ? "创建账号并进入" : state.authMode === "reset" ? "重设密码并登录" : "进入控制台";
+    const label = state.authMode === "setup" ? "创建账号并进入" : "进入控制台";
     btn.innerHTML = loading ? `<span>正在验证…</span>` : `<span>${label}</span>`;
   }
   function showShell() {
@@ -439,20 +423,14 @@
     const user = val("#authUser");
     const pass = raw("#authPass");
     const pass2 = raw("#authPass2");
-    const deploy = raw("#authDeploy");
     const captcha = val("#authCaptcha");
     const captchaId = state.captchaId;
 
-    if (mode !== "reset" && !user) { fail(mode === "setup" ? "请设置登录账号。" : "请输入账号。", "#authUser"); return; }
+    if (!user) { fail(mode === "setup" ? "请设置登录账号。" : "请输入账号。", "#authUser"); return; }
     if (mode === "setup") {
       if (!/^[A-Za-z0-9_\u4e00-\u9fa5]{2,24}$/.test(user)) { fail("账号需为 2–24 位中文、字母、数字或下划线。", "#authUser"); return; }
       if (pass.length < 6) { fail("密码至少 6 位。", "#authPass"); return; }
       if (pass !== pass2) { fail("两次输入的密码不一致。", "#authPass2"); return; }
-      if (state.needSetupToken && !deploy) { fail("请填写部署口令（部署时设置的管理口令）。", "#authDeploy"); return; }
-    } else if (mode === "reset") {
-      if (!deploy) { fail("请填写部署口令。", "#authDeploy"); return; }
-      if (pass.length < 6) { fail("新密码至少 6 位。", "#authPass"); return; }
-      if (pass !== pass2) { fail("两次输入的新密码不一致。", "#authPass2"); return; }
     } else {
       if (!pass) { fail("请输入密码。", "#authPass"); return; }
     }
@@ -461,10 +439,7 @@
 
     setLoginLoading(true);
     try {
-      let payload;
-      if (mode === "setup") payload = { action: "setup", username: user, password: pass, setupToken: deploy, captchaId, captchaAnswer: captcha };
-      else if (mode === "reset") payload = { action: "reset", setupToken: deploy, password: pass, captchaId, captchaAnswer: captcha };
-      else payload = { action: "login", username: user, password: pass, captchaId, captchaAnswer: captcha };
+      const payload = { action: mode === "setup" ? "setup" : "login", username: user, password: pass, captchaId, captchaAnswer: captcha };
       const res = await api("/api/auth", { method: "POST", body: payload });
       saveSession(res.token, res.username || user);
       state.sites = null;
@@ -1530,7 +1505,7 @@
         <div class="guide-steps">
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">1</span><h3>登录账号</h3></div>
-            <p>当前账号：<span class="ic">${esc(user)}</span><span id="deployNote"></span></p>
+            <p>当前账号：<span class="ic">${esc(user)}</span></p>
             <p class="muted" style="font-size:12.5px">登录有效期为 7 天；修改密码后，其他设备上的登录状态会立即失效。</p>
           </div>
           <div class="card guide-step">
@@ -1552,8 +1527,8 @@
             <h4>${icon("shield")}安全提示</h4>
             <ul>
               <li>${icon("check")}<span>密码只保存为加盐哈希，任何页面和接口都读不回原文</span></li>
-              <li>${icon("check")}<span>部署口令（ADMIN_TOKEN）只用于初始化与重设密码，日常用账号登录</span></li>
-              <li>${icon("check")}<span>忘记密码：在登录页点「忘记密码？」，用部署口令重设</span></li>
+              <li>${icon("check")}<span>登录状态 7 天有效，修改密码后其他设备立即失效</span></li>
+              <li>${icon("check")}<span>忘记密码：在 Makers 控制台删除 Blob 中的 meta/auth.json 后重新设置</span></li>
             </ul>
           </div>
           <div class="card">
@@ -1563,16 +1538,6 @@
           </div>
         </aside>
       </div>`;
-
-    fetch("/api/auth", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "status" }) })
-      .then((r) => r.json())
-      .then((st) => {
-        const el = $("#deployNote");
-        if (!el || !st || !st.ok) return;
-        state.needSetupToken = !!st.needSetupToken;
-        el.textContent = st.needSetupToken ? " · 已配置部署口令（忘记密码时可用它重设）" : " · 未配置部署口令（忘记密码只能按 README 重置）";
-      })
-      .catch(() => {});
 
     let pwdCaptchaId = "";
     const capBtn = $("#pwdCaptchaImg");

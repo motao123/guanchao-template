@@ -2,7 +2,7 @@ import { getDb, getSite, json, adminDenied, publicSite, SITE_RE } from "./_core.
 import { buildStats, RANGE_DAYS_MAX } from "./_agg.js";
 
 /* 观潮 · 看板数据：GET /api/stats?site=<id>&days=1|7|30
-   公开站点（public:true）不校验口令；其余站点需在 Authorization: Bearer <管理口令> 里带上口令 */
+   公开站点（public:true）不登录也能看；其余站点需在 Authorization: Bearer <会话 token> 里带上登录后的 token */
 
 export async function onRequestGet({ request, env }) {
   try {

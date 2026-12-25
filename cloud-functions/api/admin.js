@@ -13,7 +13,7 @@ import {
 } from "./_core.js";
 import { dropLiveCache } from "./_agg.js";
 
-/* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <ADMIN_TOKEN>
+/* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
    action: sites.list / sites.create / sites.update / sites.delete / debug */
 
 async function cleanupPrefix(db, prefix) {

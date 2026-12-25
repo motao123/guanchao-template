@@ -418,10 +418,6 @@ export async function adminDenied(request, env, bodyToken) {
   if (!token) token = String(bodyToken || request.headers.get("x-admin-token") || "");
   if (!token) return "请先登录。";
 
-  // 部署口令（环境变量 ADMIN_TOKEN）：兼容旧用法与脚本调用
-  const master = env && env.ADMIN_TOKEN;
-  if (master && sameSecret(token, master)) return null;
-
   // 会话 token：账号登录后签发，改密码后旧 token 自动失效
   const db = getDb();
   const auth = await readAuth(db);
@@ -432,6 +428,6 @@ export async function adminDenied(request, env, bodyToken) {
   }
   if (payload) return null;
 
-  if (!auth && !master) return "还没有设置管理员账号，请先在页面上完成初始化。";
+  if (!auth) return "还没有设置管理员账号，请先在页面上完成初始化。";
   return "登录已过期，请重新登录。";
 }
