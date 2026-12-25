@@ -242,6 +242,51 @@ const statsCache = new Map();
 const LIVE_CACHE_MS = 12 * 1000;
 const STATS_CACHE_MS = 12 * 1000;
 
+/* 数据保留：清理超过 retention 天的日聚合、原始明细与小时缓存。
+   同一实例内每小时最多扫一次；站点未设置 retention 时不做任何事。 */
+const purgeAt = new Map();
+const PURGE_THROTTLE_MS = 60 * 60 * 1000;
+
+export function dropPurgeCache(siteId) {
+  if (!siteId) purgeAt.clear();
+  else purgeAt.delete(siteId);
+}
+
+export async function purgeExpired(db, site, now = Date.now(), { force = false } = {}) {
+  const days = Number(site && site.retention) || 0;
+  if (!days || !site.id) return 0;
+  const last = purgeAt.get(site.id) || 0;
+  if (!force && now - last < PURGE_THROTTLE_MS) return 0;
+  if (purgeAt.size > 500) purgeAt.clear();
+  purgeAt.set(site.id, now);
+  const tz = site.tz || DEFAULT_TZ;
+  const today = dateKeyInTz(now, tz);
+  const cutoff = shiftDate(today, -(days - 1));
+  let removed = 0;
+  const prefixes = [`agg/${site.id}/`, `ev/${site.id}/`, `hour/${site.id}/`];
+  for (const prefix of prefixes) {
+    let keys = [];
+    try { keys = await listJsonKeys(db, prefix); } catch (err) { keys = []; }
+    const expired = [];
+    for (const k of keys) {
+      let d = "";
+      if (prefix.startsWith("agg/")) d = k.slice(prefix.length, prefix.length + 10);
+      else d = k.slice(prefix.length, prefix.length + 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < cutoff) expired.push(k);
+    }
+    if (expired.length) {
+      await deleteKeys(db, expired);
+      removed += expired.length;
+    }
+  }
+  if (removed) {
+    for (const cache of [hourCache, dayCache, liveCache, statsCache]) {
+      for (const k of Array.from(cache.keys())) if (k.startsWith(site.id + "|")) cache.delete(k);
+    }
+  }
+  return removed;
+}
+
 export function dropLiveCache(siteId) {
   for (const k of Array.from(liveCache.keys())) {
     if (!siteId || k.startsWith(siteId + "|")) liveCache.delete(k);
@@ -463,6 +508,7 @@ function rangeShape(agg) {
 
 /** 读取近 N 天（含今天）的完整统计与上一周期概览 */
 export async function buildStats(db, site, days, now = Date.now(), { fresh = false } = {}) {
+  if (Number(site.retention) > 0) await purgeExpired(db, site, now).catch(() => 0);
   const sk = `${site.id}|${days}`;
   if (!fresh) {
     const hit = statsCache.get(sk);

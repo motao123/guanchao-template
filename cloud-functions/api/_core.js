@@ -155,6 +155,8 @@ export function publicSite(site) {
     exclude: site.exclude || [],
     goal: site.goal || "",
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
+    retention: Number(site.retention) || 0,
+    cors: Array.isArray(site.cors) ? site.cors : [],
     createdAt: site.createdAt || 0,
     updatedAt: site.updatedAt || 0,
   };
@@ -228,6 +230,54 @@ export function parseLabels(input) {
     }
   }
   return out;
+}
+
+/** 数据保留天数：0 表示永久保留；其余只接受 30–3650 天，非法值按 0 处理 */
+export function parseRetention(input) {
+  const n = Number(input);
+  if (!Number.isFinite(n)) return 0;
+  const d = Math.trunc(n);
+  if (d === 0) return 0;
+  if (d < 30 || d > 3650) return 0;
+  return d;
+}
+
+/** 规范化跨域来源（scheme://host[:port]），非法返回空串；* 表示允许所有来源 */
+export function normalizeOrigin(raw) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  if (s === "*") return "*";
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    if (u.username || u.password) return "";
+    return (u.protocol + "//" + u.host).toLowerCase();
+  } catch (err) {
+    return "";
+  }
+}
+
+/** 只读 API 跨域白名单：数组或按行 / 逗号分隔的文本，最多 10 条 */
+export function parseCors(input) {
+  const arr = Array.isArray(input) ? input : String(input == null ? "" : input).split(/[\n\r,，;；]+/);
+  const out = [];
+  for (const raw of arr) {
+    const o = normalizeOrigin(raw);
+    if (!o || out.includes(o)) continue;
+    out.push(o);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/** 请求 Origin 是否在站点的跨域白名单内；允许时返回响应要带的 Origin 值 */
+export function corsAllowed(site, origin) {
+  const o = normalizeOrigin(origin);
+  if (!o) return "";
+  const list = site && Array.isArray(site.cors) ? site.cors : [];
+  if (!list.length) return "";
+  if (list.includes("*") || list.includes(o)) return o;
+  return "";
 }
 
 /* ---------- 请求来源、IP、UA ---------- */

@@ -21,7 +21,10 @@
 - **看板**：浏览量、访客、访问次数、跳出率、平均停留；访问趋势（浏览量 / 访客双线）、今日 24 小时分布、设备分布环形图；访客结构（新访客 / 回访访客 / 访问深度 / 目标转化）、最近访问明细；页面（热门 / 入口 / 退出，退出页显示退出率）、来源（来源域名 / 推广渠道 utm）、浏览器、操作系统、地区、自定义事件、事件属性；支持导出 CSV。
 - **转化目标**：站点设置里填一个事件名或页面路径（以 `/` 开头），看板显示转化次数、转化率（转化次数 ÷ 访问次数）与上期转化数。
 - **页面别名**：站点设置里按 `路径 = 名称` 配置别名（最多 30 条），看板页面排行与 CSV 中显示可读名称。
-- **分享链接 / 只读 API**：私有站点可在看板右上角生成带有效期的分享链接（7 / 30 / 90 天或永久），只授予该站点的只读看板与 `/api/stats` 读取权限；可随时撤销，删除站点时自动清理。
+- **分享链接 / 只读 API**：私有站点可在看板右上角生成带备注、带有效期的分享链接（7 / 30 / 90 / 365 天或永久），支持查看最近使用时间、随时修改有效期与撤销；只授予该站点的只读看板与 `/api/stats` 读取权限，删除站点时自动清理。
+- **周报与异常提醒**：看板可打开「近 7 天周报」（对比前 7 天，支持复制文字）；看板自动检查昨日无访问、流量骤增 / 骤降、今日疑似采集中断与目标转化率下滑，并以提醒条展示（仅界面提示，不发送外部通知）。
+- **数据保留**：站点可设永久或 90 / 180 / 365 / 730 / 1825 天保留期，过期日聚合、明细与小时缓存会在读取看板或保存设置时自动清理。
+- **只读 API 跨域与限流**：站点可配置跨域来源白名单（最多 10 条，支持 `*`），`/api/stats` 支持 OPTIONS 预检；同一实例每 IP 每分钟最多 240 次统计读取。
 - **周期**：今日 / 近 7 天 / 近 30 天 / 近 90 天；与上一周期对比；每 30 秒自动刷新，可手动刷新（`fresh=1` 绕过实例内 12 秒实时缓存）。
 - **实时**：最近 5 分钟浏览量与访客数；今日最近 15 次页面访问明细（时间、页面、来源、设备、地区，不显示访客 IP）。
 - **事件**：自定义事件 `guanchao.track(name, props?)`，可附带最多 5 个简单属性（键 ≤ 20 字、值 ≤ 40 字）；外链点击与常见文件下载由脚本自动记为 `外链 · 域名`、`下载 · 文件名`（可在 script 上关掉）。
@@ -37,7 +40,8 @@ tests/                  自动化测试（node:test + 内存 Blob）：聚合、
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
 app.js                  前端逻辑与手写 SVG 图表
 style.css               样式（浅色 + 深色主题变量）
-t.js                    统计脚本（约 5.3 KB 未压缩、gzip 后约 2.2 KB，无依赖）
+t.js                    统计脚本（terser 压缩后约 3.0 KB、gzip 后约 1.6 KB，无依赖）
+t.src.js                统计脚本源码（约 5.3 KB；改完运行 npm run build:script 重新生成 t.js）
 manifest.json / robots.txt / favicon.ico
 brand/                  品牌资产：mark.svg、mark-maskable.svg、icon-192/512、icon-maskable-512、
                         apple-touch-icon、favicon.ico、logo.svg、og-cover.png
@@ -59,7 +63,8 @@ cloud-functions/api/
 
 ```bash
 npm install   # 仅首次，安装 @edgeone/pages-blob；测试使用内存 Blob，不访问线上数据
-npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口、目标/属性/分享令牌
+npm test      # node --test：聚合、账号鉴权、站点管理、采集与统计接口、目标/属性/分享令牌/保留/CORS
+npm run build:script   # 修改 t.src.js 后，用 terser 重新生成压缩后的 t.js
 ```
 
 ## 接口
@@ -81,7 +86,11 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 
 ### `GET /api/stats?site=<id>&days=1|7|30|90[&fresh=1][&share=<只读分享令牌>]`
 
-返回：`site`（含 `goal`、`labels`）、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/props/newUv/returningUv，设置目标时还有 `goal`）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`props` 为事件属性汇总；`newUv` / `returningUv` 为新访客与回访访客（当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions }`，`rate` 为百分比；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）。`public: true` 的站点无需登录；私有站点需 `Authorization: Bearer <会话 token>`，或该站点的只读分享令牌（查询参数 `share=` 或请求头 `X-Share-Token`，无效或过期返回 401）。
+返回：`site`（含 `goal`、`labels`、`retention`、`cors`）、`days`、`today`、`series[]`、`range`（pv/uv/sessions/bounces/dur/hours/pages/entries/exits/refs/campaigns/devices/browsers/os/countries/events/props/newUv/returningUv，设置目标时还有 `goal`）、`prev`、`realtime`、`recent[]`、`generatedAt`。`entries` / `exits` 为入口 / 退出页面，`campaigns` 为推广渠道标签，`props` 为事件属性汇总；`newUv` / `returningUv` 为新访客与回访访客（当前周期出现 ≥2 天或上一周期也出现过算回访）；`goal = { name, conversions, rate, prevConversions }`，`rate` 为百分比；`recent` 为今日最近最多 15 条页面访问 `{ t, p, r, d, b, o, c }`（不含访客哈希与 IP）。
+
+鉴权：`public: true` 的站点无需登录；私有站点需 `Authorization: Bearer <会话 token>`，或该站点的只读分享令牌（查询参数 `share=` 或请求头 `X-Share-Token`，无效或过期返回 401）。
+
+跨域与限流：站点 `cors` 白名单内的 `Origin` 请求会返回 `Access-Control-Allow-Origin` 与 `Vary: Origin`；`OPTIONS /api/stats?site=<id>` 对白名单来源返回 204 及允许的方法 / 请求头（`Authorization, X-Share-Token, Content-Type`），其余来源 403。同一实例内每个 IP 每分钟最多 240 次统计读取（超出返回 429）。
 
 ### `GET /api/captcha`
 
@@ -107,19 +116,20 @@ npm test      # node --test：聚合、账号鉴权、站点管理、采集与�
 | action | 参数 | 说明 |
 | --- | --- | --- |
 | `sites.list` | — | 站点列表 |
-| `sites.create` | `id, name, domains, public?, exclude?, goal?, labels?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 忽略路径；`goal` 转化目标（事件名或 `/路径`）；`labels` 页面别名（对象或 `路径 = 名称` 文本行） |
-| `sites.update` | `id, name?, domains?, public?, tz?, exclude?, goal?, labels?` | 修改站点；传空串 / 空对象可清除目标或别名 |
+| `sites.create` | `id, name, domains, public?, exclude?, goal?, labels?, retention?, cors?` | 新建站点；`id` 为 2–24 位小写字母/数字/短横线；`exclude` 忽略路径；`goal` 转化目标（事件名或 `/路径`）；`labels` 页面别名（对象或 `路径 = 名称` 文本行）；`retention` 数据保留天数（0 永久，或 30–3650）；`cors` 跨域来源白名单（数组或按行 / 逗号分隔，最多 10 条） |
+| `sites.update` | `id, name?, domains?, public?, tz?, exclude?, goal?, labels?, retention?, cors?` | 修改站点；传空串 / 空对象可清除目标或别名；`retention` / `cors` 传新值覆盖（设为 30 天以上时立即清理过期数据） |
 | `sites.delete` | `id` | 删除站点并清理其明细、小时缓存、日聚合与分享令牌 |
 | `shares.list` | `site` | 列出该站点的分享令牌（含过期状态） |
-| `shares.create` | `site, days?` | 生成分享令牌；`days` 取 0（永久）/ 7 / 30 / 90 / 365，默认 30 |
+| `shares.create` | `site, days?, label?` | 生成分享令牌；`days` 取 0（永久）/ 7 / 30 / 90 / 365，默认 30；`label` 为备注（≤ 40 字） |
+| `shares.update` | `site, token, days` | 修改分享令牌的有效期（从当前时间重新计算） |
 | `shares.delete` | `site, token` | 撤销该站点的一条分享令牌 |
 | `debug` | — | 返回本次请求的头部名称与 IP/地区相关头部（用于核对平台头） |
 
 ## 存储模型
 
 ```
-meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, goal, labels, createdAt, updatedAt }
-meta/share/<token>.json                 只读分享令牌 { token, site, days, expiresAt, createdAt }
+meta/site/<id>.json                     站点配置 { id, name, domains, tz, public, exclude, goal, labels, retention, cors, createdAt, updatedAt }
+meta/share/<token>.json                 只读分享令牌 { token, site, days, label, expiresAt, lastUsedAt, createdAt }
 meta/auth.json                          管理员账号：用户名、scrypt 盐与哈希、自动生成的访客哈希盐
 ev/<site>/<YYYY-MM-DD>/<HH>/<key>.json  事件明细（当天保留，结算后清理）
 hour/<site>/<YYYY-MM-DD>/<HH>.json      过去小时的聚合缓存（当天结算后清理）
@@ -134,7 +144,8 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 - **新老访客**：按范围内各日聚合的访客哈希集合推导，回访 = 当前周期出现 ≥2 天或上一周期也出现过；单日超过 5000 访客时为近似值。
 - **转化目标**：按合并后的页面 / 事件计数计算，转化率 = 转化次数 ÷ 访问次数；事件目标统计事件次数，页面目标统计该路径浏览量。
 - **事件属性**：原始事件的 `a` 按「事件名 · 键=值」汇总进聚合 `props`（最多 40 项），看板返回前 20 项。
-- **分享令牌**：`st_` + 24 位十六进制随机串，只授予单个站点的看板与 `/api/stats` 只读读取权限；过期或撤销后立即失效；删除站点时自动清理。
+- **分享令牌**：`st_` + 24 位十六进制随机串，只授予单个站点的看板与 `/api/stats` 只读读取权限；可带备注、修改有效期；每次成功使用按 5 分钟节流更新 `lastUsedAt`（用于列表展示最近使用时间）；过期或撤销后立即失效；删除站点时自动清理。
+- **数据保留**：`retention` 为 0 表示永久保留；设置 N 天后，早于「今天往前 N-1 天」的 `agg/`、`ev/`、`hour/` 键在下次读取统计（同实例每小时最多扫描一次）或保存站点设置时删除。
 
 ## 从零部署（控制台操作）
 
@@ -198,3 +209,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 - 外链与下载自动事件计入「自定义事件」维度，事件名上限 40 字，过长会被截断。
 - 转化目标基于日聚合的页面（Top 80）与事件（Top 40）计数，极长尾的目标可能显示为 0；事件属性只聚合 Top 40 个「事件名 · 键=值」并在看板显示 Top 20；升级前已结算的旧日聚合没有 `props`，读取时按空值兼容。
 - 分享令牌以明文存在自己的 Blob 存储里，链接等同于该站点的只读密码；泄露后在分享弹窗里撤销即可，撤销立即生效。
+- 数据保留清理靠读取看板或保存设置触发，没有独立定时任务：长期无人访问的站点，过期数据会等到下一次读取或保存设置时才清理。
+- 周报与异常提醒是界面侧规则计算（对比昨日 / 近 7 日、目标转化率），不发送外部通知；样本较小时不触发，避免误报。
+- CORS 白名单与统计读取限流按实例生效；`*` 会允许任意网页跨域读取公开数据或已授权的分享令牌数据，请谨慎配置。
+- 多管理员 / 成员权限未提供：仍是单管理员账号 + 只读分享令牌。

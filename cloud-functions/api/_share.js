@@ -20,26 +20,34 @@ export function cleanShareDays(v) {
   return SHARE_DAYS.includes(n) ? n : 30;
 }
 
+export function cleanShareLabel(v) {
+  return String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 40);
+}
+
 export function publicShare(rec, now = Date.now()) {
   return {
     token: rec.token,
     site: rec.site,
     days: rec.days || 0,
+    label: rec.label || "",
     createdAt: rec.createdAt || 0,
     expiresAt: rec.expiresAt || 0,
+    lastUsedAt: rec.lastUsedAt || 0,
     expired: !!(rec.expiresAt && now > rec.expiresAt),
   };
 }
 
-export async function createShare(db, siteId, days, now = Date.now()) {
+export async function createShare(db, siteId, days, now = Date.now(), label = "") {
   const token = newShareToken();
   const d = cleanShareDays(days);
   const rec = {
     token,
     site: siteId,
     days: d,
+    label: cleanShareLabel(label),
     createdAt: now,
     expiresAt: d ? now + d * 86400000 : 0,
+    lastUsedAt: 0,
   };
   await db.setJSON(shareKey(token), rec);
   return rec;
@@ -56,11 +64,32 @@ export async function getShare(db, token) {
 export function shareValid(rec, siteId, now = Date.now()) {
   if (!rec || rec.site !== siteId) return false;
   if (rec.expiresAt && now > rec.expiresAt) return false;
+  // 兼容升级前的令牌记录（没有 days/label 字段）
   return true;
 }
 
+/** 校验令牌；通过时按 5 分钟节流记录最近使用时间（用于分享列表展示） */
 export async function verifyShare(db, siteId, token, now = Date.now()) {
-  return shareValid(await getShare(db, token), siteId, now);
+  const rec = await getShare(db, token);
+  if (!shareValid(rec, siteId, now)) return false;
+  if (now - (rec.lastUsedAt || 0) > 5 * 60 * 1000) {
+    await db.setJSON(shareKey(rec.token), { ...rec, lastUsedAt: now }).catch(() => null);
+  }
+  return true;
+}
+
+export async function updateShareDays(db, siteId, token, days, now = Date.now()) {
+  const rec = await getShare(db, token);
+  if (!rec || rec.site !== siteId) return null;
+  const d = cleanShareDays(days);
+  const next = {
+    ...rec,
+    days: d,
+    expiresAt: d ? now + d * 86400000 : 0,
+    updatedAt: now,
+  };
+  await db.setJSON(shareKey(rec.token), next);
+  return publicShare(next, now);
 }
 
 export async function listShares(db, siteId, now = Date.now()) {

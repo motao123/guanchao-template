@@ -12,7 +12,8 @@ const { onRequestPost: authPost } = await import("../cloud-functions/api/auth.js
 const { onRequestGet: captchaGet } = await import("../cloud-functions/api/captcha.js");
 const { onRequestPost: adminPost, onRequestGet: adminGet } = await import("../cloud-functions/api/admin.js");
 const { onRequestPost: collectPost, onRequestGet: collectGet } = await import("../cloud-functions/api/collect.js");
-const { onRequestGet: statsGet } = await import("../cloud-functions/api/stats.js");
+const { onRequestGet: statsGet, onRequestOptions: statsOptions } = await import("../cloud-functions/api/stats.js");
+const { dateKeyInTz, shiftDate } = await import("../cloud-functions/api/_core.js");
 const { dropLiveCache } = await import("../cloud-functions/api/_agg.js");
 const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt } = await import("../cloud-functions/api/_auth.js");
 
@@ -459,4 +460,128 @@ test("只读分享令牌：创建、分享查询、API 头、过期、越权、�
   // 清理 feature-site 供后续用例
   r = await callAdmin({ action: "sites.delete", id: "feature-site", token });
   assert.equal(r.status, 200);
+});
+
+
+test("数据保留、只读 API 跨域（CORS）与分享令牌备注/改期/最近使用", async () => {
+  dropLiveCache();
+  // 1) 站点配置：保留 30 天 + CORS 白名单
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "ret-site",
+    name: "保留与跨域测试",
+    domains: "ret.test",
+    public: true,
+    retention: 30,
+    cors: "https://app.example.com\nhttp://localhost:3000\nftp://bad",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.site.retention, 30);
+  assert.deepEqual(r.data.site.cors, ["https://app.example.com", "http://localhost:3000"]);
+
+  // 写入过期与未过期的数据，读取统计时触发清理
+  const tz = "Asia/Shanghai";
+  const today = dateKeyInTz(Date.now(), tz);
+  const oldDate = shiftDate(today, -40);
+  const recent = shiftDate(today, -1);
+  const dump = {
+    v: 1, site: "ret-site", date: recent, scope: "day", final: true,
+    pv: 2, sessions: 1, bounces: 0, dur: 10, visitors: ["x"], visitorsOverflow: 0,
+    hours: new Array(24).fill(0), pages: { "/": 2 }, entries: { "/": 1 }, exits: { "/": 1 },
+    refs: { direct: 2 }, devices: { desktop: 2 }, browsers: { chrome: 2 }, os: { windows: 2 },
+    countries: { CN: 2 }, events: {}, props: {}, campaigns: {},
+  };
+  await db.setJSON(`agg/ret-site/${oldDate}.json`, { ...dump, date: oldDate });
+  await db.setJSON(`ev/ret-site/${oldDate}/10/a.json`, { t: Date.now(), k: "p", p: "/" });
+  await db.setJSON(`hour/ret-site/${oldDate}/10.json`, { ...dump, date: oldDate, scope: "hour", hour: 10 });
+  await db.setJSON(`agg/ret-site/${recent}.json`, dump);
+
+  let res = await statsGet({
+    request: makeRequest("https://chao.test/api/stats?site=ret-site&days=7&fresh=1", { method: "GET", headers: { origin: "https://app.example.com" } }),
+    env,
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), "https://app.example.com");
+  assert.equal(res.headers.get("vary"), "Origin");
+  let data = await res.json();
+  assert.equal(data.site.retention, 30);
+  assert.equal(data.site.cors.length, 2);
+  assert.equal(await db.get(`agg/ret-site/${oldDate}.json`), null);
+  assert.equal(await db.get(`ev/ret-site/${oldDate}/10/a.json`), null);
+  assert.equal(await db.get(`hour/ret-site/${oldDate}/10.json`), null);
+  assert.ok(await db.get(`agg/ret-site/${recent}.json`, { type: "json" }));
+
+  // 不在白名单的 Origin 不带 CORS 头
+  res = await statsGet({
+    request: makeRequest("https://chao.test/api/stats?site=ret-site&days=1", { method: "GET", headers: { origin: "https://evil.test" } }),
+    env,
+  });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), null);
+
+  // OPTIONS 预检：允许的来源 204，其余 403
+  let opt = await statsOptions({
+    request: makeRequest("https://chao.test/api/stats?site=ret-site", {
+      method: "OPTIONS",
+      headers: { origin: "https://app.example.com", "access-control-request-method": "GET", "access-control-request-headers": "x-share-token" },
+    }),
+    env,
+  });
+  assert.equal(opt.status, 204);
+  assert.equal(opt.headers.get("access-control-allow-origin"), "https://app.example.com");
+  assert.match(opt.headers.get("access-control-allow-headers") || "", /X-Share-Token/i);
+  assert.match(opt.headers.get("access-control-allow-methods") || "", /GET/);
+  opt = await statsOptions({
+    request: makeRequest("https://chao.test/api/stats?site=ret-site", { method: "OPTIONS", headers: { origin: "https://evil.test" } }),
+    env,
+  });
+  assert.equal(opt.status, 403);
+  assert.equal(opt.headers.get("access-control-allow-origin"), null);
+
+  // 2) 分享令牌：备注、最近使用时间、改期
+  r = await callAdmin({ action: "sites.create", id: "share-meta", name: "分享元数据测试", domains: "share-meta.test" }, { token });
+  assert.equal(r.status, 200);
+  await collect({ s: "share-meta", k: "p", p: "/home", z: "Asia/Shanghai" }, { origin: "https://share-meta.test", ip: "6.6.6.6" });
+
+  r = await callAdmin({ action: "shares.create", site: "share-meta", days: 30, label: "给同事看数据" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const tk = r.data.share.token;
+  assert.equal(r.data.share.label, "给同事看数据");
+  assert.equal(r.data.share.days, 30);
+  assert.equal(r.data.share.lastUsedAt, 0);
+  assert.ok(r.data.share.expiresAt > Date.now());
+
+  res = await statsGet({
+    request: makeRequest(`https://chao.test/api/stats?site=share-meta&days=1&fresh=1&share=${tk}`, { method: "GET", ip: "6.6.6.8" }),
+    env,
+  });
+  assert.equal(res.status, 200);
+
+  r = await callAdmin({ action: "shares.list", site: "share-meta" }, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.shares.length, 1);
+  assert.equal(r.data.shares[0].label, "给同事看数据");
+  assert.ok(r.data.shares[0].lastUsedAt > 0, "lastUsedAt should be recorded on first use");
+
+  r = await callAdmin({ action: "shares.update", site: "share-meta", token: tk, days: 7 }, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.share.days, 7);
+  assert.equal(r.data.share.label, "给同事看数据");
+  const expectExp = Date.now() + 7 * 86400000;
+  assert.ok(Math.abs(r.data.share.expiresAt - expectExp) < 60000);
+
+  r = await callAdmin({ action: "shares.update", site: "ret-site", token: tk, days: 7 }, { token });
+  assert.equal(r.status, 404);
+  r = await callAdmin({ action: "shares.update", site: "share-meta", token: tk }, { token });
+  assert.equal(r.status, 400);
+
+  res = await statsGet({
+    request: makeRequest(`https://chao.test/api/stats?site=share-meta&days=1&share=${tk}`, { method: "GET", ip: "6.6.6.9" }),
+    env,
+  });
+  assert.equal(res.status, 200);
+
+  // 清理
+  await callAdmin({ action: "sites.delete", id: "share-meta", token });
+  await callAdmin({ action: "sites.delete", id: "ret-site", token });
 });

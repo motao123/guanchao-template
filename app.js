@@ -936,7 +936,11 @@
           <div class="card-body">${recent.length ? `<div class="recent-list">${recentRows}</div>` : `<div class="empty-mini">今天还没有页面访问</div>`}</div>
         </div>`;
 
-      body = `${kpis}${insight}
+      const alerts = computeHealthAlerts(data);
+      const alertHtml = alerts.length
+        ? `<div class="alert-strip" role="status">${alerts.map((a) => `<div class="alert-item ${a.level}">${icon("shield")}<span>${esc(a.text)}</span></div>`).join("")}</div>`
+        : "";
+      body = `${alertHtml}${kpis}${insight}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
         <div class="grid-2">${pagesCard}${refsCard}</div>
         ${recentCard}
@@ -960,6 +964,7 @@
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
             ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${days === d}" data-days="${d}" class="${days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
+          <button class="icon-btn bordered" id="weeklyBtn" type="button" title="近 7 天周报" aria-label="近 7 天周报">${icon("calendar")}</button>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
           <button class="icon-btn bordered" id="exportBtn" type="button" title="导出 CSV" aria-label="导出 CSV">${icon("download")}</button>
         </div>
@@ -984,6 +989,8 @@
     }
     const exb = $("#exportBtn");
     if (exb) exb.addEventListener("click", () => exportSiteCsv(data));
+    const wb = $("#weeklyBtn");
+    if (wb) wb.addEventListener("click", () => openWeeklyReport(s));
     const sb = $("#shareBtn");
     if (sb) {
       sb.addEventListener("click", async () => {
@@ -1493,6 +1500,10 @@
   function openSiteForm(site) {
     const editing = !!site;
     const labelsText = Object.entries(site && site.labels && typeof site.labels === "object" ? site.labels : {}).map(([k, v]) => `${k} = ${v}`).join("\n");
+    const retention = site && Number(site.retention) ? Number(site.retention) : 0;
+    const retentionOpts = [[0, "永久保留"], [90, "90 天"], [180, "180 天"], [365, "365 天"], [730, "730 天"], [1825, "1825 天（5 年）"]];
+    if (retention && !retentionOpts.some(([d]) => d === retention)) retentionOpts.push([retention, retention + " 天"]);
+    const corsText = site && Array.isArray(site.cors) ? site.cors.join("\n") : "";
     openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
         <label class="field"><span class="field-label">站点名称</span>
           <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
@@ -1517,6 +1528,14 @@
           <textarea id="sfLabels" placeholder="/pricing = 价格方案&#10;/download = 下载页" spellcheck="false">${esc(labelsText)}</textarea>
           <span class="field-hint">每行一条，写成 <span class="ic">路径 = 名称</span>；看板的页面排行会用别名代替原始路径。</span>
         </label>
+        <label class="field"><span class="field-label">数据保留</span>
+          <select id="sfRetention" class="guide-select">${retentionOpts.map(([d, t]) => `<option value="${d}"${d === retention ? " selected" : ""}>${t}</option>`).join("")}</select>
+          <span class="field-hint">超过保留期的日聚合、明细与小时缓存会在下次读取看板或保存设置时自动清理；永久保留则不清理。</span>
+        </label>
+        <label class="field"><span class="field-label">只读 API 跨域来源（可选）</span>
+          <textarea id="sfCors" placeholder="https://app.example.com&#10;http://localhost:3000" spellcheck="false">${esc(corsText)}</textarea>
+          <span class="field-hint">每行一个来源（scheme + host，最多 10 条），只有白名单里的 Origin 才会收到跨域响应头；填 <span class="ic">*</span> 允许所有来源，请谨慎使用。</span>
+        </label>
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
         </label>
@@ -1539,6 +1558,8 @@
       const exclude = $("#sfExclude").value.trim();
       const goal = $("#sfGoal").value.trim();
       const labels = $("#sfLabels").value.trim();
+      const retentionVal = Number($("#sfRetention").value) || 0;
+      const cors = $("#sfCors").value.trim();
       const isPublic = $("#sfPublic").checked;
       if (!name) return fail("请填写站点名称。");
       if (!editing && !/^[a-z0-9][a-z0-9-]{0,22}[a-z0-9]$/.test(id)) return fail("站点编号需为 2–24 位小写字母、数字或短横线，且首尾不能是短横线。");
@@ -1548,7 +1569,7 @@
       btn.disabled = true;
       btn.textContent = "保存中…";
       try {
-        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels };
+        const body = { action: editing ? "sites.update" : "sites.create", id, name, domains, public: isPublic, exclude, goal, labels, retention: retentionVal, cors };
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
@@ -1577,12 +1598,17 @@
 
   function shareRowsHtml(site, shares) {
     if (!shares.length) return `<div class="empty-mini">还没有分享链接。生成一条后，把链接发给对方即可只读查看看板。</div>`;
+    const opts = [[7, "7 天"], [30, "30 天"], [90, "90 天"], [365, "365 天"], [0, "永久"]];
     return shares.map((sh) => `<div class="share-row${sh.expired ? " is-expired" : ""}">
         <div class="share-row-main">
+          ${sh.label ? `<b class="share-label">${esc(sh.label)}</b>` : ""}
           <span class="share-link" title="${esc(shareLinkFor(site.id, sh.token))}">${esc(shareLinkFor(site.id, sh.token))}</span>
-          <span class="share-meta">${shareExpiryText(sh)} · ${sh.days ? `创建时选 ${sh.days} 天` : "创建时选永久"}</span>
+          <span class="share-meta">${shareExpiryText(sh)} · ${shareUsedText(sh.lastUsedAt)}</span>
         </div>
         <div class="share-row-actions">
+          <select class="share-days" data-share-days="${esc(sh.token)}" title="修改有效期" aria-label="修改有效期">
+            ${opts.map(([d, t]) => `<option value="${d}"${Number(sh.days) === d ? " selected" : ""}>${t}</option>`).join("")}
+          </select>
           <button class="btn btn-ghost btn-sm" type="button" data-copy="${esc(shareLinkFor(site.id, sh.token))}">复制链接</button>
           <button class="btn btn-ghost btn-sm danger-text" type="button" data-share-revoke="${esc(sh.token)}">撤销</button>
         </div>
@@ -1595,11 +1621,15 @@
     const apiExample = `${location.origin}/api/stats?site=${site.id}&days=7&share=<令牌>`;
     body.innerHTML = `<div class="share-box">
         <div class="share-create">
-          <label class="field"><span class="field-label">新分享链接有效期</span>
+          <label class="field"><span class="field-label">备注（可选）</span>
+            <input id="shareLabel" type="text" maxlength="40" placeholder="例如：给同事看数据" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="field"><span class="field-label">有效期</span>
             <select id="shareDays" class="share-select">
               <option value="7">7 天</option>
               <option value="30" selected>30 天</option>
               <option value="90">90 天</option>
+              <option value="365">365 天</option>
               <option value="0">永久</option>
             </select>
           </label>
@@ -1607,7 +1637,7 @@
         </div>
         <p class="share-error form-error" id="shareError"${error ? "" : " hidden"}>${esc(error || "")}</p>
         <div class="share-list" id="shareList">${shareRowsHtml(site, shares)}</div>
-        <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>，或带请求头 <span class="ic">X-Share-Token</span>。</p>
+        <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>；或带请求头 <span class="ic">X-Share-Token</span>；站点设置可配置跨域来源白名单（CORS）。</p>
       </div>`;
     const errEl = $("#shareError");
     const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
@@ -1615,10 +1645,11 @@
     if (createBtn) {
       createBtn.addEventListener("click", async () => {
         const days = Number($("#shareDays").value);
+        const label = ($("#shareLabel") && $("#shareLabel").value.trim()) || "";
         createBtn.disabled = true;
         createBtn.textContent = "生成中…";
         try {
-          const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.create", site: site.id, days } });
+          const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.create", site: site.id, days, label } });
           const data = await loadShares(site.id);
           renderShareBox(site, data.shareList);
           const ok = await copyText(shareLinkFor(site.id, res.share.token));
@@ -1630,6 +1661,20 @@
         }
       });
     }
+    $$("[data-share-days]", body).forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        sel.disabled = true;
+        try {
+          await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.update", site: site.id, token: sel.getAttribute("data-share-days"), days: Number(sel.value) } });
+          const data = await loadShares(site.id);
+          renderShareBox(site, data.shareList);
+          toast("有效期已更新");
+        } catch (err) {
+          sel.disabled = false;
+          fail(err.message || "修改有效期失败，请稍后再试");
+        }
+      });
+    });
     $$("[data-share-revoke]", body).forEach((btn) => {
       btn.addEventListener("click", async () => {
         const tk = btn.getAttribute("data-share-revoke");
@@ -1663,6 +1708,136 @@
     }
   }
 
+  /* ================= 周报与健康提醒 ================= */
+
+  function plainDur(sec) {
+    const n = Math.max(0, Math.round(Number(sec) || 0));
+    if (n < 60) return n + " 秒";
+    const m = Math.floor(n / 60);
+    const r = n % 60;
+    if (m < 60) return m + " 分" + (r ? " " + r + " 秒" : "");
+    const h = Math.floor(m / 60);
+    const mm = m % 60;
+    return h + " 小时" + (mm ? " " + mm + " 分" : "");
+  }
+
+  function pctText(cur, prev) {
+    if (!prev) return cur ? "上期无数据" : "";
+    const diff = ((cur - prev) / prev) * 100;
+    if (Math.abs(diff) < 0.05) return "与上期持平";
+    return `较上期 ${diff > 0 ? "+" : ""}${diff.toFixed(1)}%`;
+  }
+
+  function shareUsedText(ts) {
+    if (!ts) return "尚未使用";
+    const d = new Date(ts);
+    return `最近使用 ${d.getMonth() + 1}-${d.getDate()} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  }
+
+  function computeHealthAlerts(data) {
+    const out = [];
+    if (typeof isDemoRole === "function" && isDemoRole()) return out;
+    const days = Number(data && data.days) || 0;
+    const series = Array.isArray(data && data.series) ? data.series : [];
+    const r = (data && data.range) || {};
+    const prev = (data && data.prev) || {};
+    if (days >= 2 && series.length >= 2) {
+      const y = series[series.length - 2];
+      const prior = series.slice(0, -2).slice(-7).map((x) => Number(x.pv) || 0);
+      const avg = prior.length ? prior.reduce((a, b) => a + b, 0) / prior.length : 0;
+      const yPv = Number(y.pv) || 0;
+      if (avg >= 3 && yPv === 0) {
+        out.push({ level: "bad", text: `昨日（${y.d}）没有访问记录，采集可能中断` });
+      } else if (avg >= 10 && yPv >= avg * 3) {
+        out.push({ level: "warn", text: `昨日浏览量 ${fmt(yPv)}，约为前 ${prior.length} 日均值的 ${(yPv / avg).toFixed(1)} 倍，流量明显上升` });
+      } else if (avg >= 10 && yPv <= avg * 0.3) {
+        out.push({ level: "bad", text: `昨日浏览量 ${fmt(yPv)}，较前 ${prior.length} 日均值下降 ${Math.round((1 - yPv / avg) * 100)}%` });
+      }
+    } else if (days === 1) {
+      const hour = new Date().getHours();
+      if ((r.pv || 0) === 0 && (prev.pv || 0) > 0 && hour >= 10) {
+        out.push({ level: "warn", text: `今日还没有访问记录（昨日 ${fmt(prev.pv)} 次浏览），采集可能中断` });
+      }
+    }
+    if (r.goal && days === 1 && (prev.sessions || 0) >= 20) {
+      const prevRate = ((r.goal.prevConversions || 0) / prev.sessions) * 100;
+      const curRate = r.goal.rate || 0;
+      if (prevRate >= 10 && curRate <= prevRate * 0.4) {
+        out.push({ level: "warn", text: `目标「${r.goal.name}」转化率 ${curRate.toFixed(1)}%，低于昨日 ${prevRate.toFixed(1)}%` });
+      }
+    }
+    return out.slice(0, 3);
+  }
+
+  function buildWeeklyReport(site, data) {
+    const s = data.site || site || {};
+    const r = data.range || {};
+    const prev = data.prev || {};
+    const labels = s.labels && typeof s.labels === "object" ? s.labels : {};
+    const series = data.series || [];
+    const period = series.length ? `${series[0].d} ~ ${series[series.length - 1].d}` : (data.today || "");
+    const labelOf = (k) => labels[k] || k;
+    const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
+    const prevBounce = prev.sessions ? (prev.bounces / prev.sessions) * 100 : 0;
+    const avgDur = r.sessions ? r.dur / r.sessions : 0;
+    const prevDur = prev.sessions ? (prev.dur || 0) / prev.sessions : 0;
+    const depth = r.sessions ? r.pv / r.sessions : 0;
+    const metrics = [
+      ["浏览量", fmt(r.pv || 0), pctText(r.pv || 0, prev.pv || 0)],
+      ["访客", fmt(r.uv || 0), pctText(r.uv || 0, prev.uv || 0)],
+      ["访问次数", fmt(r.sessions || 0), pctText(r.sessions || 0, prev.sessions || 0)],
+      ["跳出率", bounce.toFixed(1) + "%", prev.sessions ? pctText(bounce, prevBounce) : ""],
+      ["平均停留", plainDur(avgDur), prev.sessions && prevDur > 0 ? pctText(avgDur, prevDur) : ""],
+      ["访客结构", `新 ${fmt(r.newUv || 0)} / 回访 ${fmt(r.returningUv || 0)}`, `访问深度 ${depth.toFixed(1)} 页/次`],
+    ];
+    if (r.goal) {
+      metrics.push(["目标转化 · " + r.goal.name, fmt(r.goal.conversions || 0) + " 次", `转化率 ${(r.goal.rate || 0).toFixed(1)}%${r.goal.prevConversions ? ` · 上期 ${fmt(r.goal.prevConversions)} 次` : ""}`]);
+    }
+    const top = (title, arr, nameFn) => {
+      const list = (arr || []).slice(0, 5);
+      if (!list.length) return { html: "", lines: [] };
+      const rows = list.map(([k, v], i) => `<div class="weekly-row"><span>${i + 1}. ${esc(nameFn ? nameFn(k) : k)}</span><b>${fmt(v)}</b></div>`).join("");
+      const lines = list.map(([k, v], i) => `  ${i + 1}. ${nameFn ? nameFn(k) : k}  ${v}`);
+      return { html: `<div class="weekly-block"><h4>${title}</h4>${rows}</div>`, lines: [title + "：", ...lines] };
+    };
+    const blocks = [
+      top("热门页面", r.pages, labelOf),
+      top("来源", r.refs, prettySource),
+      top("推广渠道", r.campaigns),
+      top("自定义事件", r.events),
+    ].filter((b) => b.html);
+
+    const lines = [`${s.name || s.id || ""} · 近 7 天周报（${period}）`, ""];
+    for (const [k, v, sub] of metrics) lines.push(`${k}：${v}${sub ? `（${sub}）` : ""}`);
+    for (const b of blocks) lines.push("", ...b.lines);
+    const text = lines.join("\n");
+    const html = `<div class="weekly">
+      <p class="weekly-sub">${esc(s.name || s.id || "")} · 统计区间 ${esc(period)}（对比前 7 天）</p>
+      <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
+      ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
+      <div class="modal-actions weekly-actions">
+        <button class="btn btn-soft" type="button" data-close="1">关闭</button>
+        <button class="btn btn-primary" type="button" data-copy="${esc(text)}">复制周报文字</button>
+      </div>
+    </div>`;
+    return { html, text };
+  }
+
+  async function openWeeklyReport(site) {
+    openModal(`${site.name || site.id} · 近 7 天周报`, `<div id="weeklyBox"><div class="empty-mini">生成周报中…</div></div>`);
+    try {
+      const demo = typeof isDemoRole === "function" && isDemoRole();
+      const shareArg = state.siteReadOnly && !state.token ? state.shareToken : "";
+      const opts = state.token && (!state.siteReadOnly || demo) ? { token: state.token } : {};
+      const data = await api(statsUrl(site.id, 7, true, shareArg), opts);
+      const box = $("#weeklyBox");
+      if (box) box.innerHTML = buildWeeklyReport(site, data).html;
+    } catch (err) {
+      const box = $("#weeklyBox");
+      if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "周报生成失败，请稍后再试。")}</p>`;
+    }
+  }
+
   /* ================= 接入指南 ================= */
 
   function renderGuide() {
@@ -1691,7 +1866,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本未压缩约 5.3 KB（gzip 后约 2.2 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 3.0 KB（terser 压缩后，gzip 传输约 1.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>

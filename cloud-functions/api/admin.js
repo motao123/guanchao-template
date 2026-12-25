@@ -9,13 +9,15 @@ import {
   parseExclude,
   parseGoal,
   parseLabels,
+  parseRetention,
+  parseCors,
   publicSite,
   validTz,
   DEFAULT_TZ,
   SITE_RE,
 } from "./_core.js";
-import { dropLiveCache } from "./_agg.js";
-import { listShares, createShare, deleteShare, publicShare, removeSiteShares } from "./_share.js";
+import { dropLiveCache, dropPurgeCache, purgeExpired } from "./_agg.js";
+import { listShares, createShare, updateShareDays, deleteShare, publicShare, removeSiteShares } from "./_share.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
    action: sites.list / sites.create / sites.update / sites.delete / debug */
@@ -89,7 +91,9 @@ export async function onRequestPost({ request, env }) {
       const exclude = parseExclude(body.exclude);
       const goal = parseGoal(body.goal);
       const labels = parseLabels(body.labels);
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, createdAt: now, updatedAt: now };
+      const retention = parseRetention(body.retention);
+      const cors = parseCors(body.cors);
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, labels, retention, cors, createdAt: now, updatedAt: now };
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
       return json({ ok: true, site: publicSite(site) });
@@ -118,7 +122,10 @@ export async function onRequestPost({ request, env }) {
       if (body.exclude !== undefined) next.exclude = parseExclude(body.exclude);
       if (body.goal !== undefined) next.goal = parseGoal(body.goal);
       if (body.labels !== undefined) next.labels = parseLabels(body.labels);
+      if (body.retention !== undefined) next.retention = parseRetention(body.retention);
+      if (body.cors !== undefined) next.cors = parseCors(body.cors);
       await db.setJSON(siteKey(id), next);
+      if (next.retention) await purgeExpired(db, next, now, { force: true }).catch(() => 0);
       dropSiteCache(id);
       dropLiveCache(id);
       return json({ ok: true, site: publicSite(next) });
@@ -132,6 +139,7 @@ export async function onRequestPost({ request, env }) {
       await db.delete(siteKey(id)).catch(() => null);
       dropSiteCache(id);
       dropLiveCache(id);
+      dropPurgeCache(id);
       const removed = {
         events: await cleanupPrefix(db, `ev/${id}/`),
         hours: await cleanupPrefix(db, `hour/${id}/`),
@@ -154,8 +162,19 @@ export async function onRequestPost({ request, env }) {
       if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
       const site = await getSite(db, id, { refresh: true });
       if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
-      const rec = await createShare(db, site.id, body.days, now);
+      const rec = await createShare(db, site.id, body.days, now, body.label);
       return json({ ok: true, share: publicShare(rec, now) });
+    }
+
+    if (action === "shares.update") {
+      const id = String(body.site || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const site = await getSite(db, id, { refresh: true });
+      if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      if (body.days === undefined) return json({ ok: false, error: "请选择新的有效期。" }, 400);
+      const share = await updateShareDays(db, site.id, body.token, body.days, now);
+      if (!share) return json({ ok: false, error: "没有找到这条分享链接。" }, 404);
+      return json({ ok: true, share });
     }
 
     if (action === "shares.delete") {

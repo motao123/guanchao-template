@@ -287,7 +287,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .live-pill b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
 .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 rgba(14, 138, 112, 0.45); animation: pulse 2s infinite; }
 .meta-dot { width: 3px; height: 3px; border-radius: 50%; background: var(--ink-4); }
-.dash-controls { display: flex; align-items: center; gap: 10px; padding-top: 24px; }
+.dash-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding-top: 24px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--surface-3); border: 1px solid var(--line); gap: 2px; }
 .seg button {
   height: 32px; padding: 0 14px; border-radius: 9px; font-size: 13px; font-weight: 500;
@@ -547,6 +547,35 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .share-row.is-expired .share-meta { color: var(--bad); }
 .modal-note .ic { white-space: normal; word-break: break-all; }
 .danger-text { color: var(--bad) !important; }
+
+/* ============ 健康提醒 / 周报 / 分享增强 ============ */
+.alert-strip { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.alert-item { display: flex; align-items: flex-start; gap: 9px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
+.alert-item svg { width: 16px; height: 16px; flex: none; margin-top: 2px; }
+.alert-item.warn { border-color: rgba(200, 130, 20, 0.35); background: rgba(200, 130, 20, 0.08); color: #8a5a0b; }
+.alert-item.bad { border-color: rgba(180, 50, 40, 0.3); background: rgba(180, 50, 40, 0.07); color: var(--bad); }
+:root[data-theme="dark"] .alert-item.warn { color: #f0c070; }
+
+.weekly { display: flex; flex-direction: column; gap: 14px; }
+.weekly-sub { font-size: 12.5px; color: var(--ink-3); }
+.weekly-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.weekly-metric { min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2); }
+.weekly-metric small { display: block; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.weekly-metric b { display: block; margin-top: 3px; font-size: 18px; font-weight: 680; color: var(--ink); font-variant-numeric: tabular-nums; }
+.weekly-metric span { display: block; margin-top: 2px; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.weekly-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; }
+.weekly-block h4 { font-size: 12.5px; font-weight: 650; color: var(--ink); margin-bottom: 5px; }
+.weekly-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12.5px; color: var(--ink-2); border-top: 1px solid var(--line-2); }
+.weekly-row:first-of-type { border-top: 0; }
+.weekly-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.weekly-row b { flex: none; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.weekly-actions { margin-top: 2px; }
+.share-label { display: block; font-size: 12.5px; font-weight: 650; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-days { height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); padding: 0 6px; font-size: 12px; color: var(--ink-2); }
+@media (max-width: 640px) {
+  .weekly-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .weekly-grid { grid-template-columns: 1fr; }
+}
 
 /* ============ 弹窗 / 提示 ============ */
 .modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 20px; }

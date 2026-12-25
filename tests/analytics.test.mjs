@@ -2,8 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseLabels, isExcluded, hourInTz, dateKeyInTz } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache } from "../cloud-functions/api/_agg.js";
+import { utmOf, parseExclude, parseGoal, parseLabels, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate } from "../cloud-functions/api/_core.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -251,4 +251,66 @@ test("事件属性聚合与轻量目标转化统计（事件目标 / 页面目�
   // 未设置目标时不返回 goal 字段
   const st3 = await buildStats(db2, { ...sitePage, goal: "" }, 1, now, { fresh: true });
   assert.equal("goal" in st3.range, false);
+});
+
+
+test("parseRetention / parseCors / corsAllowed：保留天数与跨域白名单规范化", () => {
+  assert.equal(parseRetention(0), 0);
+  assert.equal(parseRetention("0"), 0);
+  assert.equal(parseRetention(30), 30);
+  assert.equal(parseRetention("365"), 365);
+  assert.equal(parseRetention(3650), 3650);
+  assert.equal(parseRetention(29), 0);
+  assert.equal(parseRetention(3651), 0);
+  assert.equal(parseRetention("abc"), 0);
+  assert.equal(parseRetention(null), 0);
+  assert.equal(parseRetention(90.7), 90);
+
+  assert.equal(normalizeOrigin("https://App.Example.com/path?x=1"), "https://app.example.com");
+  assert.equal(normalizeOrigin("http://localhost:3000/"), "http://localhost:3000");
+  assert.equal(normalizeOrigin("*"), "*");
+  assert.equal(normalizeOrigin("javascript:alert(1)"), "");
+  assert.equal(normalizeOrigin("https://user:pw@example.com"), "");
+  assert.deepEqual(
+    parseCors("https://App.Example.com/a\nhttp://localhost:3000\nftp://bad\nhttps://app.example.com\n*"),
+    ["https://app.example.com", "http://localhost:3000", "*"]
+  );
+  const many = Array.from({ length: 15 }, (_, i) => "https://a" + i + ".test");
+  assert.equal(parseCors(many).length, 10);
+
+  const site = { cors: ["https://app.example.com"] };
+  assert.equal(corsAllowed(site, "https://app.example.com/some"), "https://app.example.com");
+  assert.equal(corsAllowed(site, "https://evil.test"), "");
+  assert.equal(corsAllowed({ cors: ["*"] }, "https://anything.test"), "https://anything.test");
+  assert.equal(corsAllowed({}, "https://app.example.com"), "");
+  assert.equal(corsAllowed(site, ""), "");
+});
+
+test("purgeExpired 按保留天数清理过期日聚合、明细与小时缓存", async () => {
+  const db = memoryDb();
+  const now = Date.UTC(2026, 11, 25, 4, 0, 0); // 北京时间 2026-12-25 12:00
+  const today = dateKeyInTz(now, TZ);
+  const oldDate = shiftDate(today, -40);
+  const keepDate = shiftDate(today, -29); // 30 天保留的最早一天（含今天共 30 天）
+  const recent = shiftDate(today, -1);
+  const dump = JSON.stringify({ v: 1, pv: 1, sessions: 1, bounces: 0, dur: 0, visitors: ["x"], visitorsOverflow: 0, hours: new Array(24).fill(0), pages: {}, entries: {}, exits: {}, refs: {}, devices: {}, browsers: {}, os: {}, countries: {}, events: {}, props: {}, campaigns: {} });
+  db.store.set(`agg/purge-site/${oldDate}.json`, dump);
+  db.store.set(`ev/purge-site/${oldDate}/10/a.json`, JSON.stringify({ t: now, k: "p", p: "/" }));
+  db.store.set(`hour/purge-site/${oldDate}/10.json`, dump);
+  db.store.set(`agg/purge-site/${keepDate}.json`, dump);
+  db.store.set(`ev/purge-site/${recent}/10/a.json`, JSON.stringify({ t: now, k: "p", p: "/" }));
+  db.store.set(`agg/purge-site/${recent}.json`, dump);
+
+  const site = { id: "purge-site", tz: TZ, retention: 30 };
+  const removed = await purgeExpired(db, site, now, { force: true });
+  assert.equal(removed, 3);
+  assert.equal(db.store.has(`agg/purge-site/${oldDate}.json`), false);
+  assert.equal(db.store.has(`ev/purge-site/${oldDate}/10/a.json`), false);
+  assert.equal(db.store.has(`hour/purge-site/${oldDate}/10.json`), false);
+  assert.equal(db.store.has(`agg/purge-site/${keepDate}.json`), true);
+  assert.equal(db.store.has(`ev/purge-site/${recent}/10/a.json`), true);
+  assert.equal(db.store.has(`agg/purge-site/${recent}.json`), true);
+
+  // 未设置保留天数不清理
+  assert.equal(await purgeExpired(db, { id: "purge-site", tz: TZ }, now, { force: true }), 0);
 });

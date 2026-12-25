@@ -7,7 +7,11 @@
     "@edgeone/pages-blob": "^0.0.14"
   },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "build:script": "terser t.src.js -c passes=2 --comments false -m -o t.js"
   },
-  "type": "module"
+  "type": "module",
+  "devDependencies": {
+    "terser": "^5.51.4"
+  }
 }
