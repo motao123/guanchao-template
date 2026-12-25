@@ -420,6 +420,7 @@ test("buildStats：漏斗逐日统计、常见路径、标题、热力图与上�
   assert.equal(today.range.sessions, 2);
   assert.equal(today.range.funnel.entered, 2);
   assert.equal(today.range.funnel.completed, 1);
+  assert.equal(today.range.funnel.tracked, 2);
   assert.equal(today.range.funnel.prevCompleted, 1);
   assert.deepEqual(today.range.funnel.steps.map((x) => x.count), [2, 1, 1]);
   assert.equal(today.range.funnel.steps[1].rate, 50);

@@ -951,11 +951,12 @@
       funnelEditSteps = funnel ? funnel.steps.map((x) => x.step) : (configuredFunnel || []);
       let funnelBody = "";
       if (funnel && funnel.entered > 0) {
+        const funnelBase = funnel.tracked != null ? funnel.tracked : r.sessions;
         const rows = funnel.steps.map((st, i) => {
           const isEvent = st.step[0] !== "/";
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
           const sub = i === 0
-            ? `进入漏斗的访问 · 占全部访问 ${r.sessions ? ((st.count / r.sessions) * 100).toFixed(1) : "0.0"}%`
+            ? `进入漏斗的访问 · 占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%`
             : `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%`;
           return `<div class="fn-step">
               <div class="fn-row">

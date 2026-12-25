@@ -840,10 +840,12 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   if (funnelSteps.length >= 2) {
     const total = new Array(funnelSteps.length).fill(0);
     let sampled = false;
+    let tracked = 0; // 含会话步骤序列的访问次数（升级前的旧日聚合没有序列，不计入分母）
     for (const a of rangeAggs) {
       if (!a) continue;
       const c = funnelCounts(a, funnelSteps);
       for (let i = 0; i < total.length; i++) total[i] += c[i];
+      if (Array.isArray(a.journeys)) tracked += a.sessions || 0;
       if (a.journeySkipped) sampled = true;
     }
     let prevCompleted = 0;
@@ -859,7 +861,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       })),
       entered,
       completed,
-      rate: range.sessions ? (completed / range.sessions) * 100 : 0,
+      tracked,
+      rate: tracked ? (completed / tracked) * 100 : 0,
       prevCompleted,
       sampled,
     };
