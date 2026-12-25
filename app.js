@@ -1257,7 +1257,7 @@
     $$("#segDays button").forEach((b) => {
       b.addEventListener("click", () => {
         const d = Number(b.getAttribute("data-days"));
-        if (d === state.siteDays) return;
+        if (!state.siteFrom && d === state.siteDays) return;
         const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}`;
         location.hash = `#/site/${encodeURIComponent(s.id)}?${q}`;
       });
