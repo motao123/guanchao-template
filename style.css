@@ -927,3 +927,27 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .goal-grid { grid-template-columns: 1fr; }
   .cmp-btn { margin-left: 0; }
 }
+
+/* ============ 页面表现 / 趋势指标 / 目标迷你趋势 / 脚本错误 ============ */
+.trend-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.trend-metrics { margin: 12px 20px 0; max-width: calc(100% - 40px); overflow-x: auto; }
+.trend-metrics button { white-space: nowrap; }
+.goal-spark { display: flex; align-items: flex-end; gap: 2px; height: 20px; margin-top: 8px; }
+.goal-spark i { flex: 1 1 0; min-width: 2px; border-radius: 2px 2px 1px 1px; background: var(--aqua); opacity: 0.5; }
+.goal-spark i:last-child { opacity: 1; }
+.ps-wrap { overflow-x: auto; margin: 0 -4px; }
+.ps-table { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 12.5px; }
+.ps-table th { padding: 4px 8px 8px; font-weight: 500; font-size: 11.5px; color: var(--ink-3); text-align: right; white-space: nowrap; }
+.ps-table th:first-child { text-align: left; }
+.ps-table td { padding: 8px; border-top: 1px solid var(--line-2); text-align: right; white-space: nowrap; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ps-table td:first-child { text-align: left; }
+.ps-table td.ps-page { max-width: 220px; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 550; }
+.ps-note { margin-top: 10px; font-size: 11.5px; line-height: 1.6; color: var(--ink-3); }
+.err-pages { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-2); font-size: 11.5px; line-height: 1.6; color: var(--ink-3); overflow-wrap: anywhere; }
+.weekly-row b { max-width: 58%; text-align: right; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .trend-metrics { margin: 10px 16px 0; max-width: calc(100% - 32px); }
+  .trend-tools { justify-content: flex-start; }
+  .ps-table td.ps-page { max-width: 150px; }
+}

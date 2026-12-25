@@ -787,3 +787,72 @@ test("多转化目标、完成来源与上一周期逐日序列", async () => {
   assert.equal(st.prevSeries[0].pv, 2);
   assert.equal(st.prevSeries[0].uv, 1);
 });
+
+test("页面表现（访问次数 / 跳出 / 平均停留）与脚本错误聚合", () => {
+  const t0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/a", v: "v1" }),
+    ev({ t: t0 + 10000, p: "/b", v: "v1" }),
+    ev({ t: t0 + 25000, p: "/a", v: "v1" }),
+    ev({ t: t0 + 35000, p: "/c", v: "v1" }),
+    ev({ t: t0 + 40000, p: "/b", v: "v2" }),
+    { t: t0 + 50000, k: "x", p: "/b", m: "TypeError: x is undefined", v: "v1" },
+    { t: t0 + 51000, k: "x", p: "/b", m: "TypeError:  x   is undefined", v: "v2" },
+    { t: t0 + 52000, k: "x", p: "/a", m: "ReferenceError: gtag is not defined", v: "v3" },
+  ];
+  const agg = aggregate(events, { siteId: "ps-site", date: "2026-12-25", scope: "day" });
+  assert.equal(agg.pv, 5);
+  assert.equal(agg.sessions, 2);
+  // 会话 v1：/a → /b(10s) → /a(15s) → /c(10s)；/a 停留 10+10=20 秒（2 次），/b 15 秒（1 次）
+  assert.deepEqual(agg.pstat["/a"], [1, 0, 20, 2]);
+  assert.deepEqual(agg.pstat["/b"], [2, 1, 15, 1]);
+  assert.deepEqual(agg.pstat["/c"], [1, 0, 0, 0]);
+  // 错误事件不计入浏览、会话与跳出，信息压缩空白后合并
+  assert.deepEqual(agg.errors, { "TypeError: x is undefined": 2, "ReferenceError: gtag is not defined": 1 });
+  assert.deepEqual(agg.errorPages, { "/b": 2, "/a": 1 });
+  const merged = mergeAggs([agg, agg], { siteId: "ps-site", date: "2026-12-25", scope: "range" });
+  assert.deepEqual(merged.pstat["/a"], [2, 0, 40, 4]);
+  assert.deepEqual(merged.pstat["/b"], [4, 2, 30, 2]);
+  assert.equal(merged.errors["TypeError: x is undefined"], 4);
+  assert.equal(merged.errorPages["/b"], 4);
+  // 升级前的旧聚合没有 pstat / errors 字段时按空值兼容
+  const old = { v: 1, site: "ps-site", date: "2026-12-24", scope: "day", pv: 1, sessions: 1, bounces: 1, dur: 0, visitors: ["o"], hours: new Array(24).fill(0), pages: { "/old": 1 } };
+  const m2 = mergeAggs([old], { siteId: "ps-site", date: "2026-12-24", scope: "range" });
+  assert.deepEqual(m2.pstat, {});
+  assert.deepEqual(m2.errors, {});
+});
+
+test("buildStats 返回页面表现、脚本错误、目标每日转化与趋势序列字段", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "ps2", tz: TZ, domains: ["ps2.test"], goals: ["注册", "/thanks"] };
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const y = Date.UTC(2026, 11, 24, 2, 0, 0);
+  // 昨天：两页会话（/ → /thanks，间隔 8 秒）+ 注册事件 + 一条脚本错误
+  await db.setJSON("ev/ps2/2026-12-24/10/0001.json", ev({ t: y, p: "/", v: "a", h: 10 }));
+  await db.setJSON("ev/ps2/2026-12-24/10/0002.json", ev({ t: y + 8000, p: "/thanks", v: "a", h: 10 }));
+  await db.setJSON("ev/ps2/2026-12-24/10/0003.json", { t: y + 12000, k: "e", e: "注册", p: "/thanks", v: "a", h: 10 });
+  await db.setJSON("ev/ps2/2026-12-24/10/0004.json", { t: y + 13000, k: "x", p: "/thanks", m: "TypeError: boom", v: "a", h: 10 });
+  // 今天：单页会话 /thanks（跳出）
+  await db.setJSON("ev/ps2/2026-12-25/12/0001.json", ev({ t: now - 3600000, p: "/thanks", v: "b", h: 12 }));
+  const st = await buildStats(db, site, 2, now, { fresh: true });
+  assert.equal(st.range.pageStats.length, 2);
+  const byPage = Object.fromEntries(st.range.pageStats.map(([p, ...rest]) => [p, rest]));
+  assert.deepEqual(byPage["/"], [1, 1, 0, 8]); // 浏览 1、访问 1、跳出 0、平均停留 8 秒（到下一页的间隔）
+  assert.deepEqual(byPage["/thanks"], [2, 2, 1, 0]); // 浏览 2、访问 2、跳出 1、最后一页不计停留
+  assert.deepEqual(st.range.errors, [["TypeError: boom", 1]]);
+  assert.deepEqual(st.range.errorPages, [["/thanks", 1]]);
+  // 目标逐日转化序列（与 series 对齐）
+  assert.deepEqual(st.series.map((x) => x.d), ["2026-12-24", "2026-12-25"]);
+  assert.deepEqual(st.range.goals[0].series, [1, 0]);
+  assert.deepEqual(st.range.goals[1].series, [1, 1]);
+  // 趋势序列与上期序列带上访问次数 / 跳出 / 停留
+  assert.equal(st.series[0].sessions, 1);
+  assert.equal(st.series[0].bounces, 0);
+  assert.equal(st.series[0].dur, 8);
+  assert.equal(st.series[1].sessions, 1);
+  assert.equal(st.series[1].bounces, 1);
+  assert.equal(st.prevSeries.length, 2);
+  assert.equal(typeof st.prevSeries[0].bounces, "number");
+  assert.equal(typeof st.prevSeries[0].dur, "number");
+});

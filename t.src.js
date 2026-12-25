@@ -196,6 +196,29 @@
 
   pageview(false);
 
+  /* ---------- 脚本错误：只记录错误信息与所在页面（不含堆栈），每次加载最多 5 条 ---------- */
+  var errCount = 0;
+  var errSeen = {};
+  function sendError(msg) {
+    if (errCount >= 5) return;
+    var text = String(msg == null ? "" : msg).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!text || errSeen[text]) return;
+    errSeen[text] = 1;
+    errCount++;
+    send("x", "", false, null, { m: text });
+  }
+  w.addEventListener("error", function (ev) {
+    try {
+      if (ev && ev.message) sendError(ev.message);
+    } catch (err) {}
+  });
+  w.addEventListener("unhandledrejection", function (ev) {
+    try {
+      var r = ev && ev.reason;
+      sendError("未处理的 Promise 拒绝 · " + (r && r.message ? r.message : String(r || "")));
+    } catch (err) {}
+  });
+
   // 外链与文件下载：点击时自动记为事件，可用 data-clicks="off" 关闭；单个链接可加 data-no-track 跳过
   var DOWNLOAD_RE = /\.(pdf|zip|rar|7z|gz|tgz|tar|docx?|xlsx?|pptx?|csv|txt|rtf|epub|apk|dmg|exe|msi|mp3|wav|flac|mp4|mov|webm|avi|png|jpe?g|gif|svg|webp)$/i;
   function trackClick(a, ev) {

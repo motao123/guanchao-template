@@ -25,7 +25,7 @@ import { listShares, createShare, updateShareDays, deleteShare, publicShare, rem
 import { sendTestWebhook, dropNotifyCache } from "./_notify.js";
 
 /* 观潮 · 管理接口：POST /api/admin，需 Authorization: Bearer <会话 token>
-   action: sites.list / sites.create / sites.update / sites.delete / debug */
+   action: sites.list / sites.create / sites.update / sites.clear / sites.delete / debug */
 
 async function cleanupPrefix(db, prefix) {
   try {
@@ -168,6 +168,24 @@ export async function onRequestPost({ request, env }) {
       dropLiveCache(id);
       dropNotifyCache(id);
       return json({ ok: true, site: publicSite(next) });
+    }
+
+    if (action === "sites.clear") {
+      const id = String(body.id || "").trim().toLowerCase();
+      if (!SITE_RE.test(id)) return json({ ok: false, error: "站点编号不合法。" }, 400);
+      const existing = await getSite(db, id, { refresh: true });
+      if (!existing) return json({ ok: false, error: "没有找到这个站点。" }, 404);
+      // 只清空访问数据（明细、小时缓存、日聚合与提醒去重记录），保留站点配置与只读分享令牌
+      dropLiveCache(id);
+      dropPurgeCache(id);
+      dropNotifyCache(id);
+      await db.delete(`meta/notify/${id}.json`).catch(() => null);
+      const removed = {
+        events: await cleanupPrefix(db, `ev/${id}/`),
+        hours: await cleanupPrefix(db, `hour/${id}/`),
+        days: await cleanupPrefix(db, `agg/${id}/`),
+      };
+      return json({ ok: true, id, removed });
     }
 
     if (action === "sites.delete") {

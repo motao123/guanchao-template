@@ -958,3 +958,102 @@ test("多转化目标、渠道归类与转化来源归因接口联动", async ()
 
   await callAdmin({ action: "sites.delete", id: "goal-api", token });
 });
+
+test("采集脚本错误、页面表现、目标每日序列与趋势字段", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "err-api", name: "错误测试", domains: "err.test", public: true, goals: "注册\n/a" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://err.test" };
+  // 同一访客：/a → /b（间隔 8 秒）+ 注册事件；另一访客单页 /b
+  await collect({ s: "err-api", k: "p", p: "/a", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "err-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "err-api", k: "e", e: "注册", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await collect({ s: "err-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.2" });
+
+  // 脚本错误：两条相同信息合并；空信息直接丢弃，不落库
+  const before = evKeys().filter((k) => k.startsWith("ev/err-api/")).length;
+  assert.equal((await collect({ s: "err-api", k: "x", p: "/b", m: "TypeError:  boom\n at x", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" })).status, 204);
+  assert.equal((await collect({ s: "err-api", k: "x", p: "/b", m: "TypeError: boom at x", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.3" })).status, 204);
+  assert.equal((await collect({ s: "err-api", k: "x", p: "/b", m: "   ", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.4" })).status, 204);
+  const after = evKeys().filter((k) => k.startsWith("ev/err-api/"));
+  assert.equal(after.length - before, 2);
+  const xEv = (await Promise.all(after.map((k) => db.get(k, { type: "json" })))).find((e) => e && e.k === "x");
+  assert.equal(xEv.m, "TypeError: boom at x");
+  assert.equal("e" in xEv, false);
+  assert.equal("ti" in xEv, false);
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=err-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  // 页面表现：[页面, 浏览, 访问次数, 跳出次数, 平均停留秒]
+  const byPage = Object.fromEntries(data.range.pageStats.map(([p, ...rest]) => [p, rest]));
+  assert.equal(byPage["/a"][0], 1);
+  assert.equal(byPage["/a"][1], 1);
+  assert.equal(byPage["/a"][2], 0);
+  assert.ok(byPage["/a"][3] >= 0);
+  assert.equal(byPage["/b"][0], 2);
+  assert.equal(byPage["/b"][1], 2); // 两页会话 + 单页会话各 1 次
+  assert.equal(byPage["/b"][2], 1); // 单页会话 /b 计为跳出
+  // 错误统计：两条相同信息合并为 1 个错误、2 次；错误事件不计入浏览
+  assert.deepEqual(data.range.errors, [["TypeError: boom at x", 2]]);
+  assert.deepEqual(data.range.errorPages, [["/b", 2]]);
+  assert.equal(data.range.pv, 3);
+  // 目标每日序列（今天 1 天）
+  assert.deepEqual(data.range.goals[0].series, [1]);
+  assert.deepEqual(data.range.goals[1].series, [1]);
+  assert.equal(data.range.goals[0].conversions, 1);
+  // 趋势序列与上期序列包含 sessions / bounces / dur
+  assert.equal(data.series[0].sessions, 2);
+  assert.equal(data.series[0].bounces, 1);
+  assert.equal(typeof data.series[0].dur, "number");
+  assert.equal(typeof data.prevSeries[0].bounces, "number");
+  assert.equal(typeof data.prevSeries[0].dur, "number");
+  await callAdmin({ action: "sites.delete", id: "err-api", token });
+});
+
+test("清空站点统计数据：保留站点配置与分享令牌，只删明细 / 小时缓存 / 日聚合", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "clear-api", name: "清空测试", domains: "clear.test", public: false }, { token });
+  assert.equal(r.status, 200);
+  await collect({ s: "clear-api", k: "p", p: "/", z: "Asia/Shanghai" }, { origin: "https://clear.test", ip: "7.9.1.1" });
+  r = await callAdmin({ action: "shares.create", site: "clear-api", days: 7, label: "保留" }, { token });
+  assert.equal(r.status, 200);
+  const shareToken = r.data.share.token;
+
+  let res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=clear-api&days=1&fresh=1", { method: "GET", token }), env });
+  let data = await res.json();
+  assert.equal(data.range.pv, 1);
+
+  // 不存在的站点与非法编号
+  r = await callAdmin({ action: "sites.clear", id: "no-such-site", token });
+  assert.equal(r.status, 404);
+  r = await callAdmin({ action: "sites.clear", id: "Bad_ID", token });
+  assert.equal(r.status, 400);
+
+  r = await callAdmin({ action: "sites.clear", id: "clear-api", token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.ok, true);
+  assert.ok(r.data.removed.events >= 1);
+  assert.equal(evKeys().filter((k) => k.startsWith("ev/clear-api/")).length, 0);
+
+  // 站点还在、配置还在、分享令牌还在，但统计数据清零
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=clear-api&days=1&fresh=1", { method: "GET", token }), env });
+  data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.range.pv, 0);
+  assert.equal(data.range.pageStats.length, 0);
+  r = await callAdmin({ action: "sites.list", token });
+  const site = r.data.sites.find((s) => s.id === "clear-api");
+  assert.ok(site);
+  assert.equal(site.name, "清空测试");
+  r = await callAdmin({ action: "shares.list", site: "clear-api", token });
+  assert.equal(r.data.shares.length, 1);
+  assert.equal(r.data.shares[0].token, shareToken);
+  // 分享令牌仍然可读（pv 0）
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=clear-api&days=1&share=${shareToken}`, { method: "GET" }), env });
+  data = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(data.range.pv, 0);
+
+  await callAdmin({ action: "sites.delete", id: "clear-api", token });
+});

@@ -19,6 +19,7 @@
     siteFrom: "",
     siteTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
+    trendMetric: localStorage.getItem("gc_metric") || "pvuv",
     siteId: "",
     siteReadOnly: false,
     shareToken: "",
@@ -767,6 +768,22 @@
     return fmt(Math.round(n));
   }
 
+  /** 页面表现表：每页浏览量、访问次数、跳出率与平均停留 */
+  function pageStatsTable(list, nameFn) {
+    const rows = Array.isArray(list) ? list : [];
+    if (!rows.length) return `<div class="empty-mini">升级后新产生的访问才有页面表现数据：每页的访问次数、跳出率与平均停留。</div>`;
+    const body = rows.map(([p, pv, sess, bounces, avgSec]) => {
+      const br = sess ? (bounces / sess) * 100 : 0;
+      const label = nameFn ? nameFn(p) : p;
+      return `<tr><td class="ps-page" title="${esc(label)}">${esc(label)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
+    }).join("");
+    return `<div class="ps-wrap"><table class="ps-table">
+        <thead><tr><th>页面</th><th>浏览</th><th>访问</th><th>跳出率</th><th>平均停留</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table></div>
+      <p class="ps-note">平均停留为页面到下一次浏览的间隔，每次访问的最后一页与单页访问不计入；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>`;
+  }
+
   function rankList(items, opt) {
     opt = opt || {};
     const total = opt.total || 0;
@@ -929,12 +946,16 @@
           <div class="kpi"><div class="kpi-label">${icon("clock")}平均停留</div><div class="kpi-value">${r.sessions ? kpiDur(avgDur) : "—"}</div><div class="kpi-foot">${prev.sessions && prevAvg > 0 ? deltaChip(avgDur, prevAvg, prevLabel) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
         </section>`;
 
+      const trendMetricNow = ["pvuv", "sessions", "bounce", "stay"].includes(state.trendMetric) ? state.trendMetric : "pvuv";
       const trendNotes = Array.isArray(data.notes) ? data.notes : [];
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
-            <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            ${singleDay ? "" : `<div class="legend"><span><i class="pv"></i>浏览量</span><span><i class="uv"></i>访客</span><span class="cmp-legend"${state.cmpOn ? "" : " hidden"}><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"${state.cmpOn ? "" : " hidden"}><i class="uv prev"></i>上期访客</span><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>`}
+            <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub" id="trendSub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
+            ${singleDay ? "" : `<div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>`}
           </div>
+          ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
+            ${[["pvuv", "浏览与访客"], ["sessions", "访问次数"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
+          </div>`}
           <div class="chart-wrap" id="trendChart"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
         </div>`;
@@ -947,6 +968,7 @@
         { key: "pages", label: "浏览", title: "热门页面", sub: "按浏览量 · 共 " + (r.pages || []).length + " 个页面", list: r.pages || [], total: r.pv, empty: "还没有页面访问", nameFn: pageName },
         { key: "entries", label: "入口", title: "入口页面", sub: "每次访问的第一个页面 · 按访问次数", list: r.entries || [], total: r.sessions, empty: "还没有入口页面数据", nameFn: pageName },
         { key: "exits", label: "退出", title: "退出页面", sub: "每次访问的最后一个页面 · 百分比为退出率", list: r.exits || [], total: r.sessions, pctFn: (k, v) => (r.sessions && pageMap[k] ? (v / pageMap[k]) * 100 : null), empty: "还没有退出页面数据", nameFn: pageName },
+        { key: "stats", label: "表现", title: "页面表现", sub: "每页的访问次数、跳出率与平均停留 · 按浏览量", list: [], total: 0, table: "pageStats", empty: "升级后新产生的访问才有页面表现数据" },
       ];
       sourceTabs = [
         { key: "refs", label: "来源域名", sub: "访客从哪里来 · 站内跳转记为直接访问", list: r.refs || [], total: r.pv, nameFn: prettySource, cls: "bars-coral", empty: "还没有来源数据" },
@@ -1018,6 +1040,14 @@
         const propTotal = r.props.reduce((a, b) => a + b[1], 0);
         row4.push(card("事件属性", "事件名 · 属性", `<div class="card-body">${rankList(r.props, { total: propTotal, limit: 6, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
       }
+      if (r.errors && r.errors.length) {
+        const errTotal = r.errors.reduce((a, b) => a + b[1], 0);
+        const errPages = Array.isArray(r.errorPages) ? r.errorPages.slice(0, 3).map(([p, n]) => `${pageName(p)} ${fmt(n)}`).join(" · ") : "";
+        row4.push(`<div class="card" id="errorsCard">
+            <div class="card-head"><div><h2 class="card-title">脚本错误</h2><p class="card-sub">共 ${fmt(errTotal)} 次 · 只记录错误信息与所在页面</p></div></div>
+            <div class="card-body">${rankList(r.errors, { total: errTotal, limit: 6, cls: "bars-coral", empty: "还没有脚本错误" }).replace(/<em>[^<]*<\/em>/g, "")}${errPages ? `<p class="err-pages" title="错误所在页面">${esc(errPages)}</p>` : ""}</div>
+          </div>`);
+      }
       const row4Cls = row4.length === 2 ? "grid-2" : row4.length === 3 ? "grid-3" : "grid-4";
       const row4Html = row4.length ? `<div class="${row4Cls}">${row4.join("")}</div>` : "";
 
@@ -1040,10 +1070,14 @@
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
           const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
           const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
+          const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
+          const gmax = Math.max(1, ...gsv);
+          const spark = gsv.length > 1 ? `<span class="goal-spark" title="近 ${gsv.length} 天每日转化次数" aria-hidden="true">${gsv.map((v) => `<i style="height:${v > 0 ? Math.max(16, Math.round((v / gmax) * 100)) : 6}%"></i>`).join("")}</span>` : "";
           return `<div class="goal-item">
               <div class="goal-top"><em class="fn-tag${isPage ? "" : " is-event"}">${isPage ? "页面" : "事件"}</em><span class="goal-name" title="${esc(g.name)}">${esc(pageName(g.name))}</span></div>
               <div class="goal-num"><b>${fmt(g.conversions)}</b><i>次</i><em>转化率 ${(g.rate || 0).toFixed(1)}%</em></div>
               <div class="goal-meta">${prevTxt}${srcTxt ? ` · ${esc(srcTxt)}` : ""}</div>
+              ${spark}
             </div>`;
         }).join("")}</div>`;
       } else if (configuredGoals.length) {
@@ -1386,7 +1420,7 @@
       const sub = $("#pagesSub");
       if (sub) sub.textContent = t.sub;
       const body = $("#pagesBody");
-      if (body) body.innerHTML = rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn });
+      if (body) body.innerHTML = t.table === "pageStats" ? pageStatsTable(r.pageStats, pageName) : rankList(t.list, { total: t.total, limit: 8, empty: t.empty, pctFn: t.pctFn, nameFn: t.nameFn });
     });
     bindMiniTabs("#sourcesCard", sourceTabs, (key) => {
       const t = sourceTabs.find((x) => x.key === key);
@@ -1409,10 +1443,25 @@
         try { localStorage.setItem("gc_cmp", state.cmpOn ? "1" : "0"); } catch (err) { /* ignore */ }
         cmpBtn.classList.toggle("active", state.cmpOn);
         cmpBtn.setAttribute("aria-pressed", state.cmpOn ? "true" : "false");
-        $$(".cmp-legend").forEach((el) => { el.hidden = !state.cmpOn; });
         repaintCharts();
       });
     }
+    const tmBtns = $$("#trendMetrics button");
+    tmBtns.forEach((b) => {
+      b.addEventListener("click", () => {
+        const m = b.getAttribute("data-metric");
+        if (!m || m === trendMetricKey()) return;
+        state.trendMetric = m;
+        try { localStorage.setItem("gc_metric", m); } catch (err) { /* ignore */ }
+        tmBtns.forEach((x) => {
+          const on = x === b;
+          x.classList.toggle("active", on);
+          x.setAttribute("aria-selected", on ? "true" : "false");
+          x.tabIndex = on ? 0 : -1;
+        });
+        repaintCharts();
+      });
+    });
     if (outboundTabs.length) {
       bindMiniTabs("#outboundCard", outboundTabs, (key) => {
         const t = outboundTabs.find((x) => x.key === key);
@@ -1451,21 +1500,68 @@
 
   /* ================= 图表 ================= */
 
+  const TREND_METRICS = {
+    pvuv: { label: "浏览与访客", sub: "浏览量 / 访客数" },
+    sessions: { label: "访问次数", sub: "访问次数（会话）· 30 分钟内连续浏览算一次访问" },
+    bounce: { label: "跳出率", sub: "跳出率 = 只浏览 1 个页面的访问 ÷ 访问次数" },
+    stay: { label: "平均停留", sub: "平均停留 = 访问停留时长 ÷ 访问次数" },
+  };
+  function trendMetricKey() {
+    return TREND_METRICS[state.trendMetric] ? state.trendMetric : "pvuv";
+  }
+  function trendVal(d, metric) {
+    if (!d) return 0;
+    if (metric === "sessions") return d.sessions || 0;
+    if (metric === "bounce") return d.sessions ? ((d.bounces || 0) / d.sessions) * 100 : 0;
+    if (metric === "stay") return d.sessions ? (d.dur || 0) / d.sessions : 0;
+    return d.pv || 0;
+  }
+  function trendFmt(metric, v) {
+    if (metric === "bounce") return (Number(v) || 0).toFixed(1) + "%";
+    if (metric === "stay") return plainDur(v);
+    return fmt(Math.round(Number(v) || 0));
+  }
+  function trendAxis(metric, v) {
+    if (metric === "bounce") return Math.round(v) + "%";
+    if (metric === "stay") return v >= 60 ? (v / 60).toFixed(v % 60 ? 1 : 0) + "分" : Math.round(v) + "秒";
+    return axisNum(v);
+  }
+  function trendLegendHtml(metric, cmp) {
+    const item = (cls, text) => `<span><i class="${cls}"></i>${text}</span>`;
+    if (metric === "pvuv") {
+      return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"><i class="uv prev"></i>上期访客</span>` : "");
+    }
+    const name = TREND_METRICS[metric].label;
+    return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期${name}</span>` : "");
+  }
+
   function renderTrend(el, data) {
     const days = data.days;
     if (days === 1) { renderHours(el, data.range.hours || [], data); return; }
     const series = data.series || [];
     const prevSeries = Array.isArray(data.prevSeries) && data.prevSeries.length === series.length ? data.prevSeries : null;
     const cmp = !!(state.cmpOn && prevSeries);
+    const metric = trendMetricKey();
+    const dual = metric === "pvuv";
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
+    const legendEl = $("#trendLegend");
+    if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp);
+    const subEl = $("#trendSub");
+    if (subEl) subEl.textContent = TREND_METRICS[metric].sub;
 
-    const pad = { l: 36, r: 14, t: 14, b: 26 };
+    const pad = { l: 40, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
     const ih = H - pad.t - pad.b;
-    const maxV = Math.max(1, ...series.map((d) => Math.max(d.pv, d.uv)), ...(cmp ? prevSeries.map((d) => Math.max(d.pv, d.uv)) : []));
-    const nice = niceMax(maxV, 4);
+    const cur = series.map((d) => (dual ? d.pv || 0 : trendVal(d, metric)));
+    const sec = dual ? series.map((d) => d.uv || 0) : null;
+    const prev = cmp ? prevSeries.map((d) => (dual ? d.pv || 0 : trendVal(d, metric))) : null;
+    const prevSec = cmp && dual ? prevSeries.map((d) => d.uv || 0) : null;
+    const maxV = Math.max(1, ...cur, ...(sec || []), ...(prev || []), ...(prevSec || []));
+    let nice = niceMax(maxV, 4);
+    if (metric === "bounce") nice = Math.min(100, Math.max(10, nice));
+    if (metric === "stay") nice = Math.max(4, nice);
 
     const x = (i) => (series.length === 1 ? pad.l + iw / 2 : pad.l + (iw * i) / (series.length - 1));
     const y = (v) => pad.t + ih - (v / nice) * ih;
@@ -1477,18 +1573,18 @@
     const cSurface = cssVar("--surface") || "#fff";
     const uid = "g" + Math.random().toString(36).slice(2, 7);
 
-    const ptsPv = series.map((d, i) => ({ x: x(i), y: y(d.pv) }));
-    const ptsUv = series.map((d, i) => ({ x: x(i), y: y(d.uv) }));
-    const pvLine = smoothPath(ptsPv, 0.17);
-    const uvLine = smoothPath(ptsUv, 0.17);
-    const pvArea = `${pvLine} L${ptsPv[ptsPv.length - 1].x.toFixed(2)} ${pad.t + ih} L${ptsPv[0].x.toFixed(2)} ${pad.t + ih} Z`;
+    const pts = cur.map((v, i) => ({ x: x(i), y: y(v) }));
+    const mainLine = smoothPath(pts, 0.17);
+    const mainArea = `${mainLine} L${pts[pts.length - 1].x.toFixed(2)} ${pad.t + ih} L${pts[0].x.toFixed(2)} ${pad.t + ih} Z`;
+    const secPts = dual ? sec.map((v, i) => ({ x: x(i), y: y(v) })) : null;
+    const secLine = dual ? smoothPath(secPts, 0.17) : "";
 
     let grid = "";
     for (let i = 0; i <= 4; i++) {
       const gy = pad.t + (ih * i) / 4;
       const val = nice * (1 - i / 4);
       grid += `<line x1="${pad.l}" y1="${gy.toFixed(1)}" x2="${W - pad.r}" y2="${gy.toFixed(1)}" stroke="${cLine}" stroke-width="1" ${i < 4 ? `stroke-dasharray="3 4"` : ""}/>`;
-      grid += `<text x="${pad.l - 8}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${axisNum(val)}</text>`;
+      grid += `<text x="${pad.l - 8}" y="${(gy + 3.5).toFixed(1)}" text-anchor="end" font-size="11" fill="${cInk3}" style="font-variant-numeric:tabular-nums">${trendAxis(metric, val)}</text>`;
     }
 
     // X 轴标签
@@ -1516,16 +1612,18 @@
     });
 
     const dots = n <= 14
-      ? ptsPv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cAqua}" stroke-width="2"/>`).join("") +
-        ptsUv.map((p, i) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cCoral}" stroke-width="2"/>`).join("")
+      ? pts.map((p) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cAqua}" stroke-width="2"/>`).join("") +
+        (dual ? secPts.map((p) => `<circle cx="${p.x.toFixed(2)}" cy="${p.y.toFixed(2)}" r="3" fill="${cSurface}" stroke="${cCoral}" stroke-width="2"/>`).join("") : "")
       : "";
-    // 对比上期：用虚线画上一周期同位置的浏览量 / 访客
+    // 对比上期：用虚线画上一周期同位置的指标
     let cmpPaths = "";
     if (cmp) {
-      const prevPvLine = smoothPath(prevSeries.map((d, i) => ({ x: x(i), y: y(d.pv) })), 0.17);
-      const prevUvLine = smoothPath(prevSeries.map((d, i) => ({ x: x(i), y: y(d.uv) })), 0.17);
-      cmpPaths = `<path d="${prevPvLine}" fill="none" stroke="${cAqua}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>
-        <path d="${prevUvLine}" fill="none" stroke="${cCoral}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+      const prevMain = smoothPath(prev.map((v, i) => ({ x: x(i), y: y(v) })), 0.17);
+      cmpPaths = `<path d="${prevMain}" fill="none" stroke="${cAqua}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+      if (dual) {
+        const prevSecLine = smoothPath(prevSec.map((v, i) => ({ x: x(i), y: y(v) })), 0.17);
+        cmpPaths += `<path d="${prevSecLine}" fill="none" stroke="${cCoral}" stroke-opacity="0.45" stroke-width="1.8" stroke-dasharray="5 4" stroke-linecap="round"/>`;
+      }
     }
 
     el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图">
@@ -1538,9 +1636,9 @@
         ${grid}
         ${xLabels}
         ${noteMarks}
-        <path d="${pvArea}" fill="url(#${uid})"/>
-        <path d="${pvLine}" fill="none" stroke="${cAqua}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="${uvLine}" fill="none" stroke="${cCoral}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="${mainArea}" fill="url(#${uid})"/>
+        <path d="${mainLine}" fill="none" stroke="${cAqua}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+        ${dual ? `<path d="${secLine}" fill="none" stroke="${cCoral}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
         ${cmpPaths}
         ${dots}
         <line id="hoverLine" x1="0" y1="${pad.t}" x2="0" y2="${pad.t + ih}" stroke="${cInk3}" stroke-width="1" stroke-dasharray="4 4" visibility="hidden"/>
@@ -1567,16 +1665,33 @@
       line.setAttribute("x2", px.toFixed(1));
       line.setAttribute("visibility", "visible");
       dotPv.setAttribute("cx", px.toFixed(1));
-      dotPv.setAttribute("cy", y(p.pv).toFixed(1));
+      dotPv.setAttribute("cy", y(cur[idx]).toFixed(1));
       dotPv.setAttribute("visibility", "visible");
-      dotUv.setAttribute("cx", px.toFixed(1));
-      dotUv.setAttribute("cy", y(p.uv).toFixed(1));
-      dotUv.setAttribute("visibility", "visible");
+      if (dual) {
+        dotUv.setAttribute("cx", px.toFixed(1));
+        dotUv.setAttribute("cy", y(sec[idx]).toFixed(1));
+        dotUv.setAttribute("visibility", "visible");
+      } else {
+        dotUv.setAttribute("visibility", "hidden");
+      }
+      let rows = "";
+      if (dual) {
+        rows = `<div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
+          <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
+          <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>`;
+      } else {
+        rows = `<div class="row"><span><i style="background:${cAqua}"></i>${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, cur[idx])}</em></div>
+          <div class="row"><span>浏览量</span><em>${fmt(p.pv)}</em></div>
+          <div class="row"><span>访客</span><em>${fmt(p.uv)}</em></div>`;
+      }
+      const cmpRows = cmp
+        ? (dual
+            ? `<div class="row prev"><span>上期浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>上期访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>`
+            : `<div class="row prev"><span>上期${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, prev[idx])}</em></div>`)
+        : "";
       tip.innerHTML = `<b>${p.d}</b>
-        <div class="row"><span><i style="background:${cAqua}"></i>浏览量</span><em>${fmt(p.pv)}</em></div>
-        <div class="row"><span><i style="background:${cCoral}"></i>访客</span><em>${fmt(p.uv)}</em></div>
-        <div class="row"><span>访问次数</span><em>${fmt(p.sessions)}</em></div>
-        ${cmp ? `<div class="row prev"><span>上期浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>上期访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>` : ""}
+        ${rows}
+        ${cmpRows}
         ${noteMap.has(p.d) ? `<div class="row note"><span>标注</span><em>${esc(noteMap.get(p.d))}</em></div>` : ""}`;
       tip.classList.add("show");
       const tw = tip.offsetWidth || 140;
@@ -1940,6 +2055,7 @@
           <button class="btn btn-ghost" type="button" data-act="view">查看看板</button>
           <button class="icon-btn bordered" type="button" data-act="copy" title="复制接入代码" aria-label="复制接入代码">${icon("copy")}</button>
           <button class="icon-btn bordered" type="button" data-act="edit" title="编辑站点" aria-label="编辑站点">${icon("edit")}</button>
+          <button class="icon-btn bordered" type="button" data-act="clear" title="清空统计数据" aria-label="清空统计数据">${icon("reset")}</button>
           <button class="icon-btn bordered danger" type="button" data-act="del" title="删除站点" aria-label="删除站点">${icon("trash")}</button>
         </div>
       </div>`).join("");
@@ -1959,6 +2075,21 @@
         return;
       }
       if (act === "edit") { openSiteForm(site); return; }
+      if (act === "clear") {
+        openConfirm({
+          title: "清空统计数据",
+          html: `确定清空站点「<b>${esc(site.name)}</b>」（${esc(site.id)}）的全部访问数据吗？<br>访问明细、小时缓存与日聚合会被删除，<b>站点配置与只读分享令牌会保留</b>；清空后数据不可恢复。`,
+          button: "确认清空",
+          onConfirm: async () => {
+            await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.clear", id } });
+            state.sites = null;
+            closeModal();
+            toast("统计数据已清空");
+            await renderSitesInner();
+          },
+        });
+        return;
+      }
       if (act === "del") {
         openConfirm({
           title: "删除站点",
@@ -2726,8 +2857,20 @@
       const lines = list.map(([k, v], i) => `  ${i + 1}. ${nameFn ? nameFn(k) : k}  ${v}`);
       return { html: `<div class="weekly-block"><h4>${title}</h4>${rows}</div>`, lines: [title + "：", ...lines] };
     };
+    const pagePerf = (() => {
+      const list = Array.isArray(r.pageStats) ? r.pageStats.slice(0, 5) : [];
+      if (!list.length) return { html: "", lines: [] };
+      const rows = list.map(([p, pv, sess, bounces, avgSec], i) => {
+        const br = sess ? ((bounces / sess) * 100).toFixed(0) + "%" : "—";
+        const stay = avgSec ? plainDur(avgSec) : "—";
+        return `<div class="weekly-row"><span>${i + 1}. ${esc(labelOf(p))}</span><b>${fmt(pv)} · 跳出 ${br} · ${stay}</b></div>`;
+      }).join("");
+      const lines = list.map(([p, pv, sess, bounces, avgSec], i) => `  ${i + 1}. ${labelOf(p)}  浏览 ${pv} · 跳出 ${sess ? ((bounces / sess) * 100).toFixed(0) + "%" : "—"} · 停留 ${avgSec ? plainDur(avgSec) : "—"}`);
+      return { html: `<div class="weekly-block"><h4>页面表现</h4>${rows}</div>`, lines: ["页面表现：", ...lines] };
+    })();
     const blocks = [
       top("热门页面", r.pages, labelOf),
+      pagePerf,
       top("来源", r.refs, prettySource),
       top("渠道归类", r.channels, channelName),
       top("推广渠道", r.campaigns),
@@ -2806,7 +2949,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 5.3 KB（terser 压缩后，gzip 传输约 2.4 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 5.7 KB（terser 压缩后，gzip 传输约 2.6 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -2852,11 +2995,11 @@
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
-              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗</span></li>
+              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗；脚本错误会自动汇总到看板</span></li>
               <li>${icon("check")}<span>看板右上角可以选自定义日期区间、生成带 utm 参数的推广链接；总览页有跨站点趋势与站点排行</span></li>
               <li>${icon("check")}<span>看板顶部有实时动态（近 30 分钟每分钟浏览与正在浏览的页面）；访问趋势可开启「对比上期」</span></li>
               <li>${icon("check")}<span>来源卡片支持按搜索引擎 / 社交媒体 / 付费推广等渠道归类；可设置最多 5 个转化目标并查看完成来源</span></li>
-              <li>${icon("check")}<span>看板还提供浏览路径、活跃时段热力图、内容阅读、加载性能、慢页面与回访留存</span></li>
+              <li>${icon("check")}<span>看板还提供页面表现（跳出率 / 平均停留）、趋势指标切换、浏览路径、活跃时段热力图、内容阅读、加载性能、慢页面与回访留存</span></li>
               <li>${icon("check")}<span>私有看板可在右上角生成分享链接或只读 API 令牌，支持过期与撤销</span></li>
             </ul>
           </div>
@@ -3020,6 +3163,13 @@
     block("热门页面", "pages", labelOf);
     block("入口页面", "entries", labelOf);
     block("退出页面", "exits", labelOf);
+    if (Array.isArray(r.pageStats) && r.pageStats.length) {
+      rows.push(["页面表现", "浏览量", "访问次数", "跳出率", "平均停留"]);
+      for (const [p, pv, sess, bounces, avgSec] of r.pageStats) {
+        rows.push([labelOf(p), pv, sess, sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "", avgSec ? plainDur(avgSec) : ""]);
+      }
+      rows.push([]);
+    }
     block("来源", "refs", prettySource);
     block("渠道归类（按访问次数）", "channels", channelName);
     block("推广渠道", "campaigns");
@@ -3031,6 +3181,8 @@
     block("地区", "countries", countryName);
     block("自定义事件", "events");
     block("事件属性", "props");
+    block("脚本错误", "errors");
+    block("错误页面", "errorPages", labelOf);
     const csvOutEvents = Array.isArray(r.events) ? r.events : [];
     const csvOut = csvOutEvents.filter(([k]) => k.indexOf("外链 · ") === 0).map(([k, v]) => [k.slice(5), v]);
     const csvDl = csvOutEvents.filter(([k]) => k.indexOf("下载 · ") === 0).map(([k, v]) => [k.slice(5), v]);

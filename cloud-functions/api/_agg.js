@@ -54,6 +54,8 @@ const MAP_LIMITS = {
   langs: 30,
   screens: 12,
   channels: 12,
+  errors: 40,
+  errorPages: 40,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -84,6 +86,8 @@ export function emptyAgg(siteId, date, scope, hour) {
     langs: {},
     screens: {},
     channels: {},
+    errors: {},
+    errorPages: {},
     titles: {},
     durHist: [0, 0, 0, 0, 0],
     depthHist: [0, 0, 0, 0, 0],
@@ -112,6 +116,8 @@ export function emptyAgg(siteId, date, scope, hour) {
     // 按页面的阅读与性能明细：pread[page] = [n, edSum, sdSum]；pperf[page] = [n, lcpSum, ttfbSum, lcpN]
     pread: {},
     pperf: {},
+    // 页面表现：pstat[page] = [访问次数（含该页的会话）, 跳出次数, 页面停留秒数合计, 停留样本数]
+    pstat: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -217,6 +223,7 @@ function trimAgg(agg) {
   agg.clsHist = normHist(agg.clsHist, 4);
   agg.pread = trimPairMap(agg.pread, 60, 3);
   agg.pperf = trimPairMap(agg.pperf, 40, 4);
+  agg.pstat = trimPairMap(agg.pstat, 60, 4);
   return agg;
 }
 
@@ -228,7 +235,7 @@ function trimAgg(agg) {
 export function aggregate(events, { siteId, date, scope = "day", hour = null }) {
   const agg = emptyAgg(siteId, date, scope, hour);
   const list = events
-    .filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e" || e.k === "g" || e.k === "v"))
+    .filter((e) => e && Number.isFinite(e.t) && (e.k === "p" || e.k === "e" || e.k === "g" || e.k === "v" || e.k === "x"))
     .sort((a, b) => a.t - b.t);
   const open = new Map();
   const sessions = [];
@@ -245,9 +252,29 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     inc(agg.exits, s.exitPath);
     // 流量渠道按「访问」的入口来源归类（站内后续页面浏览不重复计入渠道）
     inc(agg.channels, channelOf(s.ref, s.campaign));
+    // 页面表现：每个会话对访问过的页面记一次访问；只看了这一页的会话记为跳出
+    if (s.pages) {
+      for (const pg of s.pages) {
+        let ps = agg.pstat[pg];
+        if (!ps) ps = agg.pstat[pg] = [0, 0, 0, 0];
+        ps[0] += 1;
+        if (s.n === 1) ps[1] += 1;
+      }
+    }
   };
   const begin = (vid, ev, p) => {
-    const s = { start: ev.t, last: ev.t, n: 1, exitPath: p, seq: [p], ref: ev.r || "direct", campaign: ev.u || "" };
+    const s = {
+      start: ev.t,
+      last: ev.t,
+      n: 1,
+      exitPath: p,
+      seq: [p],
+      ref: ev.r || "direct",
+      campaign: ev.u || "",
+      pages: new Set([p]),
+      lastPageT: ev.t,
+      lastPageP: p,
+    };
     open.set(vid, s);
     sessions.push(s);
     inc(agg.entries, p);
@@ -303,6 +330,15 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       if (lcp > 0) pf[3] += 1;
       continue;
     }
+    // 脚本错误：只记错误信息与所在页面，不计入浏览、会话与跳出
+    if (ev.k === "x") {
+      const msg = String(ev.m || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+      if (msg) {
+        inc(agg.errors, msg);
+        inc(agg.errorPages, ev.p || "/");
+      }
+      continue;
+    }
     if (ev.k === "e") {
       if (ev.e) {
         inc(agg.events, ev.e);
@@ -345,9 +381,18 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       close(s);
       s = begin(vid, ev, p);
     } else {
+      // 页面停留：上一页到这一页的间隔（同一会话内不超过 30 分钟），最后一页不计入
+      const dt = Math.max(0, ev.t - s.lastPageT);
+      let ps = agg.pstat[s.lastPageP];
+      if (!ps) ps = agg.pstat[s.lastPageP] = [0, 0, 0, 0];
+      ps[2] += dt / 1000;
+      ps[3] += 1;
       s.n += 1;
       s.last = ev.t;
       s.exitPath = p;
+      s.lastPageT = ev.t;
+      s.lastPageP = p;
+      if (s.pages.size < 24) s.pages.add(p);
       addStep(s, p);
     }
   }
@@ -455,6 +500,7 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     if (Array.isArray(a.clsHist)) for (let i = 0; i < 4; i++) out.clsHist[i] += Number(a.clsHist[i]) || 0;
     addArrMap(out.pread, a.pread, 3);
     addArrMap(out.pperf, a.pperf, 4);
+    addArrMap(out.pstat, a.pstat, 4);
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -1076,6 +1122,15 @@ function rangeShape(agg) {
     perfPages.push([p, v[0], ln ? Math.round(v[1] / ln) : 0, Math.round(v[2] / v[0]), ln]);
   }
   perfPages.sort((a, b) => b[2] - a[2] || b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  // 页面表现：按浏览量取前 20 个页面，返回 [页面, 浏览, 访问次数, 跳出次数, 平均停留秒]
+  const pageStats = [];
+  const pstat = agg.pstat && typeof agg.pstat === "object" ? agg.pstat : {};
+  for (const [p, pv] of pairs(agg.pages, 50)) {
+    const ps = pstat[p];
+    if (!Array.isArray(ps) || ps.length < 4) continue;
+    pageStats.push([p, pv, Math.round(ps[0]), Math.round(ps[1]), ps[3] ? Math.round(ps[2] / ps[3]) : 0]);
+    if (pageStats.length >= 20) break;
+  }
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1099,6 +1154,9 @@ function rangeShape(agg) {
     screens: pairs(agg.screens, 8),
     durHist: normHist(agg.durHist, 5),
     depthHist: normHist(agg.depthHist, 5),
+    pageStats,
+    errors: pairs(agg.errors, 20),
+    errorPages: pairs(agg.errorPages, 12),
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
     read: engN ? {
       n: engN,
@@ -1197,6 +1255,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       pv: agg ? agg.pv : 0,
       uv: agg ? uvOf(agg) : 0,
       sessions: agg ? agg.sessions : 0,
+      bounces: agg ? agg.bounces : 0,
+      dur: agg ? Math.round(agg.dur) : 0,
     });
   }
   const range = mergeAggs(rangeAggs, { siteId: site.id, date: today, scope: "range" });
@@ -1213,6 +1273,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       pv: a ? a.pv : 0,
       uv: a ? uvOf(a) : 0,
       sessions: a ? a.sessions : 0,
+      bounces: a ? a.bounces : 0,
+      dur: a ? Math.round(a.dur) : 0,
     });
   }
 
@@ -1249,6 +1311,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
         conversions,
         rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
         prevConversions: countGoal(prevAgg, name),
+        // 逐日转化次数（与 series 对齐），用于目标卡片里的迷你趋势柱图
+        series: rangeAggs.map((a) => countGoal(a, name)),
         sources: src.refs,
         sourceTotal: src.total,
       };
