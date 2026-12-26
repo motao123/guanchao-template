@@ -1084,6 +1084,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .log-bad { font-size: 11.5px; padding: 2px 7px; border-radius: 99px; background: var(--coral-soft); color: var(--coral); font-weight: 600; }
 .log-dev { color: var(--ink-3); }
 .log-note { color: var(--coral); }
-html.embed-mode .sidebar, html.embed-mode .mobilebar, html.embed-mode .scrim, html.embed-mode .crumb, html.embed-mode .readonly-banner { display: none !important; }
+html.embed-mode .sidebar, html.embed-mode .mobilebar, html.embed-mode .scrim, html.embed-mode .crumb, html.embed-mode .readonly-banner, html.embed-mode .demo-banner { display: none !important; }
 html.embed-mode .view { max-width: none; padding: 14px 16px 28px; }
 @media (max-width: 560px) { .ov-search { max-width: none; flex-basis: 100%; } }
