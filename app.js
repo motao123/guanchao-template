@@ -573,6 +573,17 @@
     return s ? ((b / s) * 100).toFixed(1) + "%" : "—";
   }
 
+  /** 金额格式化：分 → 带币种符号的金额（如 ¥1,234.00），异常币种退回「代码 + 数值」 */
+  function money(cents, cur) {
+    const n = (Number(cents) || 0) / 100;
+    const code = String(cur || "CNY").toUpperCase();
+    try {
+      return new Intl.NumberFormat("zh-CN", { style: "currency", currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+    } catch (err) {
+      return code + " " + n.toFixed(2);
+    }
+  }
+
   /* ================= 路由 ================= */
 
   function parseRoute() {
@@ -911,9 +922,12 @@
       const meta = [DEVICE_NAMES[x.d] || x.d, BROWSER_NAMES[x.b] || x.b, x.o ? (OS_NAMES[x.o] || x.o) : "", x.c ? countryName(x.c) : "", prettySource(x.r)].filter(Boolean).join(" · ");
       const pages = (x.pages || []).map((p) => `<span class="sess-page" title="${esc(p)}">${esc(pageDisplayName(labels, titles, p))}</span>`).join(`<span class="jr-arrow">${icon("chevron")}</span>`);
       const more = x.n > (x.pages || []).length ? `<span class="sess-more">… 共 ${x.n} 页</span>` : "";
+      const evs = Array.isArray(x.events) ? x.events : [];
+      const evHtml = evs.length ? `<div class="sess-events">${evs.map(([name, p]) => `<span class="sess-ev" title="发生于：${esc(pageDisplayName(labels, titles, p))}">${esc(name)}</span>`).join("")}</div>` : "";
       return `<div class="sess-item">
           <div class="sess-top"><span class="sess-time">${hhmm}</span><span class="sess-dur">${x.n} 页 · 停留 ${esc(plainDur(x.dur))}</span><span class="sess-meta" title="${esc(meta)}">${esc(meta)}</span></div>
           <div class="sess-pages">${pages}${more}</div>
+          ${evHtml}
         </div>`;
     }).join("");
     return `<div class="sess-head"><p class="detail-sub">今日最近 ${list.length} 个访问会话（同一访客 30 分钟内连续浏览算一次会话）· 不显示访客 IP</p><button class="btn btn-soft btn-sm" type="button" id="sessExport">导出 CSV</button></div><div class="sess-list">${rows}</div>`;
@@ -934,7 +948,7 @@
     const rows = [
       ["观潮 · 最近会话"],
       ["站点", (site && site.name) || (site && site.id) || "", "日期", (data && data.today) || "", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })],
-      ["时间", "停留（秒）", "页数", "入口页面", "页面序列", "来源", "设备", "浏览器", "系统", "地区", "推广渠道"],
+      ["时间", "停留（秒）", "页数", "入口页面", "页面序列", "来源", "设备", "浏览器", "系统", "地区", "推广渠道", "事件"],
     ];
     for (const x of list) {
       const dt = new Date(x.t);
@@ -943,6 +957,7 @@
         time, x.dur || 0, x.n || 0, pathCell(x.e), (x.pages || []).map(pathCell).join(" → "),
         prettySource(x.r || "direct"), DEVICE_NAMES[x.d] || x.d || "", BROWSER_NAMES[x.b] || x.b || "",
         OS_NAMES[x.o] || x.o || "", x.c ? countryName(x.c) : "", x.u || "",
+        (x.events || []).map(([name, p]) => `${name} @ ${pathCell(p)}`).join("；"),
       ]);
     }
     const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
@@ -1362,6 +1377,29 @@
         </div>`;
 
       const row4 = [];
+      // 转化价值：带金额的事件（t.js 的 data-gc-revenue / guanchao.track 第三参数）
+      if (r.revenue && Array.isArray(r.revenue.total) && r.revenue.total.length) {
+        const rev = r.revenue;
+        const totalTxt = rev.total.map(([cur, cents]) => money(cents, cur)).join(" + ");
+        const aovTxt = (rev.aov || []).map(([cur, cents]) => money(cents, cur)).join(" + ");
+        const cmpParts = (rev.total || []).slice(0, 2).map(([cur, cents]) => {
+          const pv = prev && prev.revenue ? Number(prev.revenue[cur]) || 0 : 0;
+          if (!pv) return "";
+          const chg = ((cents - pv) / pv) * 100;
+          const tone = chg > 2 ? "up" : chg < -2 ? "down" : "flat";
+          return `<span class="delta ${tone}">${chg > 0 ? "+" : ""}${chg.toFixed(1)}%</span>`;
+        }).filter(Boolean).join(" ");
+        const revEvents = (rev.events || []).slice(0, 5).map(([name, cur, n, cents]) => `<div class="rev-row"><span class="rev-name" title="${esc(name)}">${esc(pageName(name))}</span><em>${fmt(n)} 笔</em><b>${money(cents, cur)}</b></div>`).join("");
+        const revPages = (rev.pages || []).slice(0, 3).map(([p, cur, n, cents]) => `${pageName(p)} ${money(cents, cur)}`).join(" · ");
+        row4.push(`<div class="card" id="revenueCard">
+            <div class="card-head"><div><h2 class="card-title">转化价值</h2><p class="card-sub">带金额的事件共 ${fmt(rev.count)} 笔 · 客单价 ${aovTxt || "—"}</p></div></div>
+            <div class="card-body">
+              <div class="rev-total"><b>${totalTxt}</b>${cmpParts ? `<span class="rev-delta" title="${prevLabel}">${cmpParts}</span>` : ""}</div>
+              ${revEvents ? `<div class="rev-list">${revEvents}</div>` : ""}
+              ${revPages ? `<p class="err-pages" title="贡献价值的页面">主要页面：${esc(revPages)}</p>` : ""}
+            </div>
+          </div>`);
+      }
       if (r.browsers && r.browsers.length) {
         row4.push(card("浏览器", "按浏览量", `<div class="card-body">${rankList(r.browsers, { total: r.pv, limit: 6, nameFn: (k) => BROWSER_NAMES[k] || k, cls: "bars-sea" })}</div>`));
       }
@@ -1475,7 +1513,8 @@
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
           const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
           const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
-          const metaTxt = isProp ? `${prevTxt} · 属性条件，不统计来源` : `${prevTxt}${srcTxt ? ` · ${srcTxt}` : ""}`;
+          const revTxt = Array.isArray(g.revenue) && g.revenue.length ? ` · 价值 ${g.revenue.map(([cur, cents]) => money(cents, cur)).join(" + ")}` : "";
+          const metaTxt = (isProp ? `${prevTxt} · 属性条件，不统计来源` : `${prevTxt}${srcTxt ? ` · ${srcTxt}` : ""}`) + revTxt;
           const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
           const gmax = Math.max(1, ...gsv);
           const spark = gsv.length > 1 ? `<span class="goal-spark" title="近 ${gsv.length} 天每日转化次数" aria-hidden="true">${gsv.map((v) => `<i style="height:${v > 0 ? Math.max(16, Math.round((v / gmax) * 100)) : 6}%"></i>`).join("")}</span>` : "";
@@ -3646,6 +3685,13 @@
     if (r.funnel && r.funnel.entered > 0) cparts.push(`转化漏斗完整走完 ${fmt(r.funnel.completed || 0)} 次，整体转化率 ${(r.funnel.rate || 0).toFixed(1)}%`);
     if (cparts.length) push("note", "转化", cparts.join("；"));
 
+    // 5b. 转化价值（带金额的事件）
+    if (r.revenue && Array.isArray(r.revenue.total) && r.revenue.total.length) {
+      const totalTxt = r.revenue.total.map(([cur, cents]) => money(cents, cur)).join(" + ");
+      const topRev = Array.isArray(r.revenue.events) && r.revenue.events.length ? `，贡献最多的是「${nameOf(r.revenue.events[0][0])}」（${fmt(r.revenue.events[0][2])} 笔）` : "";
+      push("note", "价值", `转化价值 ${totalTxt}，共 ${fmt(r.revenue.count)} 笔${topRev}`);
+    }
+
     // 6. 设备、地区与时段
     const struct = [];
     const devices = Array.isArray(r.devices) ? r.devices : [];
@@ -3759,6 +3805,11 @@
     if (r.funnel) {
       metrics.push(["转化漏斗", `完成 ${fmt(r.funnel.completed || 0)} 次`, `整体转化率 ${(r.funnel.rate || 0).toFixed(1)}%${r.funnel.prevCompleted ? ` · 上期 ${fmt(r.funnel.prevCompleted)} 次` : ""}`]);
     }
+    if (r.revenue && Array.isArray(r.revenue.total) && r.revenue.total.length) {
+      const totalTxt = r.revenue.total.map(([cur, cents]) => money(cents, cur)).join(" + ");
+      const aovTxt = (r.revenue.aov || []).map(([cur, cents]) => money(cents, cur)).join(" + ");
+      metrics.push(["转化价值", totalTxt, `${fmt(r.revenue.count || 0)} 笔 · 客单价 ${aovTxt}`]);
+    }
     const top = (title, arr, nameFn) => {
       const list = (arr || []).slice(0, 5);
       if (!list.length) return { html: "", lines: [] };
@@ -3778,7 +3829,15 @@
       return { html: `<div class="weekly-block"><h4>页面表现</h4>${rows}</div>`, lines: ["页面表现：", ...lines] };
     })();
     const digest = computeDigest(data);
+    const revBlock = (() => {
+      const list = Array.isArray(r.revenue && r.revenue.events) ? r.revenue.events.slice(0, 5) : [];
+      if (!list.length) return { html: "", lines: [] };
+      const rows = list.map(([name, cur, n, cents], i) => `<div class="weekly-row"><span>${i + 1}. ${esc(name)}</span><b>${money(cents, cur)} · ${fmt(n)} 笔</b></div>`).join("");
+      const lines = ["转化价值：", ...list.map(([name, cur, n, cents], i) => `  ${i + 1}. ${name}  ${money(cents, cur)}（${n} 笔）`)];
+      return { html: `<div class="weekly-block"><h4>转化价值</h4>${rows}</div>`, lines };
+    })();
     const blocks = [
+      revBlock,
       top("热门页面", r.pages, labelOf),
       pagePerf,
       top("来源", r.refs, prettySource),
@@ -3862,6 +3921,7 @@
     const defaultId = sites.length ? sites[0].id : "你的站点编号";
     const snip = (id) => `<script defer src="${BASE}/t.js" data-site="${id}"><\/script>`;
     const eventSnip = `<button onclick="guanchao.track('复制代码')">复制代码</button>`;
+    const declSnip = `<button data-gc-event="购买 · 会员" data-gc-prop-套餐="年度" data-gc-revenue="199" data-gc-currency="CNY">立即购买</button>`;
     const selector = sites.length > 1
       ? `<label class="guide-pick"><span>站点</span><select id="guideSite" class="guide-select">${sites.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}（${esc(s.id)}）</option>`).join("")}</select></label>`
       : "";
@@ -3882,7 +3942,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 7.2 KB（terser 压缩后，gzip 传输约 3.1 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 8.3 KB（terser 压缩后，gzip 传输约 3.4 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -3892,6 +3952,12 @@
               <pre>${esc(eventSnip)}</pre>
               <button class="code-copy" type="button" data-copy="${esc(eventSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
+            <p>也可以完全不写 JS：给任意元素加 <span class="ic">data-gc-event="事件名"</span>，点击时自动上报；还能用 <span class="ic">data-gc-prop-键="值"</span> 带最多 5 个属性，用 <span class="ic">data-gc-revenue="金额"</span> 与 <span class="ic">data-gc-currency="币种"</span> 记录成交金额（币种默认 CNY）：</p>
+            <div class="code-block">
+              <pre>${esc(declSnip)}</pre>
+              <button class="code-copy" type="button" data-copy="${esc(declSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
+            </div>
+            <p>记录成交金额也可以写 JS：<span class="ic">guanchao.track("购买 · 会员", { 套餐: "年度" }, { revenue: 199, currency: "CNY" })</span>。看板会出现「转化价值」卡片（合计、客单价、贡献事件 / 页面，以及目标价值），并同步到数据解读、周报与 CSV 导出。</p>
             <p class="muted" style="font-size:12.5px">单页应用里路由切换会自动补发浏览量，无需额外代码。</p>
           </div>
           <div class="card guide-step">
@@ -3910,6 +3976,7 @@
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
+              <li>${icon("check")}<span>事件可选的成交金额与币种（由 data-gc-revenue / track 第三参数显式传入）</span></li>
               <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
             </ul>
           </div>
@@ -4291,6 +4358,20 @@
         const src = Array.isArray(g.sources) && g.sources.length ? g.sources.map(([ref, n]) => `${prettySource(ref)} ${n}`).join("；") : "";
         rows.push([labelOf(g.name), g.conversions, (g.rate || 0).toFixed(1) + "%", g.prevConversions || 0, src]);
       }
+    }
+    if (r.revenue && Array.isArray(r.revenue.total) && r.revenue.total.length) {
+      rows.push(["转化价值", "币种", "金额", "笔数"]);
+      for (const [cur, cents] of r.revenue.total) rows.push(["合计", cur, (cents / 100).toFixed(2), r.revenue.count || 0]);
+      rows.push(["客单价", (r.revenue.aov || []).map(([cur, c]) => `${cur} ${(c / 100).toFixed(2)}`).join("；")]);
+      const revPart = (title, arr) => {
+        if (!Array.isArray(arr) || !arr.length) return;
+        rows.push([title, "币种", "金额", "笔数"]);
+        for (const [name, cur, n, cents] of arr) rows.push([title === "转化价值 · 页面" ? labelOf(name) : title === "转化价值 · 来源" ? prettySource(name) : name, cur, (cents / 100).toFixed(2), n]);
+      };
+      revPart("转化价值 · 事件", r.revenue.events);
+      revPart("转化价值 · 页面", r.revenue.pages);
+      revPart("转化价值 · 来源", r.revenue.sources);
+      rows.push([]);
     }
     rows.push([]);
     rows.push(["日期", "浏览量", "访客数", "访问次数"]);

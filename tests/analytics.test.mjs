@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf, centsOf, cleanCurrency } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -927,15 +927,19 @@ test("recentSessions 按访客 30 分钟会话分组并返回最新会话", asyn
   assert.equal(list[0].e, "/c");
   assert.equal(list[0].n, 1);
   assert.equal(list[0].dur, 0);
-  assert.equal(list[1].e, "/b");
-  assert.equal(list[1].d, "mobile");
-  assert.equal(list[1].n, 1);
-  assert.equal(list[2].e, "/");
-  assert.equal(list[2].x, "/b");
-  assert.equal(list[2].n, 2);
-  assert.equal(list[2].dur, 8);
-  assert.deepEqual(list[2].pages, ["/", "/b"]);
-  assert.equal(list[2].r, "baidu.com");
+  // v31：自定义事件跟随所在会话（/ → /b 后 10 秒的「注册」），会话最后活动时间顺延到事件时刻
+  assert.equal(list[1].e, "/");
+  assert.equal(list[1].x, "/b");
+  assert.equal(list[1].n, 2);
+  assert.equal(list[1].dur, 10);
+  assert.deepEqual(list[1].pages, ["/", "/b"]);
+  assert.equal(list[1].r, "baidu.com");
+  assert.deepEqual(list[1].events, [["注册", "/b"]]);
+  assert.equal(list[2].e, "/b");
+  assert.equal(list[2].d, "mobile");
+  assert.equal(list[2].n, 1);
+  assert.equal(list[2].dur, 0);
+  assert.deepEqual(list[2].events, []);
   assert.equal("v" in list[0], false);
   // 限制条数
   const one = await recentSessions(db, site, now, { fresh: true, limit: 1 });
@@ -1246,4 +1250,67 @@ test("严格连续漏斗：中间夹杂其他页面时按顺序算完成、严�
   assert.equal(funnelSources(ag3, ["/", "/thanks", "注册"], 6, "strict").total, 1);
   // 严格模式的两步漏斗（只要求连续出现两个步骤）
   assert.deepEqual(funnelCounts(ag2, ["/thanks", "注册"], "strict"), [1, 1]);
+});
+
+
+test("转化价值：重复范围汇总、无效金额过滤与目标价值（v31）", async () => {
+  assert.equal(centsOf(99.5), 9950);
+  assert.equal(centsOf(0.004), 0);
+  assert.equal(centsOf(-1), 0);
+  assert.equal(centsOf("abc"), 0);
+  assert.equal(cleanCurrency("usd"), "USD");
+  assert.equal(cleanCurrency("yuan"), "CNY");
+  assert.equal(cleanCurrency(""), "CNY");
+
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/", v: "r1", h: 10, r: "baidu.com" }),
+    { t: t0 + 5000, k: "e", e: "购买", p: "/", v: "r1", h: 10, rv: 9900, rc: "CNY", a: { 套餐: "专业版" } },
+    { t: t0 + 9000, k: "e", e: "购买", p: "/", v: "r1", h: 10, rv: 10000, rc: "CNY" },
+    ev({ t: t0 + 30000, p: "/", v: "r2", h: 10, r: "zhihu.com" }),
+    { t: t0 + 33000, k: "e", e: "打赏", p: "/", v: "r2", h: 10, rv: 500, rc: "USD" },
+    { t: t0 + 36000, k: "e", e: "赠品", p: "/", v: "r2", h: 10, rv: 0, rc: "CNY" },
+    { t: t0 + 40000, k: "e", e: "购买", p: "/thanks", v: "r2", h: 10, rv: 50, rc: "cny" },
+  ];
+  const agg = aggregate(events, { siteId: "rev", date: "2026-12-25", scope: "day" });
+  assert.equal(agg.rev.CNY, 9900 + 10000 + 50);
+  assert.equal(agg.rev.USD, 500);
+  assert.equal(agg.revCnt.CNY, 3);
+  assert.equal(agg.revCnt.USD, 1);
+  assert.deepEqual(agg.revEv["购买\tCNY"], [3, 19950]);
+  assert.deepEqual(agg.revEv["打赏\tUSD"], [1, 500]);
+  assert.deepEqual(agg.revPage["/\tCNY"], [2, 19900]);
+  assert.deepEqual(agg.revPage["/thanks\tCNY"], [1, 50]);
+  assert.deepEqual(agg.revRef["baidu.com\tCNY"], [2, 19900]);
+  assert.deepEqual(agg.revRef["zhihu.com\tCNY"], [1, 50]);
+  assert.deepEqual(agg.revRef["zhihu.com\tUSD"], [1, 500]);
+  // 无金额事件不入账
+  assert.equal(agg.revEv["赠品\tCNY"], undefined);
+
+  const agg2 = aggregate([
+    ev({ t: t0 + 86400000, p: "/", v: "r3", h: 10 }),
+    { t: t0 + 86400000 + 3000, k: "e", e: "购买", p: "/", v: "r3", h: 10, rv: 100, rc: "CNY" },
+  ], { siteId: "rev", date: "2026-12-26", scope: "day" });
+  const merged = mergeAggs([agg, agg2], { siteId: "rev", date: "2026-12-26", scope: "range" });
+  assert.equal(merged.rev.CNY, 9900 + 10000 + 50 + 100);
+  assert.deepEqual(merged.revEv["购买\tCNY"], [4, 20050]);
+  assert.equal(merged.revCnt.CNY, 4);
+
+  // buildStats：范围值、事件/页面/来源明细、目标价值与上期价值
+  const db = memoryDb();
+  await db.setJSON("ev/rev/2026-12-25/10/0001.json", ev({ t: t0, p: "/", v: "z1", h: 10 }));
+  await db.setJSON("ev/rev/2026-12-25/10/0002.json", { t: t0 + 3000, k: "e", e: "购买", p: "/", v: "z1", h: 10, rv: 9900, rc: "CNY" });
+  await db.setJSON("ev/rev/2026-12-24/10/0001.json", ev({ t: t0 - 86400000, p: "/", v: "z0", h: 10 }));
+  await db.setJSON("ev/rev/2026-12-24/10/0002.json", { t: t0 - 86400000 + 3000, k: "e", e: "购买", p: "/", v: "z0", h: 10, rv: 5000, rc: "CNY" });
+  const site = { id: "rev", tz: TZ, domains: ["rev.test"], goals: ["购买"] };
+  const st = await buildStats(db, site, 1, Date.UTC(2026, 11, 25, 8, 0, 0), { fresh: true });
+  assert.deepEqual(st.range.revenue.total, [["CNY", 9900]]);
+  assert.equal(st.range.revenue.count, 1);
+  assert.deepEqual(st.range.revenue.aov, [["CNY", 9900]]);
+  assert.deepEqual(st.range.revenue.events, [["购买", "CNY", 1, 9900]]);
+  assert.deepEqual(st.range.revenue.pages, [["/", "CNY", 1, 9900]]);
+  assert.deepEqual(st.range.revenue.sources, [["direct", "CNY", 1, 9900]]);
+  assert.deepEqual(st.range.goals[0].revenue, [["CNY", 9900]]);
+  assert.equal(st.prev.revenue.CNY, 5000);
+  assert.equal(st.range.events.find(([n]) => n === "购买")[1], 1);
 });

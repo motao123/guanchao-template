@@ -19,6 +19,8 @@ import {
   countryFromTz,
   cleanLang,
   screenBucket,
+  centsOf,
+  cleanCurrency,
   MAX_EVENT_BYTES,
 } from "./_core.js";
 import { readAuth, baseSecret, visitorHashWithSalt } from "./_auth.js";
@@ -200,6 +202,12 @@ export async function onRequestPost({ request, env }) {
       ev.e = name;
       const props = cleanProps(body.a);
       if (props) ev.a = props;
+      // 转化价值：事件可带成交金额 rv（小数金额，入库存整数分）与币种 rc（缺省 CNY）
+      const cents = centsOf(body.rv);
+      if (cents > 0) {
+        ev.rv = cents;
+        ev.rc = cleanCurrency(body.rc);
+      }
     }
     if (country && (kind === "p" || kind === "e")) ev.c = country;
     if (kind === "p" && campaign) ev.u = campaign;

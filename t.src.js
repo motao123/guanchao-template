@@ -221,9 +221,18 @@
 
   // 外链与文件下载：点击时自动记为事件，可用 data-clicks="off" 关闭；单个链接可加 data-no-track 跳过
   var DOWNLOAD_RE = /\.(pdf|zip|rar|7z|gz|tgz|tar|docx?|xlsx?|pptx?|csv|txt|rtf|epub|apk|dmg|exe|msi|mp3|wav|flac|mp4|mov|webm|avi|png|jpe?g|gif|svg|webp)$/i;
+  // 元素自身或祖先带 data-gc-event 时由声明式事件统一上报，避免与自动外链/下载重复
+  function hasDec(el) {
+    while (el && el !== d) {
+      if (el.getAttribute && el.hasAttribute("data-gc-event")) return true;
+      el = el.parentNode;
+    }
+    return false;
+  }
   function trackClick(a, ev) {
     if (ev && typeof ev.button === "number" && ev.button !== 0) return;
     if (a.hasAttribute("data-no-track")) return;
+    if (hasDec(a)) return;
     var href = a.getAttribute("href") || "";
     if (!href || href.charAt(0) === "#") return;
     var u;
@@ -336,10 +345,48 @@
     return n ? out : null;
   }
 
+  // 声明式事件：给任意元素加 data-gc-event="事件名"，可带 data-gc-prop-键="值"（最多 5 个）、data-gc-revenue（金额）与 data-gc-currency（币种，默认 CNY）；点击时自动上报
+  d.addEventListener("click", function (ev) {
+    try {
+      if (ev && typeof ev.button === "number" && ev.button !== 0) return;
+      var el = ev.target;
+      while (el && el !== d && !(el.getAttribute && el.hasAttribute("data-gc-event"))) el = el.parentNode;
+      if (!el || el === d || !el.getAttribute || el.hasAttribute("data-no-track")) return;
+      var name = String(el.getAttribute("data-gc-event") || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+      if (!name) return;
+      var props = null, attrs = el.attributes || [], pn = 0;
+      for (var i = 0; i < attrs.length; i++) {
+        var an = attrs[i].name || "";
+        if (an.indexOf("data-gc-prop-") === 0 && pn < 5) {
+          var pk = an.slice(13).trim().slice(0, 20);
+          var pv = String(attrs[i].value || "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 40);
+          if (pk && pv) { if (!props) props = {}; props[pk] = pv; pn++; }
+        }
+      }
+      var extra = null;
+      var rv = Number(el.getAttribute("data-gc-revenue"));
+      if (isFinite(rv) && rv > 0) {
+        var cur = String(el.getAttribute("data-gc-currency") || "CNY").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+        extra = { rv: rv, rc: cur || "CNY" };
+      }
+      send("e", name, false, cleanProps(props), extra);
+    } catch (err) {}
+  }, true);
+
   w.guanchao = {
-    track: function (name, props) {
+    track: function (name, props, opts) {
       name = String(name == null ? "" : name).trim().slice(0, 40);
-      if (name) send("e", name, false, cleanProps(props));
+      if (!name) return;
+      var extra = null;
+      if (typeof opts === "number") opts = { revenue: opts };
+      if (opts && typeof opts === "object") {
+        var rv = Number(opts.revenue);
+        if (isFinite(rv) && rv > 0) {
+          var cur = String(opts.currency || "CNY").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
+          extra = { rv: rv, rc: cur || "CNY" };
+        }
+      }
+      send("e", name, false, cleanProps(props), extra);
     }
   };
 })();

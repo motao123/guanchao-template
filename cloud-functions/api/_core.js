@@ -218,6 +218,20 @@ export function goalInfo(goal) {
   return { type: "event", name: s };
 }
 
+/** 事件金额：客户端传小数金额，统一转为整数「分」（0.01–10 亿），无效或非正数返回 0 */
+export function centsOf(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const cents = Math.round(n * 100);
+  return cents > 0 && cents <= 1e11 ? cents : 0;
+}
+
+/** 币种：3 位大写字母代码，缺省或非法时按 CNY */
+export function cleanCurrency(raw) {
+  const s = String(raw == null ? "" : raw).trim().toUpperCase();
+  return /^[A-Z]{3}$/.test(s) ? s : "CNY";
+}
+
 /** 轻量转化目标：事件名（如「复制代码」）、带属性条件的事件（如「下载 类型=PDF」）或以 / 开头的页面路径；留空表示未设置 */
 export function parseGoal(input) {
   const s = String(input == null ? "" : input).replace(/[\u0000-\u001f\u007f]/g, "").trim();

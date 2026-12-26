@@ -1633,3 +1633,61 @@ test("登录记录：失败与成功均记录、不存 IP、最多保留 20 条�
   r = await callAuth({ action: "totp-disable", token, password: "NewPass-2026" });
   assert.equal(r.status, 200, JSON.stringify(r.data));
 });
+
+
+test("转化价值采集、目标价值与最近会话事件接口联动（v31）", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "rev-api", name: "价值接口", domains: "rev.test", public: true, goals: "购买" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://rev.test" };
+  await collect({ s: "rev-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "rev-api", k: "e", e: "购买", p: "/", a: { 套餐: "专业版" }, rv: 99.5, rc: "cny", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "rev-api", k: "p", p: "/", r: "https://www.zhihu.com/question/1", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.2" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "rev-api", k: "e", e: "购买", p: "/", rv: 200, rc: "USD", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.2" });
+  await new Promise((res) => setTimeout(res, 8));
+  // 无效金额（过小 / 负数 / 非数字）不记录金额字段，事件仍正常统计
+  await collect({ s: "rev-api", k: "p", p: "/", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.3" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "rev-api", k: "e", e: "购买", p: "/", rv: 0.004, z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.3" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "rev-api", k: "e", e: "赠品", p: "/", rv: -10, rc: "CNY", z: "Asia/Shanghai" }, { ...O, ip: "7.6.1.3" });
+
+  const raw = evKeys().filter((k) => k.startsWith("ev/rev-api/")).map((k) => JSON.parse(db.store.get(k)));
+  const rawBuy = raw.filter((e) => e.k === "e" && e.e === "购买");
+  assert.equal(rawBuy.length, 3);
+  const cnyEv = rawBuy.find((e) => e.rc === "CNY");
+  assert.ok(cnyEv, JSON.stringify(rawBuy));
+  assert.equal(cnyEv.rv, 9950);
+  assert.equal(cnyEv.rc, "CNY");
+  const usdEv = rawBuy.find((e) => e.rc === "USD");
+  assert.equal(usdEv.rv, 20000);
+  assert.ok(rawBuy.some((e) => e.rv === undefined && e.rc === undefined), JSON.stringify(rawBuy));
+  const gift = raw.find((e) => e.k === "e" && e.e === "赠品");
+  assert.equal(gift.rv, undefined);
+  assert.equal(gift.rc, undefined);
+
+  const stRes = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=rev-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await stRes.json();
+  assert.equal(stRes.status, 200, JSON.stringify(data));
+  assert.deepEqual(data.range.revenue.total, [["USD", 20000], ["CNY", 9950]]);
+  assert.equal(data.range.revenue.count, 2);
+  assert.deepEqual(data.range.revenue.events, [["购买", "USD", 1, 20000], ["购买", "CNY", 1, 9950]]);
+  assert.deepEqual(data.range.revenue.pages, [["/", "USD", 1, 20000], ["/", "CNY", 1, 9950]]);
+  assert.deepEqual(data.range.revenue.sources, [["zhihu.com", "USD", 1, 20000], ["baidu.com", "CNY", 1, 9950]]);
+  assert.equal(data.range.goals[0].conversions, 3);
+  assert.deepEqual(data.range.goals[0].revenue, [["USD", 20000], ["CNY", 9950]]);
+  assert.deepEqual(data.prev.revenue, {});
+
+  // 最近会话包含自定义事件（只记录事件名与所在页面，不含访客哈希）
+  const sess = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=rev-api&fresh=1", { method: "GET", token }), env });
+  const sdata = await sess.json();
+  assert.equal(sess.status, 200, JSON.stringify(sdata));
+  const withEv = sdata.sessions.filter((x) => x.events && x.events.length);
+  assert.equal(withEv.length, 3, JSON.stringify(sdata.sessions));
+  assert.ok(withEv.every((x) => x.events.some(([name, p]) => name === "购买" && p === "/")), JSON.stringify(withEv));
+  assert.equal("v" in sdata.sessions[0], false);
+
+  await callAdmin({ action: "sites.delete", id: "rev-api" }, { token });
+});

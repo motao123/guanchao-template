@@ -1003,6 +1003,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .sess-page { display: inline-flex; align-items: center; max-width: 190px; padding: 3px 8px; border-radius: 8px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sess-more { font-size: 11.5px; color: var(--ink-3); }
 .sess-pages .jr-arrow { width: 14px; height: 14px; color: var(--ink-4); flex: none; }
+.sess-events { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
+.sess-ev { display: inline-flex; align-items: center; max-width: 220px; padding: 2px 8px; border-radius: 999px; background: var(--coral-soft); color: var(--ink-2); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 转化价值卡片 */
+.rev-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 10px; }
+.rev-total b { font-size: 24px; font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rev-delta { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-3); }
+.rev-list { display: flex; flex-direction: column; gap: 6px; }
+.rev-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.rev-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.rev-row em { flex: none; font-style: normal; font-size: 11.5px; color: var(--ink-3); }
+.rev-row b { flex: none; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
 .totp-state { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12.5px; color: var(--ink-2); }
 .totp-state svg { width: 15px; height: 15px; color: var(--good); flex: none; }
 .totp-secret { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 11px; background: var(--surface-2); }
