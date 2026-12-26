@@ -4,10 +4,13 @@
 
 给独立站点用的轻量流量统计：不用 Cookie、不保存访客原始 IP，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 3.4 KB，接上就能用。
 
+[![使用 EdgeOne Makers 部署](https://cdnstatic.tencentcs.com/edgeone/pages/deploy.svg)](https://edgeone.ai/makers/new?repository-url=https%3A%2F%2Fgithub.com%2Fmotao123%2Fguanchao-template)
+
 - 线上地址：https://chao.imotao.com/
 - Makers 项目：`guanchao`（`makers-9zmr1slllfm2`，Provider Cnb，绑定 CNB 仓库 `code_free/guanchao`，push 到 main 自动部署）
 - 存储：EdgeOne Pages Blob，store 名 `guanchao-prod`（与演示版 `guanchao-demo` 完全隔离，部署后是零数据的干净状态）
-- 演示 / 预览版：仓库 `code_free/guanchao-demo`，地址 https://guanchao-demo.imotao.com/
+- 演示 / 预览版：仓库 `code_free/guanchao-demo`（GitHub 镜像 https://github.com/motao123/guanchao-demo ），地址 https://guanchao-demo.imotao.com/
+- 代码仓库：CNB `code_free/guanchao`（部署源）· GitHub 镜像 https://github.com/motao123/guanchao （与 CNB 同步，可直接 Clone / 下载 ZIP；模板镜像 https://github.com/motao123/guanchao-template ）
 
 ## 正式版与演示版的差别
 
@@ -247,7 +250,7 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 不用命令行，照着步骤点完即可。演示站 `#/deploy` 有界面版教程，未登录可看。
 
 1. **准备**：腾讯云账号并开通 EdgeOne Makers（https://console.cloud.tencent.com/edgeone/makers）；CNB / Gitee / GitHub 任一账号；一个域名（建议，平台临时预览链接只有 3 小时有效期）。加速区域含中国大陆时，域名需已完成 ICP 备案。
-2. **复制仓库**：打开模板仓库 https://cnb.cool/code_free/guanchao-template 点右上角「Fork」到自己命名空间（模板即正式版代码，与 `code_free/guanchao` 同步，不含示例看板与演示数据）；用 Gitee / GitHub 的在对应平台新建空仓库后导入或上传同一份代码。用 CNB 时保留根目录 `.cnb.yml`，它负责在推送后通知 Makers 重新部署。
+2. **复制仓库**：打开模板仓库（CNB：https://cnb.cool/code_free/guanchao-template ／ GitHub：https://github.com/motao123/guanchao-template ），点右上角「Fork」或「Use this template」复制到自己命名空间（模板即正式版代码，与正式版同步，不含示例看板与演示数据）；也可以在 Gitee 等平台新建空仓库后导入或下载 ZIP 上传同一份代码。用 CNB 时保留根目录 `.cnb.yml`，它负责在推送后通知 Makers 重新部署；用 GitHub / Gitee 导入的项目由平台原生集成自动部署，不需要该文件。
 3. **创建项目**：Makers 控制台「创建项目 → 导入 Git 仓库」，选择 Git 平台并完成授权，选中仓库与 `main` 分支。项目名任意；加速区域按域名是否备案选择；根目录 `/`；生产分支 `main`；构建命令留空。**不需要配置任何环境变量**，直接点「开始部署」。
 4. **开始部署**：等 1~3 分钟，成功后点「预览」可拿到临时链接（3 小时有效）。
 5. **绑定域名**：项目「域名管理 → 添加自定义域名」，按提示添加 CNAME 解析；再到 HTTPS 配置申请免费证书（自动续签）。
@@ -262,14 +265,18 @@ agg/<site>/<YYYY-MM-DD>.json            日聚合（最终数据，含 visitor �
 
 ```bash
 # 推送到 CNB 仓库 main 分支，即触发 Makers 自动部署（.cnb.yml 的 notify → EdgeOne Makers webhook）
+# 本机 origin 已同时推送 CNB 与 GitHub 镜像，一条命令两边同步
 git push origin main
+
+# 同步模板仓库（CNB 与 GitHub 镜像一起更新）
+git push template main:main
 
 # 环境变量（可选）：HASH_SALT 为访客哈希盐（不设置则用初始化时自动生成的随机盐）
 # 如需修改（在已链接项目的目录中）：
 edgeone makers env set HASH_SALT "<随机盐>" -e production
 ```
 
-> 本项目 Provider 为 Cnb，代码托管在 CNB 仓库 `code_free/guanchao`，由 `main` 分支 push 触发的 webhook 自动部署到 EdgeOne Makers；`edgeone makers deploy` 只适用于 Upload 型项目，不要对本项目使用。
+> 本项目 Provider 为 Cnb，部署源是 CNB 仓库 `code_free/guanchao`（GitHub 镜像 `motao123/guanchao` 仅同步代码，不参与部署），由 `main` 分支 push 触发的 webhook 自动部署到 EdgeOne Makers；`edgeone makers deploy` 只适用于 Upload 型项目，不要对本项目使用。
 
 ## 接入站点
 
