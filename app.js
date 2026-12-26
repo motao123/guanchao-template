@@ -24,6 +24,7 @@
     siteFrom: "",
     siteTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
+    moreOpen: localStorage.getItem("gc_more") === "1",
     trendMetric: localStorage.getItem("gc_metric") || "pvuv",
     totpRequired: false,
     totpSetup: null,
@@ -661,7 +662,7 @@
     try {
       if (state.token) {
         try {
-          data = await api(statsUrl(id, state.siteDays, true, "", from, to), { token: state.token });
+          data = await api(statsUrl(id, state.siteDays, false, "", from, to), { token: state.token });
         } catch (err) {
           if (err.status === 401) {
             clearToken();
@@ -674,7 +675,7 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays, true, share, from, to));
+        data = await api(statsUrl(id, state.siteDays, false, share, from, to));
         readOnly = true;
       }
     } catch (err) {
@@ -1993,16 +1994,23 @@
       const alertHtml = alerts.length
         ? `<div class="alert-strip" role="status">${alerts.map((a) => `<div class="alert-item ${a.level}">${icon("shield")}<span>${esc(a.text)}</span></div>`).join("")}</div>`
         : "";
-      body = `${alertHtml}${kpis}${insight}${digestCard}${goalCard}${liveCard}
-        <div class="dash-grid">${trendCard}${deviceCard}</div>
-        <div class="grid-2">${pagesCard}${refsCard}</div>
-        <div class="grid-2">${funnelCard}${journeysCard}</div>
-        ${segCard}
-        ${heatCard}
+      const moreBody = `${segCard}${heatCard}
         <div class="grid-2">${readCard}${perfCard}</div>
         ${retentionCard}
         <div class="grid-2">${recentCard}${qualityCard}</div>
         ${row4Html}`;
+      const moreHtml = `<details class="more-panel" id="morePanel"${state.moreOpen ? " open" : ""}>
+          <summary class="more-summary">
+            <span class="more-title">${icon("layers")}<b>更多分析</b><small>分群表现、活跃时段、内容阅读与加载性能、回访留存、最近访问、受众与体验</small></span>
+            <span class="more-hint"><i id="moreCount"></i><span id="moreToggleTxt">展开全部</span>${icon("chevron")}</span>
+          </summary>
+          <div class="more-body">${moreBody}</div>
+        </details>`;
+      body = `${alertHtml}${kpis}${insight}${digestCard}${goalCard}${liveCard}
+        <div class="dash-grid">${trendCard}${deviceCard}</div>
+        <div class="grid-2">${pagesCard}${refsCard}</div>
+        <div class="grid-2">${funnelCard}${journeysCard}</div>
+        ${moreHtml}`;
     }
 
     $("#view").innerHTML = `${banner}
@@ -2143,6 +2151,19 @@
         if (!item) return;
         ev.preventDefault();
         openGoalModal(s, Number(item.getAttribute("data-goal-idx")), data);
+      });
+    }
+    const morePanel = $("#morePanel");
+    if (morePanel) {
+      const moreCountEl = $("#moreCount");
+      const moreToggleTxt = $("#moreToggleTxt");
+      if (moreCountEl) moreCountEl.textContent = `共 ${morePanel.querySelectorAll(".more-body .card").length} 张卡片`;
+      const syncMore = () => { if (moreToggleTxt) moreToggleTxt.textContent = morePanel.open ? "收起" : "展开全部"; };
+      syncMore();
+      morePanel.addEventListener("toggle", () => {
+        state.moreOpen = morePanel.open;
+        try { localStorage.setItem("gc_more", morePanel.open ? "1" : "0"); } catch (err) { /* ignore */ }
+        syncMore();
       });
     }
     const cmpBtn = $("#cmpBtn");

@@ -1,0 +1,196 @@
+  /* ================= 路由 ================= */
+
+  function parseRoute() {
+    const raw = (location.hash || "").replace(/^#/, "") || "/";
+    const qi = raw.indexOf("?");
+    const path = qi >= 0 ? raw.slice(0, qi) : raw;
+    const params = new URLSearchParams(qi >= 0 ? raw.slice(qi + 1) : "");
+    const parts = path.split("/").filter(Boolean);
+    if (!parts.length) return { name: "overview", params };
+    if (parts[0] === "sites") return { name: "sites", params };
+    if (parts[0] === "guide") return { name: "guide", params };
+    if (parts[0] === "settings") return { name: "settings", params };
+    if (parts[0] === "site" && parts[1]) return { name: "site", id: decodeURIComponent(parts[1]), params };
+    return { name: "overview", params };
+  }
+
+  function markNav(name) {
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-nav") === name));
+  }
+
+  async function onRoute() {
+    clearInterval(state.timer);
+    state.timer = null;
+    closeDrawer();
+    const route = parseRoute();
+    state.route = route;
+    // 嵌入模式：?embed=1 时隐藏侧边导航与只读横幅，只保留看板内容（仍支持公开站点或分享令牌）
+    // 记住嵌入状态：看板内切换周期 / 自定义区间会重写 hash，需要继续带上 embed=1，避免 iframe 里突然露出侧边栏
+    const embed = route.name === "site" && (route.params.get("embed") === "1" || state.embed);
+    state.embed = embed;
+    document.documentElement.classList.toggle("embed-mode", embed);
+
+    if (route.name === "site") {
+      const d = parseInt(route.params.get("days") || "7", 10);
+      state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
+      const from = String(route.params.get("from") || "");
+      const to = String(route.params.get("to") || "");
+      const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+      state.siteFrom = dateOk(from) && dateOk(to) && from <= to ? from : "";
+      state.siteTo = state.siteFrom ? to : "";
+      state.shareToken = String(route.params.get("share") || "").trim();
+      await openSite(route.id);
+      return;
+    }
+
+    if (!state.token) {
+      showLogin();
+      return;
+    }
+    showShell();
+    markNav(route.name);
+    if (route.name === "settings") { renderSettings(); return; }
+    if (route.name === "overview") { await renderOverview(); return; }
+    if (route.name === "sites") { await renderSites(); return; }
+    if (route.name === "guide") {
+      if (!state.sites) {
+        try { await loadSites(); } catch (err) {
+          if (err.status === 401) { clearToken(); showLogin("登录已过期，请重新登录。"); return; }
+        }
+      }
+      renderGuide();
+      return;
+    }
+    location.hash = "#/";
+  }
+
+  /* ================= 看板：打开与刷新 ================= */
+
+  function statsUrl(id, days, fresh, share, from, to) {
+    const range = from && to ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : "";
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
+  }
+
+  async function openSite(id) {
+    showShell();
+    markNav("");
+    $("#view").innerHTML = dashboardSkeleton();
+    window.scrollTo(0, 0);
+    const seq = ++state.viewSeq;
+    const share = state.shareToken || "";
+    const from = state.siteFrom;
+    const to = state.siteTo;
+    let data = null;
+    let readOnly = false;
+
+    try {
+      if (state.token) {
+        try {
+          data = await api(statsUrl(id, state.siteDays, false, "", from, to), { token: state.token });
+        } catch (err) {
+          if (err.status === 401) {
+            clearToken();
+          } else if (err.status === 404) {
+            if (seq === state.viewSeq) renderNotFound(id);
+            return;
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (!data) {
+        data = await api(statsUrl(id, state.siteDays, false, share, from, to));
+        readOnly = true;
+      }
+    } catch (err) {
+      if (seq !== state.viewSeq) return;
+      if (err.status === 401) {
+        showLogin(share ? "分享链接无效或已过期，请登录后查看。" : "这个站点需要登录后查看。");
+        return;
+      }
+      if (err.status === 404) { renderNotFound(id); return; }
+      renderErrorView(err.message, () => openSite(id));
+      return;
+    }
+    if (seq !== state.viewSeq) return;
+
+    state.lastStats = data;
+    state.siteReadOnly = readOnly;
+    state.siteId = id;
+    paintSite(data, readOnly);
+    scheduleRefresh(id, readOnly);
+  }
+
+  function scheduleRefresh(id, readOnly) {
+    clearInterval(state.timer);
+    state.timer = setInterval(() => {
+      if (document.hidden) return;
+      if (state.route.name !== "site" || state.route.id !== id) return;
+      refreshSite(id, readOnly);
+    }, 30000);
+  }
+
+  async function refreshSite(id, readOnly, opts) {
+    if (state.refreshing) return;
+    state.refreshing = true;
+    try {
+      const manual = !!(opts && opts.manual);
+      const from = state.siteFrom;
+      const to = state.siteTo;
+      const data = await api(
+        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to),
+        readOnly ? {} : { token: state.token }
+      );
+      const sameRange = from && to ? data.from === from && data.to === to : data.days === state.siteDays;
+      if (state.route.name === "site" && state.route.id === id && sameRange) {
+        state.lastStats = data;
+        state.siteReadOnly = readOnly;
+        paintSite(data, readOnly, opts || {});
+      }
+    } catch (err) {
+      if (opts && opts.manual) toast(err.message || "刷新失败，请稍后再试");
+    } finally {
+      state.refreshing = false;
+      const btn = $("#refreshBtn");
+      if (btn) btn.classList.remove("is-spinning");
+    }
+  }
+
+  function repaintCharts() {
+    const data = state.lastStats;
+    if (!data) return;
+    const trendEl = $("#trendChart");
+    if (trendEl) renderTrend(trendEl, data);
+    const devEl = $("#deviceChart");
+    if (devEl) renderDonut(devEl, data.range.devices, data.range.pv);
+  }
+
+  function dashboardSkeleton() {
+    return `<div class="dash-head"><div class="dash-title">
+        <div class="skel" style="width:120px;height:12px"></div>
+        <div class="skel" style="width:220px;height:26px;margin-top:12px"></div>
+        <div class="skel" style="width:300px;height:13px;margin-top:12px"></div>
+      </div></div>
+      <div class="kpis">${'<div class="skel sk-kpi"></div>'.repeat(5)}</div>
+      <div class="dash-grid"><div class="skel sk-card"></div><div class="skel sk-card"></div></div>`;
+  }
+
+  function renderNotFound(id) {
+    $("#view").innerHTML = `<div class="card empty-board" style="margin-top:6px">
+      <div class="eb-icon">${icon("wave")}</div>
+      <h3>没有找到站点「${esc(id)}」</h3>
+      <p>这个站点可能已被删除，或者编号写错了。</p>
+      <div class="eb-actions"><a class="btn btn-primary" href="#/">回到总览</a></div>
+    </div>`;
+  }
+  function renderErrorView(message, retry) {
+    $("#view").innerHTML = `<div class="card empty-board" style="margin-top:6px">
+      <div class="eb-icon">${icon("wave")}</div>
+      <h3>数据没能加载出来</h3>
+      <p>${esc(message || "请稍后再试。")}</p>
+      <div class="eb-actions"><button class="btn btn-primary" id="errRetry" type="button">重新加载</button></div>
+    </div>`;
+    const b = $("#errRetry");
+    if (b) b.onclick = retry;
+  }
+
