@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, goalInfo, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -1200,4 +1200,43 @@ test("弹性漏斗、漏斗上期对比与带属性条件的目标（v27）", as
   assert.equal(strict.range.funnel.flex, false);
   assert.equal(strict.range.funnel.completed, 1);
   assert.deepEqual(strict.range.funnel.steps.map((x) => x.count), [3, 2, 1]);
+  // 严格连续（v28）：v1 的 / → /thanks → 注册 连续出现；v2 的注册在 /thanks 之前不算完成
+  const stStrict = await buildStats(db, { ...site, funnelMode: "strict", funnelFlex: false }, 1, now, { fresh: true });
+  assert.equal(stStrict.range.funnel.mode, "strict");
+  assert.equal(stStrict.range.funnel.flex, false);
+  assert.equal(stStrict.range.funnel.completed, 1);
+  assert.deepEqual(stStrict.range.funnel.steps.map((x) => x.count), [1, 1, 1]);
+  // 设备 × 渠道交叉分群（同为桌面访客：搜索 / 社交 / 直接）
+  assert.deepEqual(stStrict.range.segments.cross.map((x) => x.slice(0, 4)), [["desktop", "search", 2, 1], ["desktop", "social", 2, 1], ["desktop", "direct", 1, 1]]);
+  // 漏斗匹配方式解析（兼容旧 funnelFlex）
+  assert.equal(parseFunnelMode("strict"), "strict");
+  assert.equal(parseFunnelMode("flex"), "flex");
+  assert.equal(parseFunnelMode("order"), "order");
+  assert.equal(parseFunnelMode(undefined, true), "flex");
+  assert.equal(parseFunnelMode(undefined, false), "order");
+  assert.equal(parseFunnelMode("bogus"), "order");
+});
+
+test("严格连续漏斗：中间夹杂其他页面时按顺序算完成、严格连续不算（v28）", () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const ag2 = aggregate([
+    ev({ t: t0, p: "/", v: "w1", h: 10 }),
+    ev({ t: t0 + 1000, p: "/other", v: "w1", h: 10 }),
+    ev({ t: t0 + 2000, p: "/thanks", v: "w1", h: 10 }),
+    { t: t0 + 3000, k: "e", e: "注册", p: "/thanks", v: "w1", h: 10 },
+  ], { siteId: "v28", date: "2026-12-25", scope: "day" });
+  assert.deepEqual(funnelCounts(ag2, ["/", "/thanks", "注册"], "order"), [1, 1, 1]);
+  assert.deepEqual(funnelCounts(ag2, ["/", "/thanks", "注册"], "strict"), [0, 0, 0]);
+  assert.equal(funnelSources(ag2, ["/", "/thanks", "注册"], 6, "order").total, 1);
+  assert.equal(funnelSources(ag2, ["/", "/thanks", "注册"], 6, "strict").total, 0);
+  // 连续的 / → /thanks → 注册（事件）在严格模式下算完成
+  const ag3 = aggregate([
+    ev({ t: t0, p: "/", v: "x1", h: 10 }),
+    ev({ t: t0 + 1000, p: "/thanks", v: "x1", h: 10 }),
+    { t: t0 + 2000, k: "e", e: "注册", p: "/thanks", v: "x1", h: 10 },
+  ], { siteId: "v28", date: "2026-12-25", scope: "day" });
+  assert.deepEqual(funnelCounts(ag3, ["/", "/thanks", "注册"], "strict"), [1, 1, 1]);
+  assert.equal(funnelSources(ag3, ["/", "/thanks", "注册"], 6, "strict").total, 1);
+  // 严格模式的两步漏斗（只要求连续出现两个步骤）
+  assert.deepEqual(funnelCounts(ag2, ["/thanks", "注册"], "strict"), [1, 1]);
 });

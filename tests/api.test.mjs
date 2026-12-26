@@ -17,7 +17,7 @@ const { onRequestGet: badgeGet } = await import("../cloud-functions/api/badge.js
 const { onRequestGet: sessionsGet } = await import("../cloud-functions/api/sessions.js");
 const { dateKeyInTz, shiftDate } = await import("../cloud-functions/api/_core.js");
 const { dropLiveCache } = await import("../cloud-functions/api/_agg.js");
-const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt, totpCode } = await import("../cloud-functions/api/_auth.js");
+const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt, totpCode, withLoginLog, LOGIN_LOG_MAX } = await import("../cloud-functions/api/_auth.js");
 
 async function freshCaptcha() {
   const auth = await readAuth(db, { refresh: true });
@@ -1469,6 +1469,18 @@ test("只读 API 密钥、弹性漏斗与带属性条件的目标接口联动（
   data = await res.json();
   assert.equal(data.range.funnel.flex, false);
   assert.equal(data.range.funnel.completed, 1);
+  // 严格连续模式（v28）与设备 × 渠道交叉
+  r = await callAdmin({ action: "sites.update", id: "v27-api", funnelMode: "strict" }, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.site.funnelMode, "strict");
+  assert.equal(r.data.site.funnelFlex, false);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v27-api&days=1&fresh=1", { method: "GET", token }), env });
+  data = await res.json();
+  assert.equal(data.range.funnel.mode, "strict");
+  assert.equal(data.range.funnel.flex, false);
+  assert.equal(data.range.funnel.completed, 1);
+  assert.deepEqual(data.range.funnel.steps.map((x) => x.count), [1, 1, 1]);
+  assert.deepEqual(data.range.segments.cross.map((x) => x.slice(0, 4)), [["desktop", "search", 2, 1], ["desktop", "social", 2, 1]]);
 
   await callAdmin({ action: "sites.delete", id: "v27-api", token });
 });
@@ -1531,4 +1543,37 @@ test("两步验证备用恢复码：开启时生成、登录可用一次、可�
   assert.equal(st.data.recoveryLeft, 0);
   r = await callAuth({ action: "totp-recovery", token, password: "NewPass-2026" });
   assert.equal(r.status, 409);
+});
+
+test("登录记录：失败与成功均记录、不存 IP、最多保留 20 条（v28）", async () => {
+  let c = await freshCaptcha();
+  let r = await callAuth({ action: "login", username: "admin", password: "wrong-pass", captchaId: c.id, captchaAnswer: c.answer });
+  assert.equal(r.status, 401);
+  r = await callAuth({ action: "login-log", token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.ok(Array.isArray(r.data.logins) && r.data.logins.length >= 1);
+  assert.equal(r.data.logins[0].ok, false);
+  assert.equal(r.data.logins[0].via, "password");
+  assert.match(r.data.logins[0].note, /账号或密码错误/);
+  assert.equal("ip" in r.data.logins[0], false);
+  assert.equal(typeof r.data.logins[0].t, "number");
+  assert.equal(typeof r.data.logins[0].b, "string");
+  assert.equal(typeof r.data.logins[0].o, "string");
+
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await callAuth({ action: "login-log", token });
+  assert.equal(r.data.logins[0].ok, true);
+  assert.equal(r.data.logins[0].via, "password");
+  // 未登录不可读
+  r = await callAuth({ action: "login-log" });
+  assert.equal(r.status, 401);
+  // 最多保留 LOGIN_LOG_MAX 条（FIFO）
+  let rec = { username: "admin" };
+  for (let i = 0; i < LOGIN_LOG_MAX + 5; i++) rec = withLoginLog(rec, { t: i, ok: i % 2 === 0, via: "password", b: "chrome", o: "windows" });
+  assert.equal(rec.logins.length, LOGIN_LOG_MAX);
+  assert.equal(rec.logins[0].t, 5);
+  assert.equal(rec.logins[rec.logins.length - 1].t, LOGIN_LOG_MAX + 4);
+  assert.equal("ip" in rec.logins[0], false);
 });

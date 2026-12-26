@@ -138,9 +138,10 @@ export function emptyAgg(siteId, date, scope, hour) {
     pperf: {},
     // 页面表现：pstat[page] = [访问次数（含该页的会话）, 跳出次数, 页面停留秒数合计, 停留样本数]
     pstat: {},
-    // 分群表现：segDev[device] / segCh[channel] = [浏览, 访问次数, 跳出次数, 停留秒数]
+    // 分群表现：segDev[device] / segCh[channel] / segX[device\tchannel] = [浏览, 访问次数, 跳出次数, 停留秒数]
     segDev: {},
     segCh: {},
+    segX: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -249,6 +250,7 @@ function trimAgg(agg) {
   agg.pstat = trimPairMap(agg.pstat, 60, 4);
   agg.segDev = trimPairMap(agg.segDev, 12, 4);
   agg.segCh = trimPairMap(agg.segCh, 12, 4);
+  agg.segX = trimPairMap(agg.segX, 36, 4);
   return agg;
 }
 
@@ -289,8 +291,8 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
         if (s.n === 1) ps[1] += 1;
       }
     }
-    // 分群表现（按设备 / 按渠道）：按会话累计浏览、访问次数、跳出与停留
-    const segKeys = [[agg.segDev, s.d || "other"], [agg.segCh, chKey]];
+    // 分群表现（按设备 / 按渠道 / 设备 × 渠道交叉）：按会话累计浏览、访问次数、跳出与停留
+    const segKeys = [[agg.segDev, s.d || "other"], [agg.segCh, chKey], [agg.segX, (s.d || "other") + "\t" + chKey]];
     for (const [map, key] of segKeys) {
       let row = map[key];
       if (!row) row = map[key] = [0, 0, 0, 0];
@@ -566,6 +568,7 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     addArrMap(out.pstat, a.pstat, 4);
     addArrMap(out.segDev, a.segDev, 4);
     addArrMap(out.segCh, a.segCh, 4);
+    addArrMap(out.segX, a.segX, 4);
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -663,8 +666,8 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
 }
 
 /** 单个聚合上的漏斗：返回每一步到达的会话数（按会话内步骤先后顺序贪心匹配）
-    flex=true 为弹性漏斗：只要求完成第一步与最后一步，中间步骤可选（仍统计经过人数） */
-export function funnelCounts(agg, steps, flex = false) {
+    mode：order（默认，按顺序）/ flex 或 true（弹性：只要求首步与末步）/ strict（每一步必须严格连续出现） */
+export function funnelCounts(agg, steps, mode = false) {
   const counts = new Array(steps.length).fill(0);
   if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length) return counts;
   const pageIndex = new Map();
@@ -673,6 +676,29 @@ export function funnelCounts(agg, steps, flex = false) {
   (agg.jevents || []).forEach((e, i) => eventIndex.set(e, "e" + i));
   const want = steps.map((step) => (step[0] === "/" ? pageIndex.get(step) : eventIndex.get(step)) || null);
   if (want.some((w) => w === null)) return counts;
+  const flex = mode === true || mode === "flex";
+  const strict = mode === "strict";
+  if (strict && steps.length >= 2) {
+    // 严格连续：在会话序列里找到一段与全部步骤完全一致的连续子序列（中间不能夹杂其它页面 / 事件）
+    for (const raw of agg.journeys) {
+      if (typeof raw !== "string") continue;
+      const tokens = raw.split(",");
+      for (let i = 0; i + want.length <= tokens.length; i++) {
+        let ok = true;
+        for (let j = 0; j < want.length; j++) {
+          if (tokens[i + j] !== want[j]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          for (let j = 0; j < want.length; j++) counts[j] += 1;
+          break;
+        }
+      }
+    }
+    return counts;
+  }
   if (flex && steps.length >= 2) {
     const first = want[0];
     const last = want[want.length - 1];
@@ -738,12 +764,27 @@ function countRefsBySessions(agg, match, limit) {
   return { total, refs: arr.slice(0, limit) };
 }
 
-/** 完成整个漏斗的会话按入口来源计数（只统计带来源记录的会话）；flex=true 时按弹性漏斗判断完成 */
-export function funnelSources(agg, steps, limit = 6, flex = false) {
+/** 完成整个漏斗的会话按入口来源计数（只统计带来源记录的会话）；mode 同 funnelCounts */
+export function funnelSources(agg, steps, limit = 6, mode = false) {
   if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length || !Array.isArray(steps) || steps.length < 2) return { total: 0, refs: [] };
   const want = funnelTokens(agg, steps);
   if (!want) return { total: 0, refs: [] };
-  if (flex) {
+  if (mode === "strict") {
+    return countRefsBySessions(agg, (tokens) => {
+      for (let i = 0; i + want.length <= tokens.length; i++) {
+        let ok = true;
+        for (let j = 0; j < want.length; j++) {
+          if (tokens[i + j] !== want[j]) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) return true;
+      }
+      return false;
+    }, limit);
+  }
+  if (mode === true || mode === "flex") {
     const first = want[0];
     const last = want[want.length - 1];
     return countRefsBySessions(agg, (tokens) => {
@@ -1396,6 +1437,17 @@ function rangeShape(agg) {
   const devPages = groupTabs(agg.pageDev, 0, 10);
   const devEvents = groupTabs(agg.evDev, 0, 8);
   const segDetailOf = (list, pagesMap, eventsMap) => list.map(([k]) => [k, pagesMap.get(k) || [], eventsMap.get(k) || []]);
+  // 设备 × 渠道交叉分群：[设备, 渠道, 浏览, 访问次数, 跳出次数, 停留秒数]，按访问次数降序（最多 12 条）
+  const segCross = Object.entries(agg.segX || {})
+    .map(([k, v]) => {
+      const i = k.indexOf("\t");
+      const dev = i >= 0 ? k.slice(0, i) : k;
+      const ch = i >= 0 ? k.slice(i + 1) : "";
+      return [dev, ch, Math.round(v[0] || 0), Math.round(v[1] || 0), Math.round(v[2] || 0), Number(v[3]) || 0];
+    })
+    .filter((r) => r[2] > 0 || r[3] > 0)
+    .sort((a, b) => b[3] - a[3] || b[2] - a[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    .slice(0, 12);
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1425,6 +1477,7 @@ function rangeShape(agg) {
     segments: {
       devices: segList(agg.segDev),
       channels: segList(agg.segCh),
+      cross: segCross,
       detail: {
         channels: segDetailOf(segList(agg.segCh), chPages, chEvents),
         devices: segDetailOf(segList(agg.segDev), devPages, devEvents),
@@ -1708,7 +1761,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   rangeOut.journeys = topJourneys(range, 8);
   const funnelSteps = Array.isArray(site.funnel) ? site.funnel : [];
   if (funnelSteps.length >= 2) {
-    const funnelFlex = !!site.funnelFlex;
+    const funnelMode = site.funnelMode === "strict" ? "strict" : (site.funnelMode === "flex" || (!site.funnelMode && site.funnelFlex) ? "flex" : "order");
     const total = new Array(funnelSteps.length).fill(0);
     const prevTotal = new Array(funnelSteps.length).fill(0);
     let sampled = false;
@@ -1720,7 +1773,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
         completedSeries.push(0);
         continue;
       }
-      const c = funnelCounts(a, funnelSteps, funnelFlex);
+      const c = funnelCounts(a, funnelSteps, funnelMode);
       for (let i = 0; i < total.length; i++) total[i] += c[i];
       completedSeries.push(c[c.length - 1]);
       if (Array.isArray(a.journeys)) tracked += a.sessions || 0;
@@ -1728,7 +1781,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     }
     for (const a of prevAggs) {
       if (!a) continue;
-      const c = funnelCounts(a, funnelSteps, funnelFlex);
+      const c = funnelCounts(a, funnelSteps, funnelMode);
       for (let i = 0; i < prevTotal.length; i++) prevTotal[i] += c[i];
       if (Array.isArray(a.journeys)) prevTracked += a.sessions || 0;
     }
@@ -1737,7 +1790,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     const prevEntered = prevTotal[0];
     const prevCompleted = prevTotal[prevTotal.length - 1];
     rangeOut.funnel = {
-      flex: funnelFlex,
+      mode: funnelMode,
+      flex: funnelMode === "flex",
       steps: funnelSteps.map((step, i) => ({
         step,
         count: total[i],
@@ -1758,7 +1812,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       series: completedSeries,
     };
     // 完成漏斗的会话按入口来源归因
-    const fs = funnelSources(range, funnelSteps, 6, funnelFlex);
+    const fs = funnelSources(range, funnelSteps, 6, funnelMode);
     rangeOut.funnel.sources = fs.refs;
     rangeOut.funnel.sourceTotal = fs.total;
   }

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { getDb, json, adminDenied, clientIp, sameSecret } from "./_core.js";
+import { getDb, json, adminDenied, clientIp, sameSecret, parseUa } from "./_core.js";
 import {
   AUTH_KEY,
   readAuth,
@@ -17,6 +17,7 @@ import {
   makeRecoveryCodes,
   hashRecovery,
   normRecovery,
+  withLoginLog,
 } from "./_auth.js";
 
 /* 观潮 · 管理员账号与登录：POST /api/auth
@@ -45,6 +46,19 @@ function tooMany(ip, now) {
 
 function bad(msg, status = 400) {
   return json({ ok: false, error: msg }, status);
+}
+
+/* 追加一条登录记录（成功 / 失败、方式、浏览器与系统；不记录 IP），返回更新后的账号记录 */
+async function recordLogin(db, auth, request, entry) {
+  try {
+    const ua = parseUa(request.headers.get("user-agent") || "");
+    const next = withLoginLog(auth, { t: Date.now(), ok: entry.ok, via: entry.via, b: ua.b, o: ua.o, note: entry.note || "" });
+    await db.setJSON(AUTH_KEY, next);
+    dropAuthCache();
+    return next;
+  } catch (err) {
+    return auth;
+  }
 }
 
 export async function onRequestPost({ request, env }) {
@@ -112,31 +126,52 @@ export async function onRequestPost({ request, env }) {
       const password = String(body.password || "");
       const userOk = !!username && sameSecret(username, auth.username);
       const passOk = verifyPassword(password, auth.passSalt, auth.passHash);
-      if (!userOk || !passOk) return bad("账号或密码不正确。", 401);
+      if (!userOk || !passOk) {
+        await recordLogin(db, auth, request, { ok: false, via: "password", note: "账号或密码错误" });
+        return bad("账号或密码不正确。", 401);
+      }
+      let via = "password";
       if (auth.totp && auth.totp.enabled) {
         const rawCode = String(body.totpCode || "").trim();
-        if (!rawCode) return bad("请输入两步验证的动态验证码或恢复码。", 401);
+        if (!rawCode) {
+          await recordLogin(db, auth, request, { ok: false, via: "totp", note: "未填写动态验证码" });
+          return bad("请输入两步验证的动态验证码或恢复码。", 401);
+        }
         const compact = rawCode.replace(/\s+/g, "");
         if (/^\d{6}$/.test(compact)) {
-          if (!verifyTotp(auth.totp.secret, compact, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 401);
+          if (!verifyTotp(auth.totp.secret, compact, now)) {
+            await recordLogin(db, auth, request, { ok: false, via: "totp", note: "动态验证码错误" });
+            return bad("动态验证码不正确，请核对手机时间后重试。", 401);
+          }
+          via = "totp";
         } else {
           // 非 6 位数字按备用恢复码校验：每个恢复码只能使用一次，用后从列表移除
           const h = hashRecovery(rawCode, auth.hashSalt);
           const list = Array.isArray(auth.totp.recovery) ? auth.totp.recovery : [];
           if (!h || !list.includes(h)) {
             const looks = /[A-Za-z-]/.test(rawCode) || normRecovery(rawCode).length === 8;
+            await recordLogin(db, auth, request, { ok: false, via: "recovery", note: "恢复码不正确或已使用" });
             return bad(looks ? "恢复码不正确或已经用过。" : "动态验证码不正确，请核对手机时间后重试。", 401);
           }
           const rest = list.filter((x) => x !== h);
-          const next = { ...auth, totp: { ...auth.totp, recovery: rest }, updatedAt: now };
-          await db.setJSON(AUTH_KEY, next);
-          dropAuthCache();
+          const base = { ...auth, totp: { ...auth.totp, recovery: rest }, updatedAt: now };
+          const next = await recordLogin(db, base, request, { ok: true, via: "recovery" });
           const token = makeSessionToken(next, env, now);
           return json({ ok: true, token, username: next.username, recoveryUsed: true, recoveryLeft: rest.length });
         }
       }
-      const token = makeSessionToken(auth, env, now);
-      return json({ ok: true, token, username: auth.username });
+      const next = await recordLogin(db, auth, request, { ok: true, via });
+      const token = makeSessionToken(next, env, now);
+      return json({ ok: true, token, username: next.username });
+    }
+
+    if (action === "login-log") {
+      const denied = await adminDenied(request, env, body.token);
+      if (denied) return bad(denied, 401);
+      const auth = await readAuth(db, { refresh: true });
+      if (!auth) return bad("管理员账号还没有设置。", 409);
+      const list = Array.isArray(auth.logins) ? auth.logins.slice().reverse() : [];
+      return json({ ok: true, logins: list.slice(0, 20) });
     }
 
     if (action === "totp-setup") {

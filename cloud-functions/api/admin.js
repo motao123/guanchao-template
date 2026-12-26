@@ -13,6 +13,7 @@ import {
   parseLabels,
   parseGroups,
   parseFunnel,
+  parseFunnelMode,
   parseRetention,
   parseCors,
   parseNotes,
@@ -119,7 +120,7 @@ export async function onRequestPost({ request, env }) {
         hook = parseHook(hookRaw, body.webhookType);
         if (!hook) return json({ ok: false, error: "Webhook 地址需为 https:// 开头的公网地址。" }, 400);
       }
-      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, goals, labels, groups, funnel, funnelFlex: !!body.funnelFlex, retention, cors, notes, createdAt: now, updatedAt: now };
+      const site = { id, name, domains, tz, public: !!body.public, exclude, goal, goals, labels, groups, funnel, funnelMode: parseFunnelMode(body.funnelMode, body.funnelFlex), retention, cors, notes, createdAt: now, updatedAt: now };
       if (hook) site.hook = hook;
       await db.setJSON(siteKey(id), site);
       dropSiteCache(id);
@@ -155,7 +156,9 @@ export async function onRequestPost({ request, env }) {
       if (body.labels !== undefined) next.labels = parseLabels(body.labels);
       if (body.groups !== undefined) next.groups = parseGroups(body.groups);
       if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
-      if (body.funnelFlex !== undefined) next.funnelFlex = !!body.funnelFlex;
+      if (body.funnelMode !== undefined) next.funnelMode = parseFunnelMode(body.funnelMode);
+      else if (body.funnelFlex !== undefined) next.funnelMode = body.funnelFlex ? "flex" : "order";
+      delete next.funnelFlex;
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);
       if (body.cors !== undefined) next.cors = parseCors(body.cors);
       if (body.notes !== undefined) next.notes = parseNotes(body.notes);
@@ -363,7 +366,7 @@ export async function onRequestPost({ request, env }) {
           goals,
           labels: parseLabels(raw.labels),
           funnel: parseFunnel(raw.funnel),
-          funnelFlex: raw.funnelFlex === true,
+          funnelMode: parseFunnelMode(raw.funnelMode, raw.funnelFlex),
           retention: parseRetention(raw.retention),
           cors: parseCors(raw.cors),
           notes: parseNotes(raw.notes),

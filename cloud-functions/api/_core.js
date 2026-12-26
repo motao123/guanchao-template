@@ -160,7 +160,8 @@ export function publicSite(site) {
     goals,
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
     funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
-    funnelFlex: !!site.funnelFlex,
+    funnelMode: funnelModeOf(site),
+    funnelFlex: funnelModeOf(site) === "flex",
     groups: Array.isArray(site.groups) ? site.groups.slice(0, 20) : [],
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
@@ -253,6 +254,22 @@ export function parseFunnel(input) {
     if (out.length >= 6) break;
   }
   return out.length >= 2 ? out : [];
+}
+
+/** 漏斗匹配方式：order（按顺序，默认）/ flex（只要求首步与末步）/ strict（每一步严格连续出现） */
+export function parseFunnelMode(input, legacyFlex) {
+  const v = String(input == null ? "" : input).trim().toLowerCase();
+  if (v === "flex" || v === "strict") return v;
+  if (v === "order") return "order";
+  if (input == null && legacyFlex === true) return "flex";
+  return "order";
+}
+
+/** 读取站点的漏斗匹配方式（兼容旧的 funnelFlex 布尔字段） */
+export function funnelModeOf(site) {
+  if (site && site.funnelMode === "strict") return "strict";
+  if (site && (site.funnelMode === "flex" || site.funnelFlex === true)) return "flex";
+  return "order";
 }
 
 /** 页面别名：接受对象或「路径 = 名称」文本行；最多 30 条，名称 ≤ 40 字 */

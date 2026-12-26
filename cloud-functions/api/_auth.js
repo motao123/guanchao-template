@@ -274,6 +274,22 @@ export function totpUri(secret, label) {
   return `otpauth://totp/${encodeURIComponent(issuer + ":" + label)}?secret=${encodeURIComponent(secret)}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
 
+/* ---------- 登录记录：最多保留 20 条（成功 / 失败、方式、浏览器与系统，不记录 IP） ---------- */
+export const LOGIN_LOG_MAX = 20;
+
+export function withLoginLog(auth, entry) {
+  const list = Array.isArray(auth.logins) ? auth.logins.slice(-(LOGIN_LOG_MAX - 1)) : [];
+  list.push({
+    t: Number(entry && entry.t) || Date.now(),
+    ok: !!(entry && entry.ok),
+    via: String((entry && entry.via) || "password").slice(0, 12),
+    b: String((entry && entry.b) || "").slice(0, 16),
+    o: String((entry && entry.o) || "").slice(0, 16),
+    note: String((entry && entry.note) || "").slice(0, 40),
+  });
+  return { ...auth, logins: list.slice(-LOGIN_LOG_MAX) };
+}
+
 /* ---------- 两步验证备用恢复码：8 个一次性码（XXXX-XXXX），只保存 SHA-256 哈希 ---------- */
 const RECOVERY_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 

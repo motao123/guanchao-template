@@ -16,6 +16,11 @@
     sites: null,
     route: { name: "overview" },
     siteDays: 7,
+    ovDays: 7,
+    ovSort: "pv",
+    ovQuery: "",
+    ovData: null,
+    embed: false,
     siteFrom: "",
     siteTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
@@ -579,6 +584,10 @@
     closeDrawer();
     const route = parseRoute();
     state.route = route;
+    // 嵌入模式：?embed=1 时隐藏侧边导航与只读横幅，只保留看板内容（仍支持公开站点或分享令牌）
+    const embed = route.name === "site" && route.params.get("embed") === "1";
+    state.embed = embed;
+    document.documentElement.classList.toggle("embed-mode", embed);
 
     if (route.name === "site") {
       const d = parseInt(route.params.get("days") || "7", 10);
@@ -1535,15 +1544,17 @@
       if (funnel && funnel.entered > 0) {
         const funnelBase = funnel.tracked != null ? funnel.tracked : r.sessions;
         const lastStep = funnel.steps.length - 1;
+        const fMode = funnel.mode || (funnel.flex ? "flex" : "order");
+        const fFlex = fMode === "flex";
         const rows = funnel.steps.map((st, i) => {
           const isEvent = st.step[0] !== "/";
-          const isOpt = !!funnel.flex && i > 0 && i < lastStep;
+          const isOpt = fFlex && i > 0 && i < lastStep;
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
           const prevPart = funnel.prevTracked ? ` · 上期 ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
           let sub;
           if (i === 0) sub = `进入漏斗的访问 · 占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%${prevPart}`;
           else if (isOpt) sub = `可选步骤 · 经过人数占首步 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
-          else if (funnel.flex) sub = `从首步到达这一步的转化率 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
+          else if (fFlex) sub = `从首步到达这一步的转化率 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
           else sub = `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%${prevPart}`;
           return `<div class="fn-step">
               <div class="fn-row">
@@ -1568,6 +1579,7 @@
           </div>
           ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
+          ${fMode === "strict" ? `<p class="fn-note">严格连续模式：相邻步骤之间不能夹杂其他页面或事件；任一步骤被跳过或被打断都不算完成。</p>` : ""}
           ${funnel.sampled ? `<p class="fn-note">访问量较大时，按每日最多 4000 次访问的步骤序列统计，结果为样本估算。</p>` : ""}`;
       } else if (configuredFunnel) {
         funnelBody = `<div class="fn-empty">
@@ -1582,7 +1594,7 @@
       }
       const funnelCard = `<div class="card funnel-card" id="funnelCard">
           <div class="card-head">
-            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? (funnel.flex ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
+            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? ((funnel.mode || (funnel.flex ? "flex" : "order")) === "flex" ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : (funnel.mode === "strict") ? `共 ${funnel.steps.length} 步 · 严格连续：每一步必须紧接着出现` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
             ${canEdit && (funnel || configuredFunnel) ? `<button class="btn btn-ghost btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
           </div>
           <div class="card-body">${funnelBody}</div>
@@ -1631,9 +1643,23 @@
         return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>
           <p class="ps-note">点击任意一行可查看该分群的热门页面与自定义事件；分群按每次访问的入口来源 / 设备归类。</p>`;
       };
+      const segCrossRows = (list) => {
+        const arr = Array.isArray(list) ? list : [];
+        if (!arr.length) return `<div class="empty-mini">设备 × 渠道交叉数据从升级后开始统计：升级前结算的旧日聚合没有交叉明细。</div>`;
+        const body = arr.map(([dev, ch, pv, sess, bounces, dur]) => {
+          const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
+          const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
+          const depth = sess ? (pv / sess).toFixed(1) : "0";
+          const label = (DEVICE_NAMES[dev] || dev) + " × " + channelName(ch);
+          return `<tr><td class="ps-page" title="${esc(label)}">${esc(DEVICE_NAMES[dev] || dev)} <span class="seg-cross-sep">×</span> ${esc(channelName(ch))}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
+        }).join("");
+        return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>设备 × 渠道</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>
+          <p class="ps-note">按每次访问同时归入设备与入口渠道，最多显示 12 个组合；需要更多细分时可在渠道页签下点开单个渠道查看热门页面与事件。</p>`;
+      };
       segTabs = [
         { key: "devices", label: "按设备", sub: "按访问会话的设备类型拆分 · 浏览与访问次数", html: segRows(seg && seg.devices, (k) => DEVICE_NAMES[k] || k, "devices") },
         { key: "channels", label: "按渠道", sub: "按访问入口来源与 utm 媒介归类 · 浏览与访问次数", html: segRows(seg && seg.channels, channelName, "channels") },
+        { key: "cross", label: "设备 × 渠道", sub: "同时按设备与入口渠道拆分 · 按访问次数", html: segCrossRows(seg && seg.cross) },
       ];
       const segCard = `<div class="card" id="segCard">
           <div class="card-head">
@@ -2340,8 +2366,18 @@
       <div class="site-grid">${'<div class="skel" style="height:196px;border-radius:18px"></div>'.repeat(3)}</div>`;
   }
 
+  function overviewDays() {
+    return state.ovDays === 1 || state.ovDays === 30 ? state.ovDays : 7;
+  }
+
+  function repaintOverview() {
+    const d = state.ovData;
+    if (d) paintOverview(d.sites, d.results, d.totalSites);
+  }
+
   async function renderOverview() {
     markNav("overview");
+    state.ovData = null;
     const seq = ++state.viewSeq;
     $("#view").innerHTML = `<div class="page-head">
         <div><h1 class="page-title">总览</h1><p class="page-sub">所有站点的访问概况，每 30 秒自动更新；点开卡片进入单个站点的看板。</p></div>
@@ -2350,10 +2386,29 @@
           <button class="btn btn-primary" id="ovNew" type="button">${icon("plus")}新建站点</button>
         </div>
       </div>
+      <div class="ov-tools">
+        <div class="seg" id="ovDays" role="tablist" aria-label="总览统计周期">
+          ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"]].map(([d, t]) => `<button type="button" role="tab" data-ov-days="${d}" aria-selected="${state.ovDays === d}" class="${state.ovDays === d ? "active" : ""}">${t}</button>`).join("")}
+        </div>
+        <select id="ovSort" class="guide-select ov-sort" aria-label="站点排序方式">
+          ${[["pv", "按浏览量排序"], ["uv", "按访客数排序"], ["name", "按名称排序"]].map(([v, t]) => `<option value="${v}"${state.ovSort === v ? " selected" : ""}>${t}</option>`).join("")}
+        </select>
+        <input id="ovSearch" class="ov-search" type="search" maxlength="40" placeholder="搜索站点名称、编号或域名" value="${esc(state.ovQuery)}" autocomplete="off" spellcheck="false" aria-label="搜索站点">
+      </div>
       <div id="ovBody">${overviewSkeleton()}</div>`;
     $("#ovNew").addEventListener("click", () => openSiteForm(null));
     const ovRefreshBtn = $("#ovRefresh");
     if (ovRefreshBtn) ovRefreshBtn.addEventListener("click", () => refreshOverview(true));
+    $$("#ovDays [data-ov-days]").forEach((btn) => btn.addEventListener("click", () => {
+      const d = Number(btn.getAttribute("data-ov-days")) || 7;
+      if (d === state.ovDays) return;
+      state.ovDays = d;
+      renderOverview();
+    }));
+    const ovSortEl = $("#ovSort");
+    if (ovSortEl) ovSortEl.addEventListener("change", () => { state.ovSort = ovSortEl.value; repaintOverview(); });
+    const ovSearchEl = $("#ovSearch");
+    if (ovSearchEl) ovSearchEl.addEventListener("input", debounce(() => { state.ovQuery = ovSearchEl.value.trim(); repaintOverview(); }, 160));
 
     let sites;
     try {
@@ -2381,8 +2436,9 @@
     }
 
     const showList = sites.slice(0, 12);
-    const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, 7), { token: state.token }).catch(() => null)));
+    const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, overviewDays()), { token: state.token }).catch(() => null)));
     if (seq !== state.viewSeq) return;
+    state.ovData = { sites: showList, results, totalSites: sites.length };
     paintOverview(showList, results, sites.length);
     scheduleOverview();
   }
@@ -2413,8 +2469,9 @@
       if (seq !== state.viewSeq || state.route.name !== "overview") return;
       if (!sites.length) return;
       const showList = sites.slice(0, 12);
-      const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, 7, manual), { token: state.token }).catch(() => null)));
+      const results = await Promise.all(showList.map((s) => api(statsUrl(s.id, overviewDays(), manual), { token: state.token }).catch(() => null)));
       if (seq !== state.viewSeq || state.route.name !== "overview") return;
+      state.ovData = { sites: showList, results, totalSites: sites.length };
       paintOverview(showList, results, sites.length);
       if (manual) toast("已刷新");
     } finally {
@@ -2423,20 +2480,44 @@
   }
 
   function paintOverview(sites, results, totalSites) {
-    let todayPv = 0, todayUv = 0, weekPv = 0, okCount = 0;
+    const days = overviewDays();
+    const periodTxt = days === 1 ? "今日" : `近 ${days} 天`;
+    const sortKey = state.ovSort === "uv" || state.ovSort === "name" ? state.ovSort : "pv";
+    const sortLabel = sortKey === "name" ? "按名称排序" : sortKey === "uv" ? "按访客数排序" : "按浏览量排序";
+    const q = String(state.ovQuery || "").trim().toLowerCase();
+    const viewItems = sites
+      .map((s, i) => ({ s, res: results[i] }))
+      .filter(({ s }) => !q || [s.name, s.id, (s.domains || []).join(" ")].some((v) => String(v || "").toLowerCase().includes(q)));
+    if (sortKey === "name") viewItems.sort((a, b) => String(a.s.name || "").localeCompare(String(b.s.name || ""), "zh-CN"));
+    else {
+      viewItems.sort((a, b) => {
+        const av = a.res && a.res.range ? Number(a.res.range[sortKey]) || 0 : 0;
+        const bv = b.res && b.res.range ? Number(b.res.range[sortKey]) || 0 : 0;
+        return bv - av;
+      });
+    }
+    sites = viewItems.map((x) => x.s);
+    results = viewItems.map((x) => x.res);
+    if (!sites.length) {
+      $("#ovBody").innerHTML = `<div class="card empty-board"><div class="eb-icon">${icon("wave")}</div><h3>没有匹配的站点</h3><p>换个关键词试试，或清空搜索框查看全部站点。</p></div>`;
+      return;
+    }
+    let todayPv = 0, todayUv = 0, weekPv = 0, okCount = 0, todaySessions = 0, todayBounces = 0;
     results.forEach((res) => {
       if (!res) return;
       okCount += 1;
       const last = res.series[res.series.length - 1] || { pv: 0, uv: 0 };
       todayPv += last.pv;
       todayUv += last.uv;
+      todaySessions += last.sessions || 0;
+      todayBounces += last.bounces || 0;
       weekPv += res.series.reduce((a, b) => a + b.pv, 0);
     });
     const summary = `<div class="ov-summary">
         <svg class="ov-sum-wave" viewBox="0 0 360 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 C60 30 110 30 170 70 S280 110 360 60" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/></svg>
         <div class="ov-sum-item"><small>今日浏览量</small><b>${fmt(todayPv)}</b></div>
         <div class="ov-sum-item"><small>今日访客</small><b>${fmt(todayUv)}</b></div>
-        <div class="ov-sum-item"><small>近 7 天浏览量</small><b>${fmt(weekPv)}</b></div>
+        <div class="ov-sum-item"><small>${days === 1 ? "今日跳出率" : periodTxt + "浏览量"}</small><b>${days === 1 ? (todaySessions ? ((todayBounces / todaySessions) * 100).toFixed(1) + "%" : "—") : fmt(weekPv)}</b></div>
         <div class="ov-sum-note"><i></i>${sites.length} 个站点 · 已加载 ${okCount} 个 · 更新于 ${timeStr()}</div>
       </div>`;
 
@@ -2454,7 +2535,7 @@
         <div class="site-card-metrics">
           <div><small>今日浏览</small><b>${last ? fmt(last.pv) : "—"}</b></div>
           <div><small>今日访客</small><b>${last ? fmt(last.uv) : "—"}</b></div>
-          <div><small>近 7 天</small><b>${res ? fmt(week) : "—"}</b></div>
+          <div><small>${days === 1 ? "今日跳出率" : periodTxt}</small><b>${res ? (days === 1 ? (last && last.sessions ? ((last.bounces / last.sessions) * 100).toFixed(1) + "%" : "—") : fmt(week)) : "—"}</b></div>
         </div>
         <div class="site-card-spark">${spark}</div>
       </a>`;
@@ -2474,29 +2555,33 @@
       const H = 150;
       const pad = { l: 8, r: 8, t: 14, b: 22 };
       const bw = (W - pad.l - pad.r) / combined.length;
+      // 超过 16 个日期点时按间隔显示横轴标签，避免挤在一起
+      const labelStep = combined.length > 16 ? Math.ceil(combined.length / 10) : 1;
       const bars = combined.map(([d, v], i) => {
         const h = Math.max(2, (v / maxV) * (H - pad.t - pad.b));
         const x = pad.l + i * bw + bw * 0.18;
         const y = H - pad.b - h;
-        return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="var(--aqua)" opacity="${v ? 0.85 : 0.2}"><title>${esc(d)} · ${fmt(v)} 次浏览</title></rect><text x="${(x + bw * 0.32).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--ink-3)">${esc(d.slice(5))}</text></g>`;
+        const label = i % labelStep === 0 ? `<text x="${(x + bw * 0.32).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--ink-3)">${esc(d.slice(5))}</text>` : "";
+        return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="var(--aqua)" opacity="${v ? 0.85 : 0.2}"><title>${esc(d)} · ${fmt(v)} 次浏览</title></rect>${label}</g>`;
       }).join("");
       trendBars = `<svg class="ov-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="跨站点近 7 天浏览趋势">${bars}</svg>`;
     }
+    const rankKey = sortKey === "uv" ? "uv" : "pv";
     const ranked = sites
-      .map((s, i) => ({
-        s,
-        week: results[i] ? results[i].series.reduce((a, b) => a + b.pv, 0) : 0,
-      }))
+      .map((s, i) => {
+        const rr = results[i] && results[i].range;
+        return { s, week: rr ? Number(rr[rankKey]) || 0 : 0 };
+      })
       .filter((x) => x.week > 0)
       .sort((a, b) => b.week - a.week)
       .slice(0, 5);
     const maxWeek = ranked.length ? Math.max(1, ranked[0].week) : 1;
     const rankHtml = ranked.length
       ? `<div class="ov-rank">${ranked.map((x, i) => `<a class="ov-rank-row" href="#/site/${encodeURIComponent(x.s.id)}"><span class="ov-rank-no">${i + 1}</span><span class="ov-rank-name">${esc(x.s.name)}</span><div class="ov-rank-bar"><i style="width:${Math.max(4, (x.week / maxWeek) * 100)}%"></i></div><b>${fmt(x.week)}</b></a>`).join("")}</div>`
-      : `<div class="empty-mini">近 7 天还没有访问数据</div>`;
+      : `<div class="empty-mini">${periodTxt}还没有访问数据</div>`;
     const ovCharts = `<div class="ov-charts">
-        <div class="card"><div class="card-head"><div><h2 class="card-title">跨站点趋势</h2><p class="card-sub">所有站点近 7 天每日浏览量合计</p></div></div><div class="card-body">${trendBars || `<div class="empty-mini">近 7 天还没有访问数据</div>`}</div></div>
-        <div class="card"><div class="card-head"><div><h2 class="card-title">站点排行</h2><p class="card-sub">按近 7 天浏览量 · 前 5 名</p></div></div><div class="card-body">${rankHtml}</div></div>
+        <div class="card"><div class="card-head"><div><h2 class="card-title">跨站点趋势</h2><p class="card-sub">所有站点${periodTxt}每日浏览量合计</p></div></div><div class="card-body">${trendBars || `<div class="empty-mini">${periodTxt}还没有访问数据</div>`}</div></div>
+        <div class="card"><div class="card-head"><div><h2 class="card-title">站点排行</h2><p class="card-sub">按${periodTxt}${rankKey === "uv" ? "访客数" : "浏览量"} · 前 5 名</p></div></div><div class="card-body">${rankHtml}</div></div>
       </div>`;
 
     // 站点对比表：近 7 天核心指标横向对比
@@ -2516,11 +2601,10 @@
           depth: sessions ? (r.pv || 0) / sessions : 0,
         };
       })
-      .filter(Boolean)
-      .sort((a, b) => b.pv - a.pv);
+      .filter(Boolean);
     const ovCompare = compareRows.length
       ? `<div class="card ov-compare-card">
-          <div class="card-head"><div><h2 class="card-title">站点对比</h2><p class="card-sub">近 7 天核心指标横向对比 · 按浏览量排序</p></div></div>
+          <div class="card-head"><div><h2 class="card-title">站点对比</h2><p class="card-sub">${periodTxt}核心指标横向对比 · ${sortLabel}</p></div></div>
           <div class="card-body"><div class="ps-wrap"><table class="ps-table ov-compare">
             <thead><tr><th>站点</th><th>浏览</th><th>访客</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead>
             <tbody>${compareRows.map((x) => `<tr>
@@ -2927,6 +3011,15 @@
     const badgeUrl = `${location.origin}/api/badge?site=${encodeURIComponent(site.id)}&days=7&metric=uv${badgeToken}`;
     const badgeHref = `${location.origin}${location.pathname}#/site/${encodeURIComponent(site.id)}?days=7${badgeToken}`;
     const badgeSnip = `<a href="${badgeHref}" target="_blank" rel="noopener"><img src="${badgeUrl}" alt="观潮访客" height="20"></a>`;
+    const embedBase = `${location.origin}${location.pathname}#/site/${encodeURIComponent(site.id)}?days=7&embed=1`;
+    const embedUrl = site.public ? embedBase : validShare ? `${embedBase}&share=${encodeURIComponent(validShare.token)}` : "";
+    const embedSnip = `<iframe src="${embedUrl}" title="${esc(site.name || site.id)} · 观潮看板" loading="lazy" style="width:100%;height:720px;border:1px solid #e2e8ee;border-radius:12px"></iframe>`;
+    const embedHtml = `<div class="badge-box embed-box"><h4>嵌入看板</h4>
+        ${embedUrl
+          ? `<div class="code-block"><pre>${esc(embedSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(embedSnip)}" title="复制嵌入代码" aria-label="复制嵌入代码">${icon("copy")}</button></div>
+             <p class="modal-note" style="font-size:12.5px">把这段 iframe 放到其他页面即可嵌入精简看板（隐藏侧边导航与只读横幅），高度可按需要调整。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后失效。"}</p>`
+          : `<p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入其他页面的 iframe 代码（嵌入模式会隐藏侧边导航）。</p>`}
+      </div>`;
     const badgeHtml = site.public || validShare
       ? `<div class="badge-box"><h4>公开数据徽标</h4>
           <div class="badge-preview"><span>预览</span><img src="${esc(badgeUrl)}" alt="观潮访客" height="20" loading="lazy"></div>
@@ -2954,6 +3047,7 @@
         <div class="share-list" id="shareList">${shareRowsHtml(site, shares)}</div>
         <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>；或带请求头 <span class="ic">X-Share-Token</span>；站点设置可配置跨域来源白名单（CORS）。</p>
         ${badgeHtml}
+        ${embedHtml}
         ${apiHtml}
       </div>`;
     const errEl = $("#shareError");
@@ -3335,9 +3429,9 @@
         <p class="modal-note">按访客在一个会话里的先后顺序填写 2–6 步：以 <span class="ic">/</span> 开头的是页面路径，其余按自定义事件名匹配（例如 <span class="ic">复制代码</span>）。可手动输入，也可以从下拉建议里选。</p>
         <div class="fn-fields" id="fnFields">${current.map(rowHtml).join("")}</div>
         <button class="btn btn-soft btn-sm fn-add" id="fnAdd" type="button"${current.length >= 6 ? " disabled" : ""}>${icon("plus")}<span>添加一步</span></button>
-        <label class="check fn-flex-check"><input type="checkbox" id="fnFlex" ${site.funnelFlex ? "checked" : ""}>
-          <span><b>弹性漏斗</b><small>只要求访客完成第一步和最后一步，中间步骤可以跳过；仍会显示每步的经过人数。</small></span>
-        </label>
+        <div class="fn-mode" role="radiogroup" aria-label="漏斗匹配方式">
+          ${[["order", "按顺序", "访客按先后顺序走完全部步骤即可，中间可以有其他页面或事件（默认）。"], ["flex", "弹性漏斗", "只要求访客完成第一步和最后一步，中间步骤可以跳过；仍会显示每步的经过人数。"], ["strict", "严格连续", "每一步必须是紧接着的下一个页面浏览或事件，中间不能夹杂其他动作。"]].map(([v, t, d]) => `<label class="check fn-mode-opt"><input type="radio" name="fnMode" value="${v}" ${(site.funnelMode || (site.funnelFlex ? "flex" : "order")) === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
+        </div>
         ${datalist}
         <p class="form-error" id="fnError" hidden></p>
         <div class="modal-actions">
@@ -3379,12 +3473,13 @@
         if (last) last.focus();
       });
     }
-    const saveFunnel = async (list, okMsg, flex) => {
-      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, funnel: list, funnelFlex: !!flex } });
+    const saveFunnel = async (list, okMsg, mode) => {
+      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, funnel: list, funnelMode: mode || "order" } });
       state.sites = null;
       if (res && res.site) {
         site.funnel = Array.isArray(res.site.funnel) ? res.site.funnel : [];
-        site.funnelFlex = !!res.site.funnelFlex;
+        site.funnelMode = res.site.funnelMode || "order";
+        site.funnelFlex = res.site.funnelFlex === true;
       }
       closeModal();
       toast(okMsg);
@@ -3401,8 +3496,8 @@
         const btn = $("#fnSave");
         if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
         try {
-          const flexEl = $("#fnFlex");
-          await saveFunnel(vals, "漏斗已保存", !!(flexEl && flexEl.checked));
+          const modeEl = document.querySelector('#fnForm input[name="fnMode"]:checked');
+          await saveFunnel(vals, "漏斗已保存", modeEl ? modeEl.value : "order");
         } catch (err) {
           if (btn) { btn.disabled = false; btn.textContent = "保存漏斗"; }
           fail(err.message || "保存失败，请稍后再试。");
@@ -3862,6 +3957,10 @@
             <div class="step-head"><span class="step-no">3</span><h3>两步验证</h3></div>
             <div id="totpBox"><p class="muted" style="font-size:12.5px">读取两步验证状态…</p></div>
           </div>
+          <div class="card guide-step">
+            <div class="step-head"><span class="step-no">4</span><h3>最近登录</h3></div>
+            <div id="loginLogBox"><p class="muted" style="font-size:12.5px">读取登录记录…</p></div>
+          </div>
         </div>
         <aside class="guide-side">
           <div class="card">
@@ -3937,6 +4036,36 @@
     if (out) out.addEventListener("click", onLogout);
     state.totpSetup = null;
     loadTotpState();
+    loadLoginLogs();
+  }
+
+  async function loadLoginLogs() {
+    const box = $("#loginLogBox");
+    if (!box) return;
+    try {
+      const res = await api("/api/auth", { method: "POST", token: state.token, body: { action: "login-log" } });
+      const list = Array.isArray(res.logins) ? res.logins : [];
+      if (!list.length) {
+        box.innerHTML = `<p class="muted" style="font-size:12.5px">暂无登录记录：下次登录后会在这里显示时间、结果与设备。</p>`;
+        return;
+      }
+      const viaText = { password: "密码", totp: "动态码", recovery: "恢复码" };
+      box.innerHTML = `<div class="log-list">${list.slice(0, 10).map((x) => {
+        const dt = new Date(x.t);
+        const when = `${dt.getMonth() + 1}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+        const dev = [BROWSER_NAMES[x.b] || x.b || "", OS_NAMES[x.o] || x.o || ""].filter(Boolean).join(" · ");
+        return `<div class="log-row">
+            <span class="log-time">${when}</span>
+            <span class="${x.ok ? "log-ok" : "log-bad"}">${x.ok ? "成功" : "失败"}</span>
+            <span class="log-via">${esc(viaText[x.via] || x.via || "密码")}</span>
+            <span class="log-dev" title="${esc(dev || "未知设备")}">${esc(dev || "未知设备")}</span>
+            ${x.ok ? "" : `<span class="log-note">${esc(x.note || "登录失败")}</span>`}
+          </div>`;
+      }).join("")}</div>
+      <p class="ps-note">保留最近 20 次登录尝试（含失败），最新在上；只记录时间、结果、验证方式与浏览器 / 系统，不记录 IP 地址。</p>`;
+    } catch (err) {
+      box.innerHTML = `<p class="muted" style="font-size:12.5px">读取登录记录失败，请稍后刷新重试。</p>`;
+    }
   }
 
   async function loadTotpState() {
