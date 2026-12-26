@@ -1403,6 +1403,11 @@ test("只读 API 密钥、弹性漏斗与带属性条件的目标接口联动（
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual(r.data.site.goals, ["注册 渠道=app", "注册", "/thanks"]);
   assert.equal(r.data.site.funnelFlex, true);
+  // v30：旧站点只有 funnelFlex、没有 funnelMode 时，只改其它字段也必须保留弹性漏斗
+  r = await callAdmin({ action: "sites.update", id: "v27-api", name: "v27 接口改名" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.site.funnelMode, "flex");
+  assert.equal(r.data.site.funnelFlex, true);
   assert.equal(r.data.site.apiKeyOn, false);
   assert.equal("apiKey" in r.data.site, false);
 
@@ -1576,4 +1581,55 @@ test("登录记录：失败与成功均记录、不存 IP、最多保留 20 条�
   assert.equal(rec.logins[0].t, 5);
   assert.equal(rec.logins[rec.logins.length - 1].t, LOGIN_LOG_MAX + 4);
   assert.equal("ip" in rec.logins[0], false);
+  // 显式时间戳 0 不当作缺失（v30）
+  const zeroRec = withLoginLog({ username: "admin" }, { t: 0, ok: true, via: "password", b: "chrome", o: "windows" });
+  assert.equal(zeroRec.logins[0].t, 0);
+
+  // 两步验证相关的登录记录：动态码错误 / 恢复码错误 / 恢复码成功（v30）
+  r = await callAuth({ action: "totp-setup", token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const secret2 = r.data.secret;
+  const code2 = totpCode(secret2, Math.floor(Date.now() / 30000));
+  r = await callAuth({ action: "totp-enable", token, totpCode: code2 });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const rec2 = r.data.recovery;
+  assert.equal(rec2.length, 8);
+
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: "000000" });
+  assert.equal(r.status, 401);
+  r = await callAuth({ action: "login-log", token });
+  assert.equal(r.data.logins[0].ok, false);
+  assert.equal(r.data.logins[0].via, "totp");
+  assert.match(r.data.logins[0].note, /动态验证码错误/);
+
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: "ABCD-EFGH" });
+  assert.equal(r.status, 401);
+  r = await callAuth({ action: "login-log", token });
+  assert.equal(r.data.logins[0].ok, false);
+  assert.equal(r.data.logins[0].via, "recovery");
+
+  // 恢复码登录时登录记录写入失败：必须整体失败、不签发 token，且恢复码不被消耗（可重放防护）
+  const origSetJSON = db.setJSON;
+  db.setJSON = async () => { throw new Error("storage down"); };
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: rec2[0] });
+  db.setJSON = origSetJSON;
+  assert.equal(r.status, 500, JSON.stringify(r.data));
+  assert.equal(r.data.ok, false);
+  assert.equal("token" in r.data, false);
+  assert.equal((await callAuth({ action: "status" })).data.recoveryLeft, 8);
+
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: rec2[0] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.recoveryUsed, true);
+  assert.equal(r.data.recoveryLeft, 7);
+  r = await callAuth({ action: "login-log", token });
+  assert.equal(r.data.logins[0].ok, true);
+  assert.equal(r.data.logins[0].via, "recovery");
+
+  r = await callAuth({ action: "totp-disable", token, password: "NewPass-2026" });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
 });

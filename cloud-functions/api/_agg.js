@@ -1,4 +1,4 @@
-import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, isAiHost, DEFAULT_TZ, goalInfo } from "./_core.js";
+import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, isAiHost, DEFAULT_TZ, goalInfo, funnelModeOf } from "./_core.js";
 
 /* 观潮 · 聚合与读取：事件（ev/…）→ 小时/日聚合（hour/agg/…）→ 接口返回 */
 
@@ -665,6 +665,21 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
   return trimAgg(out);
 }
 
+/** 严格连续：tokens 中是否存在一段与 want 完全一致的连续子序列 */
+function hasStrictRun(tokens, want) {
+  for (let i = 0; i + want.length <= tokens.length; i++) {
+    let ok = true;
+    for (let j = 0; j < want.length; j++) {
+      if (tokens[i + j] !== want[j]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
 /** 单个聚合上的漏斗：返回每一步到达的会话数（按会话内步骤先后顺序贪心匹配）
     mode：order（默认，按顺序）/ flex 或 true（弹性：只要求首步与末步）/ strict（每一步必须严格连续出现） */
 export function funnelCounts(agg, steps, mode = false) {
@@ -682,20 +697,8 @@ export function funnelCounts(agg, steps, mode = false) {
     // 严格连续：在会话序列里找到一段与全部步骤完全一致的连续子序列（中间不能夹杂其它页面 / 事件）
     for (const raw of agg.journeys) {
       if (typeof raw !== "string") continue;
-      const tokens = raw.split(",");
-      for (let i = 0; i + want.length <= tokens.length; i++) {
-        let ok = true;
-        for (let j = 0; j < want.length; j++) {
-          if (tokens[i + j] !== want[j]) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) {
-          for (let j = 0; j < want.length; j++) counts[j] += 1;
-          break;
-        }
-      }
+      if (!hasStrictRun(raw.split(","), want)) continue;
+      for (let j = 0; j < want.length; j++) counts[j] += 1;
     }
     return counts;
   }
@@ -770,19 +773,7 @@ export function funnelSources(agg, steps, limit = 6, mode = false) {
   const want = funnelTokens(agg, steps);
   if (!want) return { total: 0, refs: [] };
   if (mode === "strict") {
-    return countRefsBySessions(agg, (tokens) => {
-      for (let i = 0; i + want.length <= tokens.length; i++) {
-        let ok = true;
-        for (let j = 0; j < want.length; j++) {
-          if (tokens[i + j] !== want[j]) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) return true;
-      }
-      return false;
-    }, limit);
+    return countRefsBySessions(agg, (tokens) => hasStrictRun(tokens, want), limit);
   }
   if (mode === true || mode === "flex") {
     const first = want[0];
@@ -1443,10 +1434,10 @@ function rangeShape(agg) {
       const i = k.indexOf("\t");
       const dev = i >= 0 ? k.slice(0, i) : k;
       const ch = i >= 0 ? k.slice(i + 1) : "";
-      return [dev, ch, Math.round(v[0] || 0), Math.round(v[1] || 0), Math.round(v[2] || 0), Number(v[3]) || 0];
+      return [dev, ch, Math.round(v[0] || 0), Math.round(v[1] || 0), Math.round(v[2] || 0), Math.round(Number(v[3]) || 0)];
     })
     .filter((r) => r[2] > 0 || r[3] > 0)
-    .sort((a, b) => b[3] - a[3] || b[2] - a[2] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0))
+    .sort((a, b) => b[3] - a[3] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])))
     .slice(0, 12);
   return {
     pv: agg.pv,
@@ -1761,7 +1752,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   rangeOut.journeys = topJourneys(range, 8);
   const funnelSteps = Array.isArray(site.funnel) ? site.funnel : [];
   if (funnelSteps.length >= 2) {
-    const funnelMode = site.funnelMode === "strict" ? "strict" : (site.funnelMode === "flex" || (!site.funnelMode && site.funnelFlex) ? "flex" : "order");
+    const funnelMode = funnelModeOf(site);
     const total = new Array(funnelSteps.length).fill(0);
     const prevTotal = new Array(funnelSteps.length).fill(0);
     let sampled = false;

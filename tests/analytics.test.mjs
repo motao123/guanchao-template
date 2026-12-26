@@ -1206,8 +1206,15 @@ test("弹性漏斗、漏斗上期对比与带属性条件的目标（v27）", as
   assert.equal(stStrict.range.funnel.flex, false);
   assert.equal(stStrict.range.funnel.completed, 1);
   assert.deepEqual(stStrict.range.funnel.steps.map((x) => x.count), [1, 1, 1]);
-  // 设备 × 渠道交叉分群（同为桌面访客：搜索 / 社交 / 直接）
+  // 设备 × 渠道交叉分群（同为桌面访客：搜索 / 社交 / 直接），停留秒数取整
   assert.deepEqual(stStrict.range.segments.cross.map((x) => x.slice(0, 4)), [["desktop", "search", 2, 1], ["desktop", "social", 2, 1], ["desktop", "direct", 1, 1]]);
+  assert.ok(stStrict.range.segments.cross.every((x) => Number.isInteger(x[5])));
+  // 漏斗模式统一走 funnelModeOf（v30）：显式 order + 遗留 funnelFlex=true 时与 publicSite 一样按弹性计算
+  const stLegacy = await buildStats(db, { ...site, funnelMode: "order", funnelFlex: true }, 1, now, { fresh: true });
+  assert.equal(stLegacy.range.funnel.mode, "flex");
+  assert.equal(stLegacy.range.funnel.flex, true);
+  assert.equal(stLegacy.range.funnel.completed, 2);
+  assert.deepEqual(stLegacy.range.funnel.steps.map((x) => x.count), [3, 1, 2]);
   // 漏斗匹配方式解析（兼容旧 funnelFlex）
   assert.equal(parseFunnelMode("strict"), "strict");
   assert.equal(parseFunnelMode("flex"), "flex");

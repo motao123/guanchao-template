@@ -260,7 +260,6 @@ export function parseFunnel(input) {
 export function parseFunnelMode(input, legacyFlex) {
   const v = String(input == null ? "" : input).trim().toLowerCase();
   if (v === "flex" || v === "strict") return v;
-  if (v === "order") return "order";
   if (input == null && legacyFlex === true) return "flex";
   return "order";
 }

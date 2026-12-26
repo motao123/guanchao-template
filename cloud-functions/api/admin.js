@@ -14,6 +14,7 @@ import {
   parseGroups,
   parseFunnel,
   parseFunnelMode,
+  funnelModeOf,
   parseRetention,
   parseCors,
   parseNotes,
@@ -158,6 +159,7 @@ export async function onRequestPost({ request, env }) {
       if (body.funnel !== undefined) next.funnel = parseFunnel(body.funnel);
       if (body.funnelMode !== undefined) next.funnelMode = parseFunnelMode(body.funnelMode);
       else if (body.funnelFlex !== undefined) next.funnelMode = body.funnelFlex ? "flex" : "order";
+      else next.funnelMode = funnelModeOf(existing);
       delete next.funnelFlex;
       if (body.retention !== undefined) next.retention = parseRetention(body.retention);
       if (body.cors !== undefined) next.cors = parseCors(body.cors);

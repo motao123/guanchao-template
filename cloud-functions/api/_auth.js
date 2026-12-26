@@ -279,8 +279,10 @@ export const LOGIN_LOG_MAX = 20;
 
 export function withLoginLog(auth, entry) {
   const list = Array.isArray(auth.logins) ? auth.logins.slice(-(LOGIN_LOG_MAX - 1)) : [];
+  const rawT = entry && entry.t;
+  const parsedT = rawT === undefined || rawT === null || rawT === "" ? NaN : Number(rawT);
   list.push({
-    t: Number(entry && entry.t) || Date.now(),
+    t: Number.isFinite(parsedT) ? parsedT : Date.now(),
     ok: !!(entry && entry.ok),
     via: String((entry && entry.via) || "password").slice(0, 12),
     b: String((entry && entry.b) || "").slice(0, 16),

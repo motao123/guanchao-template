@@ -17,6 +17,7 @@ import {
   makeRecoveryCodes,
   hashRecovery,
   normRecovery,
+  LOGIN_LOG_MAX,
   withLoginLog,
 } from "./_auth.js";
 
@@ -49,7 +50,7 @@ function bad(msg, status = 400) {
 }
 
 /* 追加一条登录记录（成功 / 失败、方式、浏览器与系统；不记录 IP），返回更新后的账号记录 */
-async function recordLogin(db, auth, request, entry) {
+async function recordLogin(db, auth, request, entry, strict = false) {
   try {
     const ua = parseUa(request.headers.get("user-agent") || "");
     const next = withLoginLog(auth, { t: Date.now(), ok: entry.ok, via: entry.via, b: ua.b, o: ua.o, note: entry.note || "" });
@@ -57,6 +58,8 @@ async function recordLogin(db, auth, request, entry) {
     dropAuthCache();
     return next;
   } catch (err) {
+    // 普通登录失败日志写不进去可以忽略；恢复码登录必须落盘成功，否则用过的恢复码会留在记录里可被重放
+    if (strict) throw err;
     return auth;
   }
 }
@@ -155,7 +158,12 @@ export async function onRequestPost({ request, env }) {
           }
           const rest = list.filter((x) => x !== h);
           const base = { ...auth, totp: { ...auth.totp, recovery: rest }, updatedAt: now };
-          const next = await recordLogin(db, base, request, { ok: true, via: "recovery" });
+          let next;
+          try {
+            next = await recordLogin(db, base, request, { ok: true, via: "recovery" }, true);
+          } catch (err) {
+            return bad("登录记录保存失败，请稍后重试。", 500);
+          }
           const token = makeSessionToken(next, env, now);
           return json({ ok: true, token, username: next.username, recoveryUsed: true, recoveryLeft: rest.length });
         }
@@ -171,7 +179,7 @@ export async function onRequestPost({ request, env }) {
       const auth = await readAuth(db, { refresh: true });
       if (!auth) return bad("管理员账号还没有设置。", 409);
       const list = Array.isArray(auth.logins) ? auth.logins.slice().reverse() : [];
-      return json({ ok: true, logins: list.slice(0, 20) });
+      return json({ ok: true, logins: list.slice(0, LOGIN_LOG_MAX) });
     }
 
     if (action === "totp-setup") {

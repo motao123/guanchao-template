@@ -558,6 +558,21 @@
     }
   }
 
+  /* 漏斗匹配方式：统一从 stats 的 funnel（mode/flex）或站点配置（funnelMode/funnelFlex）推导 */
+  function funnelModeName(src) {
+    if (!src) return "order";
+    if (src.mode) return src.mode === "strict" ? "strict" : (src.mode === "flex" || src.flex ? "flex" : "order");
+    if (src.funnelMode === "strict") return "strict";
+    if (src.funnelMode === "flex" || src.funnelFlex === true) return "flex";
+    return "order";
+  }
+
+  function bounceRateTxt(bounces, sessions) {
+    const b = Number(bounces) || 0;
+    const s = Number(sessions) || 0;
+    return s ? ((b / s) * 100).toFixed(1) + "%" : "—";
+  }
+
   /* ================= 路由 ================= */
 
   function parseRoute() {
@@ -585,7 +600,8 @@
     const route = parseRoute();
     state.route = route;
     // 嵌入模式：?embed=1 时隐藏侧边导航与只读横幅，只保留看板内容（仍支持公开站点或分享令牌）
-    const embed = route.name === "site" && route.params.get("embed") === "1";
+    // 记住嵌入状态：看板内切换周期 / 自定义区间会重写 hash，需要继续带上 embed=1，避免 iframe 里突然露出侧边栏
+    const embed = route.name === "site" && (route.params.get("embed") === "1" || state.embed);
     state.embed = embed;
     document.documentElement.classList.toggle("embed-mode", embed);
 
@@ -1544,22 +1560,26 @@
       if (funnel && funnel.entered > 0) {
         const funnelBase = funnel.tracked != null ? funnel.tracked : r.sessions;
         const lastStep = funnel.steps.length - 1;
-        const fMode = funnel.mode || (funnel.flex ? "flex" : "order");
+        const fMode = funnelModeName(funnel);
         const fFlex = fMode === "flex";
+        const fStrict = fMode === "strict";
         const rows = funnel.steps.map((st, i) => {
           const isEvent = st.step[0] !== "/";
           const isOpt = fFlex && i > 0 && i < lastStep;
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
           const prevPart = funnel.prevTracked ? ` · 上期 ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
           let sub;
-          if (i === 0) sub = `进入漏斗的访问 · 占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%${prevPart}`;
-          else if (isOpt) sub = `可选步骤 · 经过人数占首步 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
+          if (i === 0) {
+            const baseTxt = `占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%`;
+            sub = fStrict ? `严格连续走完整段链路的访问 · ${baseTxt}${prevPart}` : `进入漏斗的访问 · ${baseTxt}${prevPart}`;
+          } else if (isOpt) sub = `可选步骤 · 经过人数占首步 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
           else if (fFlex) sub = `从首步到达这一步的转化率 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
+          else if (fStrict) sub = `必须与上一步紧接着出现 · 整段连续走完 ${fmt(st.count)} 次${prevPart}`;
           else sub = `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%${prevPart}`;
           return `<div class="fn-step">
               <div class="fn-row">
                 <span class="fn-name" title="${esc(st.step)}"><i class="fn-idx">${i + 1}</i><em class="fn-tag${isEvent ? " is-event" : ""}">${isEvent ? "事件" : "页面"}</em>${isOpt ? `<em class="fn-tag is-opt">可选</em>` : ""}<span class="fn-label">${esc(pageName(st.step))}</span></span>
-                <span class="fn-val"><b>${fmt(st.count)}</b>${i > 0 ? `<em>${(st.rate || 0).toFixed(1)}%</em>` : ""}</span>
+                <span class="fn-val"><b>${fmt(st.count)}</b>${i > 0 && !fStrict ? `<em>${(st.rate || 0).toFixed(1)}%</em>` : ""}</span>
               </div>
               <div class="fn-bar"><i style="width:${w}%"></i></div>
               <div class="fn-meta">${sub}</div>
@@ -1579,7 +1599,7 @@
           </div>
           ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
-          ${fMode === "strict" ? `<p class="fn-note">严格连续模式：相邻步骤之间不能夹杂其他页面或事件；任一步骤被跳过或被打断都不算完成。</p>` : ""}
+          ${fMode === "strict" ? `<p class="fn-note">严格连续模式：相邻步骤之间不能夹杂其他页面或事件；任一步骤被跳过或被打断都不算完成，每步人数均为整段连续走完的访问次数。</p>` : ""}
           ${funnel.sampled ? `<p class="fn-note">访问量较大时，按每日最多 4000 次访问的步骤序列统计，结果为样本估算。</p>` : ""}`;
       } else if (configuredFunnel) {
         funnelBody = `<div class="fn-empty">
@@ -1592,9 +1612,10 @@
             ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-funnel-edit>${icon("plus")}<span>设置转化漏斗</span></button>` : `<span class="fn-hint">站长还没有设置漏斗</span>`}
           </div>`;
       }
+      const cardMode = funnel ? funnelModeName(funnel) : "";
       const funnelCard = `<div class="card funnel-card" id="funnelCard">
           <div class="card-head">
-            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? ((funnel.mode || (funnel.flex ? "flex" : "order")) === "flex" ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : (funnel.mode === "strict") ? `共 ${funnel.steps.length} 步 · 严格连续：每一步必须紧接着出现` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
+            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? (cardMode === "flex" ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : cardMode === "strict" ? `共 ${funnel.steps.length} 步 · 严格连续：每一步必须紧接着出现` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
             ${canEdit && (funnel || configuredFunnel) ? `<button class="btn btn-ghost btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
           </div>
           <div class="card-body">${funnelBody}</div>
@@ -1834,7 +1855,7 @@
       b.addEventListener("click", () => {
         const d = Number(b.getAttribute("data-days"));
         if (!state.siteFrom && d === state.siteDays) return;
-        const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}`;
+        const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}${state.embed ? "&embed=1" : ""}`;
         location.hash = `#/site/${encodeURIComponent(s.id)}?${q}`;
       });
     });
@@ -2480,6 +2501,9 @@
   }
 
   function paintOverview(sites, results, totalSites) {
+    const body = $("#ovBody");
+    if (!body || state.route.name !== "overview") return;
+    const loadedSites = sites.length;
     const days = overviewDays();
     const periodTxt = days === 1 ? "今日" : `近 ${days} 天`;
     const sortKey = state.ovSort === "uv" || state.ovSort === "name" ? state.ovSort : "pv";
@@ -2499,7 +2523,8 @@
     sites = viewItems.map((x) => x.s);
     results = viewItems.map((x) => x.res);
     if (!sites.length) {
-      $("#ovBody").innerHTML = `<div class="card empty-board"><div class="eb-icon">${icon("wave")}</div><h3>没有匹配的站点</h3><p>换个关键词试试，或清空搜索框查看全部站点。</p></div>`;
+      const moreNote = totalSites > loadedSites ? `当前仅在已加载的前 ${loadedSites} 个站点中搜索，其余请到「站点」页查看。` : "";
+      body.innerHTML = `<div class="card empty-board"><div class="eb-icon">${icon("wave")}</div><h3>没有匹配的站点</h3><p>换个关键词试试，或清空搜索框查看全部站点。${moreNote}</p></div>`;
       return;
     }
     let todayPv = 0, todayUv = 0, weekPv = 0, okCount = 0, todaySessions = 0, todayBounces = 0;
@@ -2517,7 +2542,7 @@
         <svg class="ov-sum-wave" viewBox="0 0 360 120" preserveAspectRatio="none" aria-hidden="true"><path d="M0 70 C60 30 110 30 170 70 S280 110 360 60" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/></svg>
         <div class="ov-sum-item"><small>今日浏览量</small><b>${fmt(todayPv)}</b></div>
         <div class="ov-sum-item"><small>今日访客</small><b>${fmt(todayUv)}</b></div>
-        <div class="ov-sum-item"><small>${days === 1 ? "今日跳出率" : periodTxt + "浏览量"}</small><b>${days === 1 ? (todaySessions ? ((todayBounces / todaySessions) * 100).toFixed(1) + "%" : "—") : fmt(weekPv)}</b></div>
+        <div class="ov-sum-item"><small>${days === 1 ? "今日跳出率" : periodTxt + "浏览量"}</small><b>${days === 1 ? bounceRateTxt(todayBounces, todaySessions) : fmt(weekPv)}</b></div>
         <div class="ov-sum-note"><i></i>${sites.length} 个站点 · 已加载 ${okCount} 个 · 更新于 ${timeStr()}</div>
       </div>`;
 
@@ -2535,7 +2560,7 @@
         <div class="site-card-metrics">
           <div><small>今日浏览</small><b>${last ? fmt(last.pv) : "—"}</b></div>
           <div><small>今日访客</small><b>${last ? fmt(last.uv) : "—"}</b></div>
-          <div><small>${days === 1 ? "今日跳出率" : periodTxt}</small><b>${res ? (days === 1 ? (last && last.sessions ? ((last.bounces / last.sessions) * 100).toFixed(1) + "%" : "—") : fmt(week)) : "—"}</b></div>
+          <div><small>${days === 1 ? "今日跳出率" : periodTxt}</small><b>${res ? (days === 1 ? bounceRateTxt(last && last.bounces, last && last.sessions) : fmt(week)) : "—"}</b></div>
         </div>
         <div class="site-card-spark">${spark}</div>
       </a>`;
@@ -2564,7 +2589,7 @@
         const label = i % labelStep === 0 ? `<text x="${(x + bw * 0.32).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--ink-3)">${esc(d.slice(5))}</text>` : "";
         return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw * 0.64).toFixed(1)}" height="${h.toFixed(1)}" rx="4" fill="var(--aqua)" opacity="${v ? 0.85 : 0.2}"><title>${esc(d)} · ${fmt(v)} 次浏览</title></rect>${label}</g>`;
       }).join("");
-      trendBars = `<svg class="ov-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="跨站点近 7 天浏览趋势">${bars}</svg>`;
+      trendBars = `<svg class="ov-trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="跨站点${periodTxt}浏览趋势">${bars}</svg>`;
     }
     const rankKey = sortKey === "uv" ? "uv" : "pv";
     const ranked = sites
@@ -2622,7 +2647,7 @@
         <i>${icon("plus")}</i><b>新建站点</b><span>接入另一个站点</span>
       </button>`;
 
-    $("#ovBody").innerHTML = `${summary}${ovCharts}${ovCompare}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
+    body.innerHTML = `${summary}${ovCharts}${ovCompare}<div class="site-grid">${cards}${addCard}</div>${totalSites > 12 ? `<p class="muted" style="margin-top:14px;font-size:12.5px">仅展示前 12 个站点，其余请到「站点」页查看。</p>` : ""}`;
     const add = $("#ovAddCard");
     if (add) add.addEventListener("click", () => openSiteForm(null));
   }
@@ -3201,7 +3226,8 @@
       if (span > 90) return fail("区间最长 90 天，请缩短后再试。");
       closeModal();
       const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
-      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${from}&to=${to}${share}`;
+      const embed = state.embed ? "&embed=1" : "";
+      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${from}&to=${to}${share}${embed}`;
     });
   }
 
@@ -3430,7 +3456,7 @@
         <div class="fn-fields" id="fnFields">${current.map(rowHtml).join("")}</div>
         <button class="btn btn-soft btn-sm fn-add" id="fnAdd" type="button"${current.length >= 6 ? " disabled" : ""}>${icon("plus")}<span>添加一步</span></button>
         <div class="fn-mode" role="radiogroup" aria-label="漏斗匹配方式">
-          ${[["order", "按顺序", "访客按先后顺序走完全部步骤即可，中间可以有其他页面或事件（默认）。"], ["flex", "弹性漏斗", "只要求访客完成第一步和最后一步，中间步骤可以跳过；仍会显示每步的经过人数。"], ["strict", "严格连续", "每一步必须是紧接着的下一个页面浏览或事件，中间不能夹杂其他动作。"]].map(([v, t, d]) => `<label class="check fn-mode-opt"><input type="radio" name="fnMode" value="${v}" ${(site.funnelMode || (site.funnelFlex ? "flex" : "order")) === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
+          ${[["order", "按顺序", "访客按先后顺序走完全部步骤即可，中间可以有其他页面或事件（默认）。"], ["flex", "弹性漏斗", "只要求访客完成第一步和最后一步，中间步骤可以跳过；仍会显示每步的经过人数。"], ["strict", "严格连续", "每一步必须是紧接着的下一个页面浏览或事件，中间不能夹杂其他动作。"]].map(([v, t, d]) => `<label class="check fn-mode-opt"><input type="radio" name="fnMode" value="${v}" ${funnelModeName(site) === v ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}
         </div>
         ${datalist}
         <p class="form-error" id="fnError" hidden></p>
@@ -4050,9 +4076,10 @@
         return;
       }
       const viaText = { password: "密码", totp: "动态码", recovery: "恢复码" };
-      box.innerHTML = `<div class="log-list">${list.slice(0, 10).map((x) => {
+      box.innerHTML = `<div class="log-list">${list.map((x) => {
         const dt = new Date(x.t);
-        const when = `${dt.getMonth() + 1}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+        const valid = !Number.isNaN(dt.getTime());
+        const when = valid ? `${pad2(dt.getMonth() + 1)}-${pad2(dt.getDate())} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : "—";
         const dev = [BROWSER_NAMES[x.b] || x.b || "", OS_NAMES[x.o] || x.o || ""].filter(Boolean).join(" · ");
         return `<div class="log-row">
             <span class="log-time">${when}</span>
