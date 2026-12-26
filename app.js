@@ -885,7 +885,50 @@
           <div class="sess-pages">${pages}${more}</div>
         </div>`;
     }).join("");
-    return `<p class="detail-sub">今日最近 ${list.length} 个访问会话（同一访客 30 分钟内连续浏览算一次会话）· 不显示访客 IP</p><div class="sess-list">${rows}</div>`;
+    return `<div class="sess-head"><p class="detail-sub">今日最近 ${list.length} 个访问会话（同一访客 30 分钟内连续浏览算一次会话）· 不显示访客 IP</p><button class="btn btn-soft btn-sm" type="button" id="sessExport">导出 CSV</button></div><div class="sess-list">${rows}</div>`;
+  }
+
+  /** 导出最近会话明细为 CSV（只含当前展示的今日最近会话，不含访客哈希与 IP） */
+  function exportSessionsCsv(data, site) {
+    const list = data && Array.isArray(data.sessions) ? data.sessions : [];
+    if (!list.length) { toast("没有可导出的会话"); return; }
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const stats = state.lastStats;
+    const titles = stats && stats.range && stats.range.titles && typeof stats.range.titles === "object" ? stats.range.titles : {};
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
+    const pathCell = (p) => {
+      const n = nameOf(p);
+      return n && n !== p ? `${n}（${p}）` : (p || "");
+    };
+    const rows = [
+      ["观潮 · 最近会话"],
+      ["站点", (site && site.name) || (site && site.id) || "", "日期", (data && data.today) || "", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })],
+      ["时间", "停留（秒）", "页数", "入口页面", "页面序列", "来源", "设备", "浏览器", "系统", "地区", "推广渠道"],
+    ];
+    for (const x of list) {
+      const dt = new Date(x.t);
+      const time = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}:${pad2(dt.getSeconds())}`;
+      rows.push([
+        time, x.dur || 0, x.n || 0, pathCell(x.e), (x.pages || []).map(pathCell).join(" → "),
+        prettySource(x.r || "direct"), DEVICE_NAMES[x.d] || x.d || "", BROWSER_NAMES[x.b] || x.b || "",
+        OS_NAMES[x.o] || x.o || "", x.c ? countryName(x.c) : "", x.u || "",
+      ]);
+    }
+    const csv = "\uFEFF" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    try {
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `guanchao-${(site && site.id) || "site"}-sessions-${(data && data.today) || ""}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      toast("会话 CSV 已开始下载");
+    } catch (err) {
+      toast("导出失败，请更换浏览器再试");
+    }
   }
 
   async function openSessionsModal(site) {
@@ -897,7 +940,11 @@
       const qs = `site=${encodeURIComponent(site.id)}&fresh=1${share ? `&share=${encodeURIComponent(share)}` : ""}`;
       const data = await api(`/api/sessions?${qs}`, readOnly ? {} : { token: state.token });
       const box = $("#sessionsBox");
-      if (box) box.innerHTML = sessionsHtml(data, site, state.lastStats);
+      if (box) {
+        box.innerHTML = sessionsHtml(data, site, state.lastStats);
+        const sessExp = $("#sessExport");
+        if (sessExp) sessExp.addEventListener("click", () => exportSessionsCsv(data, site));
+      }
     } catch (err) {
       const box = $("#sessionsBox");
       if (box) box.innerHTML = `<p class="form-error">${esc(err.message || "读取会话失败，请稍后再试。")}</p>`;
@@ -959,6 +1006,58 @@
   }
 
   /** 页面详情弹窗：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出 */
+  /** 详情弹窗里的排行列表（序号 / 名称 / 次数 / 占比） */
+  function mdRank(items, nameFn, total) {
+    const rows = Array.isArray(items) ? items.slice(0, 8) : [];
+    if (!rows.length) return `<div class="empty-mini">暂无数据</div>`;
+    const sum = total || rows.reduce((a, b) => a + (Number(b[1]) || 0), 0) || 0;
+    return `<div class="md-rank">${rows.map(([k, v], i) => {
+      const pct = sum ? Math.round(((Number(v) || 0) / sum) * 100) : 0;
+      return `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(k)}">${esc(nameFn ? nameFn(k) : k)}</span><b>${fmt(v)}</b><em class="md-pct">${pct}%</em></div>`;
+    }).join("")}</div>`;
+  }
+
+  /** 分群下钻弹窗：某个设备 / 渠道分群的浏览、访问表现，以及该分群下的热门页面与自定义事件 */
+  function openSegModal(site, data, kind, key) {
+    const seg = data && data.range && data.range.segments;
+    const list = seg && Array.isArray(seg[kind]) ? seg[kind] : [];
+    const row = list.find((x) => x[0] === key);
+    if (!row) { toast("这个分群没有更多明细"); return; }
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
+    const detailList = seg.detail && Array.isArray(seg.detail[kind]) ? seg.detail[kind] : [];
+    const found = detailList.find((x) => x[0] === key);
+    const pages = found && Array.isArray(found[1]) ? found[1] : [];
+    const events = found && Array.isArray(found[2]) ? found[2] : [];
+    const pv = Number(row[1]) || 0;
+    const sess = Number(row[2]) || 0;
+    const bounces = Number(row[3]) || 0;
+    const dur = Number(row[4]) || 0;
+    const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
+    const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
+    const depth = sess ? (pv / sess).toFixed(1) : "0";
+    const label = kind === "devices" ? (DEVICE_NAMES[key] || key) : channelName(key);
+    const evTotal = events.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+    openModal(`分群 · ${label}`, `<div class="detail-modal">
+        <p class="detail-sub">${kind === "devices" ? "按会话的设备类型拆分" : "按访问入口来源与 utm 媒介归类"} · ${esc(periodText(data))}</p>
+        <div class="md-stats">
+          <div><small>浏览</small><b>${fmt(pv)}</b></div>
+          <div><small>访问次数</small><b>${fmt(sess)}</b></div>
+          <div><small>跳出率</small><b>${br}</b></div>
+          <div><small>平均停留</small><b>${esc(stay)}</b></div>
+        </div>
+        <p class="md-meta">页/次 <b>${depth}</b> · 该分群按访问会话归类</p>
+        ${pages.length || events.length
+          ? `<div class="pd-split">
+              <div><h4 class="md-title">热门页面 <small>按浏览量</small></h4>${mdRank(pages, nameOf, pv)}</div>
+              <div><h4 class="md-title">自定义事件 <small>按次数</small></h4>${events.length ? mdRank(events, null, evTotal) : `<div class="empty-mini">这个分群没有自定义事件</div>`}</div>
+            </div>`
+          : `<div class="empty-mini">升级前的旧聚合没有分群明细；升级后新产生的访问会显示这里的页面与事件。</div>`}
+        <p class="ps-note">分群按每次访问的入口来源 / 设备归类，站内后续页面与事件跟随会话归入同一分群；页面和事件为对应的浏览次数 / 事件次数。</p>
+      </div>`);
+  }
+
   function openPageModal(site, page, data, canEdit) {
     const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
     const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
@@ -978,6 +1077,10 @@
           <div><small>平均停留</small><b>${esc(stay)}</b></div>
         </div>
         <p class="md-meta">入口页面 <b>${fmt(d.entries)}</b> 次 · 退出页面 <b>${fmt(d.exits)}</b> 次</p>
+        ${(Array.isArray(d.channels) && d.channels.length) || (Array.isArray(d.devices) && d.devices.length) ? `<div class="pd-split">
+            <div><h4 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h4>${mdRank(d.channels || [], channelName, d.pv)}</div>
+            <div><h4 class="md-title">设备</h4>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
+          </div>` : ""}
         <h4 class="md-title">每日浏览量</h4>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
@@ -1178,7 +1281,7 @@
           <div class="kpi"><div class="kpi-label">${icon("clock")}平均停留</div><div class="kpi-value">${r.sessions ? kpiDur(avgDur) : "—"}</div><div class="kpi-foot">${prev.sessions && prevAvg > 0 ? deltaChip(avgDur, prevAvg, prevLabel) : `<span class="delta flat">—</span><span>${prevLabel}</span>`}</div></div>
         </section>`;
 
-      const trendMetricNow = ["pvuv", "newret", "sessions", "bounce", "stay"].includes(state.trendMetric) ? state.trendMetric : "pvuv";
+      const trendMetricNow = ["pvuv", "newret", "sessions", "depth", "bounce", "stay"].includes(state.trendMetric) ? state.trendMetric : "pvuv";
       const trendNotes = Array.isArray(data.notes) ? data.notes : [];
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
@@ -1186,7 +1289,7 @@
             <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>
           </div>
           ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
-            ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
+            ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["depth", "页次"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
           </div>`}
           <div class="chart-wrap" id="trendChart"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
@@ -1283,6 +1386,13 @@
         row4.push(`<div class="card" id="errorsCard">
             <div class="card-head"><div><h2 class="card-title">脚本错误</h2><p class="card-sub">共 ${fmt(errTotal)} 次 · 只记录错误信息与所在页面</p></div></div>
             <div class="card-body">${rankList(r.errors, { total: errTotal, limit: 6, cls: "bars-coral", empty: "还没有脚本错误" }).replace(/<em>[^<]*<\/em>/g, "")}${errPages ? `<p class="err-pages" title="错误所在页面">${esc(errPages)}</p>` : ""}</div>
+          </div>`);
+      }
+      // 站内搜索：从页面地址的 q / wd / keyword / search 等参数自动识别搜索词
+      if (r.search && r.search.n) {
+        row4.push(`<div class="card" id="searchCard">
+            <div class="card-head"><div><h2 class="card-title">站内搜索</h2><p class="card-sub">自动识别搜索词 · 共 ${fmt(r.search.n)} 次搜索</p></div></div>
+            <div class="card-body">${rankList(r.search.terms, { total: r.search.n, limit: 6, cls: "bars-sea" })}</div>
           </div>`);
       }
       // AI 引流：来自 AI 助手 / AI 搜索的浏览、来源与落地页（有数据时才显示）
@@ -1495,20 +1605,21 @@
 
       /* ---------- 分群表现（按设备 / 按渠道） ---------- */
       const seg = r.segments && typeof r.segments === "object" ? r.segments : null;
-      const segRows = (list, nameFn) => {
+      const segRows = (list, nameFn, kind) => {
         const arr = Array.isArray(list) ? list : [];
         if (!arr.length) return `<div class="empty-mini">升级后新产生的访问才会有分群表现数据。</div>`;
         const body = arr.map(([k, pv, sess, bounces, dur]) => {
           const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
           const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
           const depth = sess ? (pv / sess).toFixed(1) : "0";
-          return `<tr><td class="ps-page" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
+          return `<tr class="ps-row" data-seg-kind="${kind}" data-seg-key="${esc(k)}" title="点击查看该分群的页面与事件明细"><td class="ps-page" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
         }).join("");
-        return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>`;
+        return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>
+          <p class="ps-note">点击任意一行可查看该分群的热门页面与自定义事件；分群按每次访问的入口来源 / 设备归类。</p>`;
       };
       segTabs = [
-        { key: "devices", label: "按设备", sub: "按访问会话的设备类型拆分 · 浏览与访问次数", html: segRows(seg && seg.devices, (k) => DEVICE_NAMES[k] || k) },
-        { key: "channels", label: "按渠道", sub: "按访问入口来源与 utm 媒介归类 · 浏览与访问次数", html: segRows(seg && seg.channels, channelName) },
+        { key: "devices", label: "按设备", sub: "按访问会话的设备类型拆分 · 浏览与访问次数", html: segRows(seg && seg.devices, (k) => DEVICE_NAMES[k] || k, "devices") },
+        { key: "channels", label: "按渠道", sub: "按访问入口来源与 utm 媒介归类 · 浏览与访问次数", html: segRows(seg && seg.channels, channelName, "channels") },
       ];
       const segCard = `<div class="card" id="segCard">
           <div class="card-head">
@@ -1732,6 +1843,14 @@
         if (sb) sb.innerHTML = t.html;
       });
     }
+    const segCardEl = $("#segCard");
+    if (segCardEl) {
+      segCardEl.addEventListener("click", (ev) => {
+        const tr = ev.target.closest("tr[data-seg-kind]");
+        if (!tr) return;
+        openSegModal(s, data, tr.getAttribute("data-seg-kind"), tr.getAttribute("data-seg-key"));
+      });
+    }
     const pagesCardEl = $("#pagesCard");
     if (pagesCardEl) {
       pagesCardEl.addEventListener("click", (ev) => {
@@ -1834,6 +1953,7 @@
     pvuv: { label: "浏览与访客", sub: "浏览量 / 访客数" },
     newret: { label: "新老访客", sub: "新访客 = 区间及上一周期内首次出现 · 回访 = 此前已出现" },
     sessions: { label: "访问次数", sub: "访问次数（会话）· 30 分钟内连续浏览算一次访问" },
+    depth: { label: "页次", sub: "页次 = 浏览量 ÷ 访问次数，表示每次访问平均看了几个页面" },
     bounce: { label: "跳出率", sub: "跳出率 = 只浏览 1 个页面的访问 ÷ 访问次数" },
     stay: { label: "平均停留", sub: "平均停留 = 访问停留时长 ÷ 访问次数" },
   };
@@ -1843,17 +1963,20 @@
   function trendVal(d, metric) {
     if (!d) return 0;
     if (metric === "sessions") return d.sessions || 0;
+    if (metric === "depth") return d.sessions ? (d.pv || 0) / d.sessions : 0;
     if (metric === "bounce") return d.sessions ? ((d.bounces || 0) / d.sessions) * 100 : 0;
     if (metric === "stay") return d.sessions ? (d.dur || 0) / d.sessions : 0;
     return d.pv || 0;
   }
   function trendFmt(metric, v) {
     if (metric === "bounce") return (Number(v) || 0).toFixed(1) + "%";
+    if (metric === "depth") return (Number(v) || 0).toFixed(1) + " 页";
     if (metric === "stay") return plainDur(v);
     return fmt(Math.round(Number(v) || 0));
   }
   function trendAxis(metric, v) {
     if (metric === "bounce") return Math.round(v) + "%";
+    if (metric === "depth") return (Number(v) || 0).toFixed(1) + "页";
     if (metric === "stay") return v >= 600 ? Math.round(v / 60) + "分" : Math.round(v) + "秒";
     return axisNum(v);
   }
@@ -1905,6 +2028,7 @@
     const maxV = Math.max(1, ...cur, ...(sec || []), ...(prev || []), ...(prevSec || []));
     let nice = niceMax(maxV, 4);
     if (metric === "bounce") nice = Math.min(100, Math.max(10, nice));
+    if (metric === "depth") nice = Math.max(2, nice);
     if (metric === "stay") nice = Math.max(4, nice);
 
     const x = (i) => (series.length === 1 ? pad.l + iw / 2 : pad.l + (iw * i) / (series.length - 1));
@@ -3308,7 +3432,8 @@
     const pages = Array.isArray(r.pages) ? r.pages : [];
     if (pages.length) {
       const [topPage, topPv] = pages[0];
-      push("note", "内容", `「${nameOf(topPage)}」浏览最多（${fmt(topPv)} 次，占 ${pct(topPv, pv)}%）${pages.length > 1 ? `，共有 ${pages.length} 个页面有访问` : ""}`);
+      const searchTip = r.search && r.search.n ? `；站内搜索 ${fmt(r.search.n)} 次，热词「${r.search.terms[0][0]}」` : "";
+      push("note", "内容", `「${nameOf(topPage)}」浏览最多（${fmt(topPv)} 次，占 ${pct(topPv, pv)}%）${pages.length > 1 ? `，共有 ${pages.length} 个页面有访问` : ""}${searchTip}`);
     }
 
     // 4. 访客质量
@@ -3467,6 +3592,7 @@
       const lines = list.map(([p, pv, sess, bounces, avgSec], i) => `  ${i + 1}. ${labelOf(p)}  浏览 ${pv} · 跳出 ${sess ? ((bounces / sess) * 100).toFixed(0) + "%" : "—"} · 停留 ${avgSec ? plainDur(avgSec) : "—"}`);
       return { html: `<div class="weekly-block"><h4>页面表现</h4>${rows}</div>`, lines: ["页面表现：", ...lines] };
     })();
+    const digest = computeDigest(data);
     const blocks = [
       top("热门页面", r.pages, labelOf),
       pagePerf,
@@ -3474,15 +3600,21 @@
       top("渠道归类", r.channels, channelName),
       top("推广渠道", r.campaigns),
       top("自定义事件", r.events),
+      top("站内搜索词", r.search ? r.search.terms : []),
     ].filter((b) => b.html);
 
     const lines = [`${s.name || s.id || ""} · ${reportLabel}（${period}）`, ""];
     for (const [k, v, sub] of metrics) lines.push(`${k}：${v}${sub ? `（${sub}）` : ""}`);
+    if (digest.length) {
+      lines.push("", "数据解读：");
+      for (const d of digest) lines.push(`· ${d.label}：${d.text}`);
+    }
     for (const b of blocks) lines.push("", ...b.lines);
     const text = lines.join("\n");
     const html = `<div class="weekly">
       <p class="weekly-sub">${esc(s.name || s.id || "")} · ${reportLabel} · 统计区间 ${esc(period)}（对比${cmpLabel}）</p>
       <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
+      ${digest.length ? `<div class="weekly-digest"><h4>数据解读</h4><ul>${digest.map((x) => `<li><span class="weekly-dg-tag ${x.tone}">${esc(x.label)}</span><span>${esc(x.text)}</span></li>`).join("")}</ul></div>` : ""}
       ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
       <div class="modal-actions weekly-actions">
         ${state.token && s.webhookOn ? `<button class="btn btn-soft" type="button" id="reportPush">推送到 Webhook</button>` : ""}
@@ -3937,6 +4069,11 @@
     block("屏幕尺寸", "screens", (k) => SCREEN_NAMES[k] || k);
     block("地区", "countries", countryName);
     block("自定义事件", "events");
+    if (r.search && r.search.n) {
+      rows.push(["站内搜索词", "搜索次数"]);
+      for (const [k, v] of r.search.terms || []) rows.push([k, v]);
+      rows.push([]);
+    }
     block("事件属性", "props");
     block("脚本错误", "errors");
     block("错误页面", "errorPages", labelOf);

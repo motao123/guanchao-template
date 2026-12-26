@@ -1149,6 +1149,46 @@ test("采集体验信号与 AI 来源：字段清洗与统计接口联动", asyn
   await callAdmin({ action: "sites.delete", id: "ai-api" }, { token });
 });
 
+test("采集站内搜索词与分群明细接口联动", async () => {
+  let r = await callAdmin({ action: "sites.create", id: "search-api", name: "搜索接口", domains: "search.test", public: true }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const O = { origin: "https://search.test" };
+  await collect({ s: "search-api", k: "p", p: "/search?q=天气 组件", r: "https://chatgpt.com/", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "search-api", k: "p", p: "/", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "search-api", k: "e", e: "注册", p: "/", a: { plan: "pro" }, z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.1" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "search-api", k: "p", p: "/search?q=a", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.2" });
+  await new Promise((res) => setTimeout(res, 8));
+  await collect({ s: "search-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { ...O, ip: "7.8.1.3" });
+
+  const raw = evKeys().filter((k) => k.startsWith("ev/search-api/")).map((k) => JSON.parse(db.store.get(k)));
+  const searchRaw = raw.find((e) => e.k === "p" && (e.p || "").startsWith("/search?q=%E5%A4%A9"));
+  assert.ok(searchRaw, JSON.stringify(raw.map((e) => e.p)));
+  assert.equal(searchRaw.q, "天气 组件");
+  const shortRaw = raw.find((e) => e.k === "p" && (e.p || "").startsWith("/search?q=a"));
+  assert.equal(shortRaw.q, undefined);
+
+  const stRes = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=search-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await stRes.json();
+  assert.equal(stRes.status, 200, JSON.stringify(data));
+  assert.equal(data.range.pv, 4);
+  assert.deepEqual(data.range.search, { n: 1, terms: [["天气 组件", 1]] });
+  const searchPage = data.range.pages.map(([p]) => p).find((p) => p.startsWith("/search?q="));
+  assert.ok(searchPage, JSON.stringify(data.range.pages));
+  const pd = Object.fromEntries(data.range.pageDetail.map((x) => [x.page, x]));
+  assert.deepEqual(pd["/"].channels, [["ai", 1], ["search", 1]]);
+  assert.deepEqual(pd["/"].devices, [["desktop", 2]]);
+  assert.deepEqual(pd[searchPage].channels, [["ai", 1]]);
+  assert.deepEqual(pd[searchPage].devices, [["desktop", 1]]);
+  const chDetail = Object.fromEntries(data.range.segments.detail.channels.map(([k, pages, evs]) => [k, { pages, evs }]));
+  assert.deepEqual(chDetail.ai.pages, [["/", 1], [searchPage, 1]]);
+  assert.deepEqual(chDetail.ai.evs, [["注册", 1]]);
+  assert.deepEqual(chDetail.search.pages, [["/", 1]]);
+  await callAdmin({ action: "sites.delete", id: "search-api" }, { token });
+});
+
 test("最近会话接口：鉴权、会话分组与分享令牌", async () => {
   let r = await callAdmin({ action: "sites.create", id: "sess-api", name: "会话接口", domains: "sess.test", public: false }, { token });
   assert.equal(r.status, 200, JSON.stringify(r.data));

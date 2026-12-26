@@ -1036,3 +1036,23 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (max-width: 860px) {
   .dg-list { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* ============ 分群下钻 / 页面的渠道与设备构成 / 会话导出 / 报告解读 ============ */
+.pd-split { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 24px; margin-top: 2px; }
+.md-pct { flex: none; width: 34px; text-align: right; font-style: normal; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sess-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.sess-head .detail-sub { margin-bottom: 6px; }
+.sess-head .btn-sm { flex: none; height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+.weekly-digest { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.weekly-digest h4 { font-size: 12.5px; font-weight: 650; color: var(--ink); margin-bottom: 6px; }
+.weekly-digest ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.weekly-digest li { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.65; color: var(--ink-2); }
+.weekly-dg-tag { flex: none; padding: 1px 6px; border-radius: 5px; background: var(--surface-3); color: var(--ink-2); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.weekly-dg-tag.up { background: var(--good-soft); color: var(--good); }
+.weekly-dg-tag.down { background: var(--bad-soft); color: var(--bad); }
+.weekly-dg-tag.warn { background: var(--coral-soft); color: var(--coral); }
+@media (max-width: 640px) {
+  .pd-split { grid-template-columns: 1fr; }
+  .sess-head { flex-direction: column; align-items: stretch; }
+  .sess-head .btn-sm { align-self: flex-start; }
+}

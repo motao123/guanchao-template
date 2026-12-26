@@ -729,6 +729,27 @@ export function utmOf(raw, maxLen = 96) {
   return out.length > maxLen ? out.slice(0, maxLen) : out;
 }
 
+/** 从页面地址里提取站内搜索词：识别常见搜索参数（q / wd / keyword / kw / query / search / s），取第一个有效值 */
+export function searchTermOf(raw, maxLen = 40) {
+  const s = String(raw == null ? "" : raw).trim();
+  if (!s) return "";
+  let u;
+  try {
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) u = new URL(s);
+    else u = new URL(s.startsWith("/") ? s : "/" + s, "https://place.invalid");
+  } catch (err) {
+    return "";
+  }
+  for (const k of ["q", "wd", "keyword", "keywords", "kw", "query", "search", "s"]) {
+    const v = u.searchParams.get(k);
+    if (v == null) continue;
+    const t = String(v).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+    if (t.length < 2) continue;
+    return t.slice(0, maxLen);
+  }
+  return "";
+}
+
 export function cleanEventName(raw) {
   const s = String(raw == null ? "" : raw).replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!s) return "";

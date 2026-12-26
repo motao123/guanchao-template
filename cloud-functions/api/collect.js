@@ -11,6 +11,7 @@ import {
   normPath,
   refHost,
   utmOf,
+  searchTermOf,
   isExcluded,
   cleanEventName,
   dateKeyInTz,
@@ -139,6 +140,7 @@ export async function onRequestPost({ request, env }) {
     // p 页面浏览 / e 自定义事件 / g 阅读深度与时长 / v 加载性能 / x 脚本错误 / f 体验信号（连续快速点击）
     const kind = body.k === "e" ? "e" : body.k === "g" ? "g" : body.k === "v" ? "v" : body.k === "x" ? "x" : body.k === "f" ? "f" : "p";
     const campaign = utmOf(body.p);
+    const searchTerm = kind === "p" ? searchTermOf(body.p) : "";
     const path = normPath(body.p) || "/";
     if (isExcluded(site, path)) return noContent();
     let name = "";
@@ -201,6 +203,7 @@ export async function onRequestPost({ request, env }) {
     }
     if (country && (kind === "p" || kind === "e")) ev.c = country;
     if (kind === "p" && campaign) ev.u = campaign;
+    if (searchTerm) ev.q = searchTerm;
 
     const key = `ev/${siteId}/${date}/${String(hour).padStart(2, "0")}/${now.toString(36).padStart(9, "0")}-${rand4()}.json`;
     await db.setJSON(key, ev);

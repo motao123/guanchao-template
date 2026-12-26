@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -1015,6 +1015,73 @@ test("AI 引流、体验信号、到访天数分布与推广落地页", async ()
   const empty = aggregate([ev({ t: t0, p: "/", v: "z1" })], { siteId: "ai1", date: "2026-12-25", scope: "day" });
   const m2 = mergeAggs([empty], { siteId: "ai1", date: "2026-12-25", scope: "range" });
   assert.equal(m2.aiRefs && Object.keys(m2.aiRefs).length, 0);
+});
+
+test("站内搜索词、分群下钻与页面渠道/设备构成", async () => {
+  // 站内搜索词识别：常见参数、解码、长度过滤
+  assert.equal(searchTermOf("/search?q=观潮 统计"), "观潮 统计");
+  assert.equal(searchTermOf("https://x.test/s?wd=EdgeOne&x=1"), "EdgeOne");
+  assert.equal(searchTermOf("/list?keyword=%E5%A4%A9%E6%B0%94"), "天气");
+  assert.equal(searchTermOf("/search?q=  a  "), "");
+  assert.equal(searchTermOf("/search?q=a"), "");
+  assert.equal(searchTermOf("/about?tab=1"), "");
+  assert.equal(searchTermOf(""), "");
+
+  const t0 = Date.UTC(2026, 11, 26, 4, 0, 0);
+  const events = [
+    // V1：桌面，ChatGPT 入口（渠道 ai），/ → /search?q=天气 → 注册 → /thanks
+    ev({ t: t0, p: "/", r: "chatgpt.com", v: "v1", d: "desktop" }),
+    ev({ t: t0 + 8000, p: "/search?q=天气", q: "天气", v: "v1", d: "desktop" }),
+    { t: t0 + 12000, k: "e", e: "注册", a: { plan: "pro" }, p: "/search?q=天气", v: "v1", d: "desktop" },
+    ev({ t: t0 + 20000, p: "/thanks", v: "v1", d: "desktop" }),
+    // V2：手机，百度入口（渠道 search），/ → 注册
+    ev({ t: t0 + 60000, p: "/", r: "baidu.com", v: "v2", d: "mobile" }),
+    { t: t0 + 65000, k: "e", e: "注册", p: "/", v: "v2", d: "mobile" },
+    // V3：桌面，直接访问，带搜索词的首页
+    ev({ t: t0 + 120000, p: "/", q: "工具", v: "v3", d: "desktop" }),
+  ];
+  const agg = aggregate(events, { siteId: "s26", date: "2026-12-26", scope: "day" });
+  assert.deepEqual(agg.searches, { "天气": 1, "工具": 1 });
+  assert.deepEqual(agg.pageCh, { "ai\t/": 1, "ai\t/search?q=天气": 1, "ai\t/thanks": 1, "search\t/": 1, "direct\t/": 1 });
+  assert.deepEqual(agg.pageDev, { "desktop\t/": 2, "desktop\t/search?q=天气": 1, "desktop\t/thanks": 1, "mobile\t/": 1 });
+  assert.deepEqual(agg.evCh, { "ai\t注册": 1, "search\t注册": 1 });
+  assert.deepEqual(agg.evDev, { "desktop\t注册": 1, "mobile\t注册": 1 });
+  assert.equal(agg.segCh.ai[0], 3);
+  assert.equal(agg.segCh.search[0], 1);
+  assert.equal(agg.segCh.direct[0], 1);
+
+  // 合并后统计：搜索词、分群明细、页面渠道/设备构成
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "s26", tz: TZ, domains: ["s26.test"] };
+  const d0 = Date.UTC(2026, 11, 25, 4, 0, 0);
+  for (let i = 0; i < events.length; i++) await db.setJSON(`ev/s26/2026-12-25/12/000${i}.json`, { ...events[i], t: d0 + (events[i].t - t0), h: 12 });
+  const now = Date.UTC(2026, 11, 25, 6, 0, 0);
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  const R = st.range;
+  assert.deepEqual(R.search, { n: 2, terms: [["天气", 1], ["工具", 1]] });
+  assert.equal(R.pv, 5);
+  assert.equal(R.sessions, 3);
+  // 分群下钻：渠道 → 页面与事件
+  const detailCh = Object.fromEntries(R.segments.detail.channels.map(([k, pages, evs]) => [k, { pages, evs }]));
+  assert.deepEqual(detailCh.ai.pages, [["/", 1], ["/search?q=天气", 1], ["/thanks", 1]]);
+  assert.deepEqual(detailCh.ai.evs, [["注册", 1]]);
+  assert.deepEqual(detailCh.search.pages, [["/", 1]]);
+  assert.deepEqual(detailCh.search.evs, [["注册", 1]]);
+  assert.deepEqual(detailCh.direct.pages, [["/", 1]]);
+  assert.deepEqual(detailCh.direct.evs, []);
+  const detailDev = Object.fromEntries(R.segments.detail.devices.map(([k, pages, evs]) => [k, { pages, evs }]));
+  assert.deepEqual(detailDev.desktop.pages, [["/", 2], ["/search?q=天气", 1], ["/thanks", 1]]);
+  assert.deepEqual(detailDev.desktop.evs, [["注册", 1]]);
+  assert.deepEqual(detailDev.mobile.pages, [["/", 1]]);
+  assert.deepEqual(detailDev.mobile.evs, [["注册", 1]]);
+  // 页面明细：渠道与设备构成（首页 3 个渠道、桌面 2 + 手机 1）
+  const pd = Object.fromEntries(R.pageDetail.map((x) => [x.page, x]));
+  assert.deepEqual(pd["/"].channels, [["ai", 1], ["direct", 1], ["search", 1]]);
+  assert.deepEqual(pd["/"].devices, [["desktop", 2], ["mobile", 1]]);
+  assert.deepEqual(pd["/thanks"].channels, [["ai", 1]]);
+  assert.deepEqual(pd["/thanks"].devices, [["desktop", 1]]);
+  assert.equal(R.search && R.segments.detail.channels.length, 3);
 });
 
 test("页面分组规则、分群表现与今日对比昨日", async () => {

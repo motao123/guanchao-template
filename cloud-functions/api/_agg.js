@@ -47,6 +47,11 @@ const MAP_LIMITS = {
   aiRefs: 20,
   aiPages: 40,
   campLands: 80,
+  searches: 40,
+  pageCh: 240,
+  pageDev: 160,
+  evCh: 160,
+  evDev: 120,
   devices: 12,
   browsers: 20,
   os: 20,
@@ -84,6 +89,11 @@ export function emptyAgg(siteId, date, scope, hour) {
     aiRefs: {},
     aiPages: {},
     campLands: {},
+    searches: {},
+    pageCh: {},
+    pageDev: {},
+    evCh: {},
+    evDev: {},
     devices: {},
     browsers: {},
     os: {},
@@ -266,7 +276,8 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     agg.depthHist[bucketIndex(s.n, DEPTH_BOUNDS)] += 1;
     inc(agg.exits, s.exitPath);
     // 流量渠道按「访问」的入口来源归类（站内后续页面浏览不重复计入渠道）
-    inc(agg.channels, channelOf(s.ref, s.campaign));
+    const chKey = s.ch || channelOf(s.ref, s.campaign);
+    inc(agg.channels, chKey);
     // 推广落地页：带 utm 的会话记下进入时的第一个页面（按会话计数）
     if (s.campaign && s.seq && s.seq[0]) inc(agg.campLands, s.campaign + "\t" + s.seq[0]);
     // 页面表现：每个会话对访问过的页面记一次访问；只看了这一页的会话记为跳出
@@ -279,7 +290,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       }
     }
     // 分群表现（按设备 / 按渠道）：按会话累计浏览、访问次数、跳出与停留
-    const segKeys = [[agg.segDev, s.d || "other"], [agg.segCh, channelOf(s.ref, s.campaign)]];
+    const segKeys = [[agg.segDev, s.d || "other"], [agg.segCh, chKey]];
     for (const [map, key] of segKeys) {
       let row = map[key];
       if (!row) row = map[key] = [0, 0, 0, 0];
@@ -298,6 +309,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       seq: [p],
       ref: ev.r || "direct",
       campaign: ev.u || "",
+      ch: channelOf(ev.r || "direct", ev.u || ""),
       d: ev.d || "other",
       pages: new Set([p]),
       lastPageT: ev.t,
@@ -390,7 +402,12 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
           }
         }
         const s = open.get(ev.v || "anonymous");
-        if (s && ev.t - s.last <= SESSION_GAP_MS) addStep(s, "e:" + ev.e);
+        if (s && ev.t - s.last <= SESSION_GAP_MS) {
+          addStep(s, "e:" + ev.e);
+          // 分群 × 事件：事件跟随所在会话的渠道与设备
+          inc(agg.evCh, (s.ch || channelOf(s.ref, s.campaign)) + "\t" + ev.e);
+          inc(agg.evDev, (s.d || "other") + "\t" + ev.e);
+        }
       }
       continue;
     }
@@ -411,6 +428,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     if (ev.lg) inc(agg.langs, ev.lg);
     if (ev.sb) inc(agg.screens, ev.sb);
     if (ev.u) inc(agg.campaigns, ev.u);
+    if (ev.q) inc(agg.searches, String(ev.q).slice(0, 40));
     if (ev.v) seen.add(ev.v);
     if (typeof ev.ti === "string" && ev.ti.trim()) agg.titles[p] = ev.ti.replace(/\s+/g, " ").trim().slice(0, 80);
 
@@ -436,6 +454,10 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       if (s.pages.size < 24) s.pages.add(p);
       addStep(s, p);
     }
+    // 分群 × 页面：页面浏览跟随所在会话的渠道与设备
+    const chOfS = s.ch || channelOf(s.ref, s.campaign);
+    inc(agg.pageCh, chOfS + "\t" + p);
+    inc(agg.pageDev, (s.d || "other") + "\t" + p);
   }
   for (const s of open.values()) close(s);
 
@@ -1244,6 +1266,28 @@ function segList(map) {
   return out;
 }
 
+/** 把「分组\t项」键的计数映射拆成 分组 → [[项, 次数], …]（降序，最多 limit 条） */
+function groupTabs(map, groupIndex, limit) {
+  const out = new Map();
+  for (const [k, n] of Object.entries(map || {})) {
+    const i = k.indexOf("\t");
+    if (i <= 0) continue;
+    const a = k.slice(0, i);
+    const b = k.slice(i + 1);
+    if (!a || !b) continue;
+    const g = groupIndex === 0 ? a : b;
+    const v = groupIndex === 0 ? b : a;
+    let arr = out.get(g);
+    if (!arr) out.set(g, (arr = []));
+    arr.push([v, Math.max(0, Number(n) || 0)]);
+  }
+  for (const arr of out.values()) {
+    arr.sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1));
+    if (arr.length > limit) arr.length = limit;
+  }
+  return out;
+}
+
 function rangeShape(agg) {
   const engN = Math.max(0, Math.round(agg.engN || 0));
   const perfN = Math.max(0, Math.round(agg.perfN || 0));
@@ -1306,6 +1350,14 @@ function rangeShape(agg) {
   // 体验信号：连续快速点击（rage click）次数、元素与页面
   const rageEls = pairs(agg.rageEls, 8);
   const rageTotal = rageEls.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+  // 站内搜索词（按搜索次数）与分群下钻（各渠道 / 设备下的热门页面与事件）
+  const searchTerms = pairs(agg.searches, 12);
+  const searchN = searchTerms.reduce((a, b) => a + (Number(b[1]) || 0), 0);
+  const chPages = groupTabs(agg.pageCh, 0, 10);
+  const chEvents = groupTabs(agg.evCh, 0, 8);
+  const devPages = groupTabs(agg.pageDev, 0, 10);
+  const devEvents = groupTabs(agg.evDev, 0, 8);
+  const segDetailOf = (list, pagesMap, eventsMap) => list.map(([k]) => [k, pagesMap.get(k) || [], eventsMap.get(k) || []]);
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1332,7 +1384,15 @@ function rangeShape(agg) {
     durHist: normHist(agg.durHist, 5),
     depthHist: normHist(agg.depthHist, 5),
     pageStats,
-    segments: { devices: segList(agg.segDev), channels: segList(agg.segCh) },
+    segments: {
+      devices: segList(agg.segDev),
+      channels: segList(agg.segCh),
+      detail: {
+        channels: segDetailOf(segList(agg.segCh), chPages, chEvents),
+        devices: segDetailOf(segList(agg.segDev), devPages, devEvents),
+      },
+    },
+    search: searchN ? { n: searchN, terms: searchTerms } : null,
     errors: pairs(agg.errors, 20),
     errorPages: pairs(agg.errorPages, 12),
     frust: rageTotal ? { rage: rageTotal, els: rageEls, pages: pairs(agg.ragePages, 6) } : null,
@@ -1536,11 +1596,13 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     };
   });
 
-  // 页面分析明细（前 20 个页面）：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出与页面标题
+  // 页面分析明细（前 20 个页面）：每日浏览量、访问次数 / 跳出 / 平均停留、入口 / 退出、页面标题与渠道 / 设备构成
   const pstatMap = range.pstat || {};
   const entriesMap = range.entries || {};
   const exitsMap = range.exits || {};
   const titlesMap = range.titles || {};
+  const pageChMap = groupTabs(range.pageCh, 1, 4);
+  const pageDevMap = groupTabs(range.pageDev, 1, 4);
   rangeOut.pageDetail = (rangeOut.pages || []).slice(0, 20).map(([page, pv]) => {
     const ps = pstatMap[page] || [0, 0, 0, 0];
     return {
@@ -1553,6 +1615,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       exits: exitsMap[page] || 0,
       title: titlesMap[page] || "",
       series: rangeAggs.map((a) => (a && a.pages && a.pages[page]) || 0),
+      channels: pageChMap.get(page) || [],
+      devices: pageDevMap.get(page) || [],
     };
   });
 
