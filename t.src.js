@@ -164,6 +164,14 @@
         load: Math.round(n.loadEventEnd > 0 ? n.loadEventEnd : dcl),
         cls: Math.round(clsVal * 1000) / 1000
       };
+      var fcpVal = 0;
+      try {
+        var paints = perf.getEntriesByType("paint") || [];
+        for (var pi = 0; pi < paints.length; pi++) {
+          if (paints[pi] && paints[pi].name === "first-contentful-paint") fcpVal = Math.round(paints[pi].startTime || 0);
+        }
+      } catch (err2) {}
+      if (fcpVal > 0) extra.fcp = fcpVal;
       if (lcpVal > 0) extra.lcp = lcpVal;
       send("v", "", false, null, extra, perfPath);
     } catch (err) {}

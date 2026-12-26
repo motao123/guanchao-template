@@ -21,6 +21,7 @@ const DEPTH_BOUNDS = [2, 3, 6, 11]; // 页：1 / 2 / 3–5 / 6–10 / ≥11
 const LCP_BOUNDS = [1500, 2500, 4000, 6000]; // 毫秒：<1.5s / 1.5–2.5s / 2.5–4s / 4–6s / ≥6s
 const TTFB_BOUNDS = [300, 800, 1800, 3000]; // 毫秒：<0.3s / 0.3–0.8s / 0.8–1.8s / 1.8–3s / ≥3s
 const CLS_BOUNDS = [0.05, 0.1, 0.25]; // 布局偏移：<0.05 / 0.05–0.1 / 0.1–0.25 / ≥0.25
+const FCP_BOUNDS = [1800, 3000, 4000]; // 毫秒：<1.8s / 1.8–3s / 3–4s / ≥4s
 export const RETENTION_WEEKS = 8;
 
 function clampNum(v, min, max) {
@@ -53,6 +54,7 @@ const MAP_LIMITS = {
   pageDev: 160,
   evCh: 160,
   evDev: 120,
+  evPages: 160,
   devices: 12,
   browsers: 20,
   os: 20,
@@ -97,6 +99,7 @@ export function emptyAgg(siteId, date, scope, hour) {
     pageDev: {},
     evCh: {},
     evDev: {},
+    evPages: {},
     devices: {},
     browsers: {},
     os: {},
@@ -138,9 +141,12 @@ export function emptyAgg(siteId, date, scope, hour) {
     perfDcl: 0,
     perfLoad: 0,
     perfCls: 0,
+    perfFcp: 0,
+    fcpN: 0,
     lcpHist: [0, 0, 0, 0, 0],
     ttfbHist: [0, 0, 0, 0, 0],
     clsHist: [0, 0, 0, 0],
+    fcpHist: [0, 0, 0, 0],
     // 按页面的阅读与性能明细：pread[page] = [n, edSum, sdSum]；pperf[page] = [n, lcpSum, ttfbSum, lcpN]
     pread: {},
     pperf: {},
@@ -259,9 +265,12 @@ function trimAgg(agg) {
   agg.perfDcl = Math.max(0, Number(agg.perfDcl) || 0);
   agg.perfLoad = Math.max(0, Number(agg.perfLoad) || 0);
   agg.perfCls = Math.max(0, Number(agg.perfCls) || 0);
+  agg.perfFcp = Math.max(0, Number(agg.perfFcp) || 0);
+  agg.fcpN = Math.max(0, Math.round(agg.fcpN || 0));
   agg.lcpHist = normHist(agg.lcpHist, 5);
   agg.ttfbHist = normHist(agg.ttfbHist, 5);
   agg.clsHist = normHist(agg.clsHist, 4);
+  agg.fcpHist = normHist(agg.fcpHist, 4);
   agg.pread = trimPairMap(agg.pread, 60, 3);
   agg.pperf = trimPairMap(agg.pperf, 40, 4);
   agg.pstat = trimPairMap(agg.pstat, 60, 4);
@@ -372,6 +381,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       const load = clampNum(ev.load, 0, 300000);
       const lcp = clampNum(ev.lcp, 0, 120000);
       const cls = clampNum(ev.cls, 0, 100);
+      const fcp = clampNum(ev.fcp, 0, 60000);
       agg.perfN += 1;
       agg.perfTtfb += ttfb;
       agg.perfDcl += dcl;
@@ -379,6 +389,11 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       agg.perfCls += cls;
       agg.ttfbHist[bucketIndex(ttfb, TTFB_BOUNDS)] += 1;
       agg.clsHist[bucketIndex(cls, CLS_BOUNDS)] += 1;
+      if (fcp > 0) {
+        agg.perfFcp += fcp;
+        agg.fcpN += 1;
+        agg.fcpHist[bucketIndex(fcp, FCP_BOUNDS)] += 1;
+      }
       if (lcp > 0) {
         agg.perfLcp += lcp;
         agg.lcpHist[bucketIndex(lcp, LCP_BOUNDS)] += 1;
@@ -427,6 +442,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
             pn += 1;
           }
         }
+        inc(agg.evPages, String(ev.e).slice(0, 40) + "\t" + (ev.p || "/"));
         const s = open.get(ev.v || "anonymous");
         if (s && ev.t - s.last <= SESSION_GAP_MS) {
           addStep(s, "e:" + ev.e);
@@ -599,11 +615,14 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     out.perfDcl += a.perfDcl || 0;
     out.perfLoad += a.perfLoad || 0;
     out.perfCls += a.perfCls || 0;
+    out.perfFcp += a.perfFcp || 0;
+    out.fcpN += a.fcpN || 0;
     if (Array.isArray(a.engHist)) for (let i = 0; i < 5; i++) out.engHist[i] += Number(a.engHist[i]) || 0;
     if (Array.isArray(a.sdHist)) for (let i = 0; i < 5; i++) out.sdHist[i] += Number(a.sdHist[i]) || 0;
     if (Array.isArray(a.lcpHist)) for (let i = 0; i < 5; i++) out.lcpHist[i] += Number(a.lcpHist[i]) || 0;
     if (Array.isArray(a.ttfbHist)) for (let i = 0; i < 5; i++) out.ttfbHist[i] += Number(a.ttfbHist[i]) || 0;
     if (Array.isArray(a.clsHist)) for (let i = 0; i < 4; i++) out.clsHist[i] += Number(a.clsHist[i]) || 0;
+    if (Array.isArray(a.fcpHist)) for (let i = 0; i < 4; i++) out.fcpHist[i] += Number(a.fcpHist[i]) || 0;
     addArrMap(out.pread, a.pread, 3);
     addArrMap(out.pperf, a.pperf, 4);
     addArrMap(out.pstat, a.pstat, 4);
@@ -884,6 +903,39 @@ function journeyMeta(agg, ji) {
   return parts.length >= 5 ? parts : null;
 }
 
+/** 页面流转：按会话步骤序列统计相邻页面的「上一页 / 下一页」次数（跳过连续重复页与事件） */
+function pageTransitions(agg) {
+  const pages = Array.isArray(agg.jpages) ? agg.jpages : [];
+  const next = new Map();
+  const prev = new Map();
+  for (const raw of agg.journeys || []) {
+    if (typeof raw !== "string" || !raw) continue;
+    let last = "";
+    for (const tk of raw.split(",")) {
+      if (!tk || tk.charCodeAt(0) === 101) continue;
+      const p = pages[Number(tk)];
+      if (typeof p !== "string" || !p) continue;
+      if (last && p !== last) {
+        let nm = next.get(last);
+        if (!nm) next.set(last, (nm = new Map()));
+        nm.set(p, (nm.get(p) || 0) + 1);
+        let pm = prev.get(p);
+        if (!pm) prev.set(p, (pm = new Map()));
+        pm.set(last, (pm.get(last) || 0) + 1);
+      }
+      last = p;
+    }
+  }
+  const top = (map, key, limit) => {
+    const m = map.get(key);
+    if (!m) return [];
+    return Array.from(m.entries())
+      .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+      .slice(0, limit);
+  };
+  return { top, prev, next };
+}
+
 /** 转化目标在会话序列里的 token（页面 → 数字索引，事件 → e+索引；属性目标没有 token） */
 function goalToken(agg, goal) {
   const info = goalInfo(goal);
@@ -914,6 +966,8 @@ export function goalBreakdown(agg, goal, limit = 8) {
   if (!agg || want === null || !Array.isArray(agg.journeys) || !agg.journeys.length) return null;
   const totals = META_DIMS.map(() => new Map());
   const convs = META_DIMS.map(() => new Map());
+  const pageCounts = new Map();
+  const jpages = Array.isArray(agg.jpages) ? agg.jpages : [];
   let matched = 0;
   let metaSeen = 0;
   for (let ji = 0; ji < agg.journeys.length; ji++) {
@@ -922,8 +976,19 @@ export function goalBreakdown(agg, goal, limit = 8) {
     const parts = journeyMeta(agg, ji);
     if (!parts) continue;
     metaSeen += 1;
-    const hit = raw.split(",").includes(want);
-    if (hit) matched += 1;
+    const tokens = raw.split(",");
+    const hit = tokens.includes(want);
+    if (hit) {
+      matched += 1;
+      // 完成会话里经过的页面（去重后按会话计数），用于「完成会话常经过的页面」
+      const seenPages = new Set();
+      for (const tk of tokens) {
+        if (!tk || tk.charCodeAt(0) === 101) continue;
+        const pg = jpages[Number(tk)];
+        if (typeof pg === "string" && pg) seenPages.add(pg);
+      }
+      for (const pg of seenPages) pageCounts.set(pg, (pageCounts.get(pg) || 0) + 1);
+    }
     for (let d = 0; d < META_DIMS.length; d++) {
       const k = parts[d] || "unknown";
       totals[d].set(k, (totals[d].get(k) || 0) + 1);
@@ -937,7 +1002,10 @@ export function goalBreakdown(agg, goal, limit = 8) {
     rows.sort((a, b) => b[1] - a[1] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])));
     breakdown[META_DIMS[d][0]] = rows.slice(0, limit);
   }
-  return { sessions: matched, breakdown };
+  const pages = Array.from(pageCounts.entries())
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    .slice(0, 6);
+  return { sessions: matched, breakdown, pages };
 }
 
 /** 把一条会话序列在指定漏斗模式下的各步命中数累加到 counts（口径与 funnelCounts 一致） */
@@ -1575,6 +1643,8 @@ function rangeShape(agg) {
   const perfN = Math.max(0, Math.round(agg.perfN || 0));
   const lcpHist = normHist(agg.lcpHist, 5);
   const lcpN = lcpHist.reduce((a, b) => a + b, 0);
+  const fcpHist = normHist(agg.fcpHist, 4);
+  const fcpN = Math.max(0, Math.round(Number(agg.fcpN) || 0));
   const readPages = [];
   for (const [p, v] of Object.entries(agg.pread || {})) {
     if (!Array.isArray(v) || !(v[0] > 0)) continue;
@@ -1703,11 +1773,14 @@ function rangeShape(agg) {
     perf: perfN ? {
       n: perfN,
       lcp: lcpN ? Math.round((Number(agg.perfLcp) || 0) / lcpN) : 0,
+      fcp: fcpN ? Math.round((Number(agg.perfFcp) || 0) / fcpN) : 0,
+      fcpN,
       ttfb: Math.round((Number(agg.perfTtfb) || 0) / perfN),
       dcl: Math.round((Number(agg.perfDcl) || 0) / perfN),
       load: Math.round((Number(agg.perfLoad) || 0) / perfN),
       cls: Math.round(((Number(agg.perfCls) || 0) / perfN) * 1000) / 1000,
       lcpHist,
+      fcpHist,
       ttfbHist: normHist(agg.ttfbHist, 5),
       clsHist: normHist(agg.clsHist, 4),
       pages: perfPages.slice(0, 8),
@@ -1847,6 +1920,25 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const visitDays = [0, 0, 0, 0];
   for (const n of dayCount.values()) visitDays[n <= 1 ? 0 : n <= 3 ? 1 : n <= 7 ? 2 : 3] += 1;
   rangeOut.visitDays = visitDays;
+  // 回访间隔分布：同一访客相邻两次到访相隔几天（次日 / 2–3 天 / 4–7 天 / 8–14 天 / 15 天以上）
+  const visitorDays = new Map();
+  for (let i = 0; i < rangeAggs.length; i++) {
+    const a = rangeAggs[i];
+    if (!a || !Array.isArray(a.visitors)) continue;
+    for (const v of new Set(a.visitors)) {
+      let arr = visitorDays.get(v);
+      if (!arr) visitorDays.set(v, (arr = []));
+      arr.push(i);
+    }
+  }
+  const returnGaps = [0, 0, 0, 0, 0];
+  for (const arr of visitorDays.values()) {
+    for (let k = 1; k < arr.length; k++) {
+      const gap = arr[k] - arr[k - 1];
+      returnGaps[gap <= 1 ? 0 : gap <= 3 ? 1 : gap <= 7 ? 2 : gap <= 14 ? 3 : 4] += 1;
+    }
+  }
+  rangeOut.returnGaps = returnGaps;
 
   // 转化目标（最多 5 个，兼容旧的单个 goal）：事件名或页面路径的转化次数与转化率（转化次数 ÷ 访问次数）
   const goals = (Array.isArray(site.goals) && site.goals.length ? site.goals : (site.goal ? [site.goal] : [])).slice(0, 5);
@@ -1879,12 +1971,17 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
         sessions: gb ? gb.sessions : null,
         repeat: gb && gb.sessions ? conversions / gb.sessions : 0,
         breakdown: gb ? gb.breakdown : null,
+        // 完成会话常经过的页面 [[页面, 包含该页的完成会话数], …]（最多 6 条）
+        pages: gb ? gb.pages : [],
       };
     });
     rangeOut.goal = rangeOut.goals[0];
   }
 
-  // 事件分析明细（前 20 个事件）：每日次数、上期总数与属性分布，用于事件详情弹窗
+  // 事件分析明细（前 20 个事件）：每日次数、上期总数、属性分布与设备 / 渠道 / 常见页面，用于事件详情弹窗
+  const evChMap = groupTabs(range.evCh, 1, 4);
+  const evDevMap = groupTabs(range.evDev, 1, 4);
+  const evPageMap = groupTabs(range.evPages, 0, 4);
   rangeOut.eventDetail = (rangeOut.events || []).slice(0, 20).map(([name, total]) => {
     const pre = name + " · ";
     const props = [];
@@ -1899,6 +1996,9 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       prevTotal: (prevAgg.events && prevAgg.events[name]) || 0,
       series: rangeAggs.map((a) => (a && a.events && a.events[name]) || 0),
       props: props.slice(0, 8),
+      channels: evChMap.get(name) || [],
+      devices: evDevMap.get(name) || [],
+      pages: evPageMap.get(name) || [],
     };
   });
 
@@ -1909,6 +2009,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const titlesMap = range.titles || {};
   const pageChMap = groupTabs(range.pageCh, 1, 4);
   const pageDevMap = groupTabs(range.pageDev, 1, 4);
+  const trans = pageTransitions(range);
   rangeOut.pageDetail = (rangeOut.pages || []).slice(0, 20).map(([page, pv]) => {
     const ps = pstatMap[page] || [0, 0, 0, 0];
     return {
@@ -1923,6 +2024,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       series: rangeAggs.map((a) => (a && a.pages && a.pages[page]) || 0),
       channels: pageChMap.get(page) || [],
       devices: pageDevMap.get(page) || [],
+      prev: trans.top(trans.prev, page, 5),
+      next: trans.top(trans.next, page, 5),
     };
   });
 

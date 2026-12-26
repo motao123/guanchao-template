@@ -198,6 +198,7 @@ export async function onRequestPost({ request, env }) {
       ev.dcl = Math.round(clampNum(body.dcl, 0, 120000));
       ev.load = Math.round(clampNum(body.load, 0, 300000));
       ev.lcp = Math.round(clampNum(body.lcp, 0, 120000));
+      ev.fcp = Math.round(clampNum(body.fcp, 0, 60000));
       ev.cls = Math.round(clampNum(body.cls, 0, 100) * 1000) / 1000;
     }
     if (name) {

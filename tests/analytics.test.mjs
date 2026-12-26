@@ -1330,3 +1330,107 @@ test("目标与漏斗分群拆解、脚本错误版本与环境（v33）", async
   assert.equal(goalBreakdown(old, "注册"), null);
   assert.deepEqual(funnelBreakdown(old, ["/", "/thanks", "注册"]), { devices: [], browsers: [], os: [], countries: [], channels: [] });
 });
+
+
+test("页面流转、事件分群与目标经过页面（v34）", async () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    // 访客 a1：/ → /a → /b，在 /b 触发「注册」（百度搜索进入）
+    ev({ t: t0, p: "/", v: "a1", h: 10, d: "desktop", r: "baidu.com" }),
+    ev({ t: t0 + 10000, p: "/a", v: "a1", h: 10, d: "desktop" }),
+    ev({ t: t0 + 20000, p: "/b", v: "a1", h: 10, d: "desktop" }),
+    { t: t0 + 25000, k: "e", e: "注册", p: "/b", v: "a1", h: 10, d: "desktop" },
+    // 访客 a2：/ → /a（直接进入，未转化）
+    ev({ t: t0 + 30000, p: "/", v: "a2", h: 10, d: "desktop" }),
+    ev({ t: t0 + 40000, p: "/a", v: "a2", h: 10, d: "desktop" }),
+    // 访客 a3：/ → /a，在 /a 触发「注册」（知乎社交进入，手机）
+    ev({ t: t0 + 50000, p: "/", v: "a3", h: 10, d: "mobile", r: "zhihu.com" }),
+    ev({ t: t0 + 60000, p: "/a", v: "a3", h: 10, d: "mobile" }),
+    { t: t0 + 65000, k: "e", e: "注册", p: "/a", v: "a3", h: 10, d: "mobile" },
+  ];
+  const agg = aggregate(events, { siteId: "v34", date: "2026-12-25", scope: "day" });
+  // 事件 × 页面聚合
+  assert.equal(agg.evPages["注册\t/b"], 1);
+  assert.equal(agg.evPages["注册\t/a"], 1);
+
+  const db = memoryDb();
+  for (let i = 0; i < events.length; i++) await db.setJSON("ev/v34/2026-12-25/10/" + String(i).padStart(4, "0") + ".json", events[i]);
+  const site = { id: "v34", tz: TZ, domains: ["v34.test"], goals: ["注册"] };
+  const now = Date.UTC(2026, 11, 25, 8, 0, 0);
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+
+  // 页面流转：上一页 / 下一页
+  const pd = Object.fromEntries(st.range.pageDetail.map((x) => [x.page, x]));
+  assert.deepEqual(pd["/"].next, [["/a", 3]]);
+  assert.deepEqual(pd["/"].prev, []);
+  assert.deepEqual(pd["/a"].prev, [["/", 3]]);
+  assert.deepEqual(pd["/a"].next, [["/b", 1]]);
+  assert.deepEqual(pd["/b"].prev, [["/a", 1]]);
+  assert.deepEqual(pd["/b"].next, []);
+
+  // 事件详情：设备 / 渠道 / 常见页面
+  const evd = Object.fromEntries(st.range.eventDetail.map((x) => [x.name, x]));
+  assert.deepEqual(evd["注册"].devices, [["desktop", 1], ["mobile", 1]]);
+  assert.deepEqual(evd["注册"].channels, [["search", 1], ["social", 1]]);
+  assert.deepEqual(evd["注册"].pages, [["/a", 1], ["/b", 1]]);
+  // 其它自动事件（如外链）没有设备 / 页面记录时为空数组
+  assert.deepEqual(evd["注册"].props, []);
+
+  // 目标详情：完成会话常经过的页面（a1: / /a /b；a3: / /a）
+  const g = st.range.goals[0];
+  assert.equal(g.sessions, 2);
+  assert.deepEqual(g.pages, [["/", 2], ["/a", 2], ["/b", 1]]);
+  // 直接调用 goalBreakdown 返回同样的 pages
+  const gb = goalBreakdown(agg, "注册");
+  assert.deepEqual(gb.pages, [["/", 2], ["/a", 2], ["/b", 1]]);
+  // 页面目标：经过页面只按路径 token 匹配
+  assert.equal(goalBreakdown(agg, "/a").sessions, 3);
+});
+
+test("FCP 性能指标与访客回访间隔分布（v34）", async () => {
+  const TZB = "Asia/Shanghai";
+  const mk = (t, over = {}) => ev({ t, v: "r1", h: 10, ...over });
+  const vEv = (t, v, fcp, lcp) =>
+    ev({ t, k: "v", p: "/", v, h: 10, ttfb: 200, dcl: 600, load: 1400, lcp, cls: 0.05, fcp });
+  const day1 = Date.UTC(2026, 11, 21, 2, 0, 0); // 上海 12-21 10:00
+  const day2 = Date.UTC(2026, 11, 22, 2, 0, 0); // 上海 12-22 10:00
+  const day4 = Date.UTC(2026, 11, 24, 2, 0, 0); // 上海 12-24 10:00
+
+  // 单日聚合：FCP 均值样本与分布（无效 / 0 值忽略）
+  const agg1 = aggregate(
+    [
+      mk(day1, { p: "/", v: "r1" }),
+      vEv(day1 + 5000, "r1", 400, 900),
+      vEv(day1 + 9000, "r1", 0, 900),
+    ],
+    { siteId: "fcp", date: "2026-12-21", scope: "day" }
+  );
+  assert.equal(agg1.perfN, 2);
+  assert.equal(agg1.fcpN, 1);
+  assert.equal(agg1.perfFcp, 400);
+  assert.deepEqual(agg1.fcpHist, [1, 0, 0, 0]);
+
+  // 多日数据：r1 21/22 到访（间隔 1 天），r2 21/24 到访（间隔 3 天），r3 只来 1 天
+  const db = memoryDb();
+  const put = async (date, n, payload) => db.setJSON(`ev/fcp/${date}/10/${String(n).padStart(4, "0")}.json`, payload);
+  await put("2026-12-21", 1, ev({ t: day1, p: "/", v: "r1", h: 10 }));
+  await put("2026-12-21", 2, ev({ t: day1 + 10000, p: "/a", v: "r1", h: 10 }));
+  await put("2026-12-21", 3, ev({ t: day1 + 20000, p: "/", v: "r2", h: 10 }));
+  await put("2026-12-21", 4, ev({ t: day1 + 30000, p: "/", v: "r3", h: 10 }));
+  await put("2026-12-21", 5, vEv(day1 + 40000, "r1", 400, 900));
+  await put("2026-12-22", 1, ev({ t: day2, p: "/b", v: "r1", h: 10 }));
+  await put("2026-12-22", 2, vEv(day2 + 40000, "r1", 800, 1500));
+  await put("2026-12-24", 1, ev({ t: day4, p: "/", v: "r2", h: 10 }));
+
+  const site = { id: "fcp", tz: TZB, domains: ["fcp.test"] };
+  const now = Date.UTC(2026, 11, 24, 8, 0, 0); // 上海 12-24 16:00
+  const st = await buildStats(db, site, 4, now, { fresh: true });
+  assert.deepEqual(st.range.returnGaps, [1, 1, 0, 0, 0]);
+  assert.equal(st.range.perf.fcpN, 2);
+  assert.equal(st.range.perf.fcp, 600);
+  assert.deepEqual(st.range.perf.fcpHist, [2, 0, 0, 0]);
+  assert.equal(st.range.perf.lcp, 1200);
+  // 单日视图没有回访间隔
+  const st1 = await buildStats(db, site, 1, now, { fresh: true });
+  assert.deepEqual(st1.range.returnGaps, [0, 0, 0, 0, 0]);
+});

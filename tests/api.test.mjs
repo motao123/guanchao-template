@@ -1696,3 +1696,56 @@ test("错误版本与环境、目标与漏斗分群拆解接口联动（v33）",
 
   await callAdmin({ action: "sites.delete", id: "v33-api", token });
 });
+
+
+test("页面流转、事件拆解、目标经过页面与 FCP 接口联动（v34）", async () => {
+  dropLiveCache();
+  let r = await callAdmin({ action: "sites.create", id: "v34-api", name: "v34 接口", domains: "v34.test", goals: "注册" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+
+  const origin = "https://v34.test";
+  const UA_SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  const wait = () => new Promise((res) => setTimeout(res, 6));
+  // 桌面 Chrome：/ → /a → /b → 注册（百度进入）；带一次 FCP 性能样本
+  await collect({ s: "v34-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { origin, ip: "9.9.4.1" });
+  await wait();
+  await collect({ s: "v34-api", k: "p", p: "/a", z: "Asia/Shanghai" }, { origin, ip: "9.9.4.1" });
+  await wait();
+  await collect({ s: "v34-api", k: "p", p: "/b", z: "Asia/Shanghai" }, { origin, ip: "9.9.4.1" });
+  await wait();
+  await collect({ s: "v34-api", k: "e", e: "注册", p: "/b", z: "Asia/Shanghai" }, { origin, ip: "9.9.4.1" });
+  await wait();
+  await collect({ s: "v34-api", k: "v", p: "/", ttfb: 200, dcl: 600, load: 1400, lcp: 1000, fcp: 1200, cls: 0.05, z: "Asia/Shanghai" }, { origin, ip: "9.9.4.1" });
+  await wait();
+  // 手机 Safari：/ → /a → 注册（知乎进入），页面浏览带 fcp 应被忽略
+  await collect({ s: "v34-api", k: "p", p: "/", r: "https://www.zhihu.com/question/1", fcp: 9999, z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.4.2" });
+  await wait();
+  await collect({ s: "v34-api", k: "p", p: "/a", z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.4.2" });
+  await wait();
+  await collect({ s: "v34-api", k: "e", e: "注册", p: "/a", z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.4.2" });
+
+  const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v34-api&days=1&fresh=1", { method: "GET", token }), env });
+  const data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  const rng = data.range;
+  // 页面流转
+  const pd = Object.fromEntries(rng.pageDetail.map((x) => [x.page, x]));
+  assert.deepEqual(pd["/"].next, [["/a", 2]]);
+  assert.deepEqual(pd["/a"].prev, [["/", 2]]);
+  assert.deepEqual(pd["/a"].next, [["/b", 1]]);
+  assert.deepEqual(pd["/b"].prev, [["/a", 1]]);
+  // 事件拆解：设备 / 渠道 / 常见页面
+  const evd = Object.fromEntries(rng.eventDetail.map((x) => [x.name, x]));
+  assert.deepEqual(evd["注册"].devices, [["desktop", 1], ["mobile", 1]]);
+  assert.deepEqual(evd["注册"].channels, [["search", 1], ["social", 1]]);
+  assert.deepEqual(evd["注册"].pages, [["/a", 1], ["/b", 1]]);
+  // 目标经过页面
+  assert.deepEqual(rng.goals[0].pages, [["/", 2], ["/a", 2], ["/b", 1]]);
+  // FCP：只取性能事件，页面里的 fcp 被忽略
+  assert.equal(rng.perf.fcpN, 1);
+  assert.equal(rng.perf.fcp, 1200);
+  assert.deepEqual(rng.perf.fcpHist, [1, 0, 0, 0]);
+  assert.equal(rng.returnGaps.length, 5);
+
+  await callAdmin({ action: "sites.delete", id: "v34-api", token });
+});

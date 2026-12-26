@@ -1014,12 +1014,18 @@
     const list = data && data.range && Array.isArray(data.range.eventDetail) ? data.range.eventDetail : [];
     const d = list.find((x) => x.name === name);
     if (!d) { toast("这个事件没有更多明细"); return; }
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
     const dates = (data.series || []).map((x) => x.d);
     const total = d.total || 0;
     const prev = d.prevTotal || 0;
     const rate = data.range.sessions ? ((total / data.range.sessions) * 100).toFixed(1) + "%" : "—";
     const avg = dates.length ? (total / dates.length).toFixed(1) : "0";
     const props = Array.isArray(d.props) ? d.props : [];
+    const devs = Array.isArray(d.devices) ? d.devices : [];
+    const chans = Array.isArray(d.channels) ? d.channels : [];
+    const pgs = Array.isArray(d.pages) ? d.pages : [];
     const propRows = props.length
       ? `<div class="md-rank">${props.map(([k, v], i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(k)}">${esc(k)}</span><b>${fmt(v)}</b></div>`).join("")}</div>`
       : `<div class="empty-mini">这个事件没有带属性；可用 <span class="ic">guanchao.track("事件名", { 键: "值" })</span> 传入。</div>`;
@@ -1033,6 +1039,13 @@
         </div>
         <h4 class="md-title">每日次数</h4>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
+        ${devs.length || chans.length || pgs.length ? `<h4 class="md-title">分群与页面 <small>按事件发生时的会话 / 页面</small></h4>
+        <div class="pd-split">
+          <div><h4 class="md-title">设备</h4>${mdRank(devs, (k) => DEVICE_NAMES[k] || k)}</div>
+          <div><h4 class="md-title">渠道</h4>${mdRank(chans, channelName)}</div>
+        </div>
+        <h4 class="md-title">常见页面</h4>
+        ${mdRank(pgs, nameOf)}` : ""}
         <h4 class="md-title">属性分布 <small>Top ${props.length}</small></h4>
         ${propRows}
         ${quickActionsHtml(site, data, name, canEdit)}
@@ -1169,6 +1182,7 @@
           ? `<div class="empty-mini" style="margin-top:14px">带属性条件的目标只统计命中次数，不支持按会话分群拆解；可以改用事件名本身作为目标查看分群。</div>`
           : `<h4 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h4>
              ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="bdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}`}
+        ${!isProp && Array.isArray(g.pages) && g.pages.length ? `<h4 class="md-title">完成会话常经过的页面 <small>按包含该页的完成会话数</small></h4>${mdRank(g.pages, nameOf, sess || 0)}` : ""}
         ${!isProp && src.length ? `<h4 class="md-title">主要来源 <small>按完成会话数</small></h4>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
       </div>`;
     openModal(`目标 · ${nameOf(g.name)}`, html);
@@ -1248,7 +1262,8 @@
     const list = data && data.range && Array.isArray(data.range.pageDetail) ? data.range.pageDetail : [];
     const d = list.find((x) => x.page === page);
     if (!d) { toast("这个页面没有更多明细"); return; }
-    const name = pageDisplayName(labels, titles, page);
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
+    const name = nameOf(page);
     const dates = (data.series || []).map((x) => x.d);
     const br = d.sessions ? ((d.bounces / d.sessions) * 100).toFixed(1) + "%" : "—";
     const stay = d.avgSec ? plainDur(d.avgSec) : "—";
@@ -1264,6 +1279,10 @@
         ${(Array.isArray(d.channels) && d.channels.length) || (Array.isArray(d.devices) && d.devices.length) ? `<div class="pd-split">
             <div><h4 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h4>${mdRank(d.channels || [], channelName, d.pv)}</div>
             <div><h4 class="md-title">设备</h4>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
+          </div>` : ""}
+        ${(Array.isArray(d.prev) && d.prev.length) || (Array.isArray(d.next) && d.next.length) ? `<div class="pd-split">
+            <div><h4 class="md-title">上一页 <small>进入本页前所在页面</small></h4>${mdRank(d.prev || [], nameOf)}</div>
+            <div><h4 class="md-title">下一页 <small>离开本页后前往页面</small></h4>${mdRank(d.next || [], nameOf)}</div>
           </div>` : ""}
         <h4 class="md-title">每日浏览量</h4>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
@@ -1392,6 +1411,7 @@
   function perfRating(kind, v) {
     const n = Number(v) || 0;
     if (kind === "lcp") return n <= 2500 ? ["good", "良好"] : n <= 4000 ? ["mid", "待改进"] : ["bad", "较差"];
+    if (kind === "fcp") return n <= 1800 ? ["good", "良好"] : n <= 3000 ? ["mid", "待改进"] : ["bad", "较差"];
     if (kind === "ttfb") return n <= 800 ? ["good", "良好"] : n <= 1800 ? ["mid", "待改进"] : ["bad", "较差"];
     return n <= 0.1 ? ["good", "良好"] : n <= 0.25 ? ["mid", "待改进"] : ["bad", "较差"];
   }
@@ -1887,17 +1907,20 @@
           </div>`;
       }
 
-      /* ---------- 停留与访问深度分布 ---------- */
+      /* ---------- 停留、深度、到访天数与回访间隔分布 ---------- */
       const vdArr = Array.isArray(r.visitDays) ? r.visitDays : [];
       const vdTotal = vdArr.reduce((a, b) => a + (Number(b) || 0), 0);
+      const gapArr = Array.isArray(r.returnGaps) ? r.returnGaps : [];
+      const gapTotal = gapArr.reduce((a, b) => a + (Number(b) || 0), 0);
       const dqHtml = [
         distBlock("停留时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], r.durHist),
         distBlock("访问深度", ["1 页", "2 页", "3–5 页", "6–10 页", "11 页以上"], r.depthHist),
         days > 1 && vdTotal ? distBlock("到访天数", ["1 天", "2–3 天", "4–7 天", "8 天以上"], vdArr, "位访客") : "",
+        days > 1 && gapTotal ? distBlock("回访间隔", ["次日", "2–3 天", "4–7 天", "8–14 天", "15 天以上"], gapArr, "次回访") : "",
       ].filter(Boolean).join("");
       const qualityCard = `<div class="card quality-card" id="qualityCard">
-          <div class="card-head"><div><h2 class="card-title">停留、深度与到访天数</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔 · 到访天数为同一访客到访的日期数</p></div></div>
-          <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}${days > 1 && vdTotal ? `<p class="fn-note">到访天数按同一访客在统计周期内到访的日期数统计；每日按最多 5000 位访客样本计算。</p>` : ""}</div>
+          <div class="card-head"><div><h2 class="card-title">停留、深度与回访</h2><p class="card-sub">按访问次数分布 · 停留为会话首末次浏览的间隔 · 到访天数为同一访客到访的日期数 · 回访间隔为相邻两次到访相隔的天数</p></div></div>
+          <div class="card-body">${dqHtml ? `<div class="dq-grid">${dqHtml}</div>` : `<div class="empty-mini">这个周期还没有可统计的会话分布</div>`}${days > 1 && (vdTotal || gapTotal) ? `<p class="fn-note">到访天数与回访间隔按同一访客在统计周期内到访的日期统计；每日按最多 5000 位访客样本计算。</p>` : ""}</div>
         </div>`;
 
       /* ---------- 内容阅读（滚动深度 / 可见阅读时长） ---------- */
@@ -1921,15 +1944,16 @@
       const perf = r.perf || null;
       const perfTile = (label, value, rating) => `<div class="perf-tile"><small>${label}</small><b>${value}</b>${rating ? `<em class="rate-badge ${rating[0]}">${rating[1]}</em>` : ""}</div>`;
       const perfCard = `<div class="card perf-card" id="perfCard">
-          <div class="card-head"><div><h2 class="card-title">加载性能</h2><p class="card-sub">${perf ? `真实访客浏览器加载 · 共 ${fmt(perf.n)} 次样本` : "首屏 LCP、首字节 TTFB 与布局偏移 CLS"}</p></div></div>
+          <div class="card-head"><div><h2 class="card-title">加载性能</h2><p class="card-sub">${perf ? `真实访客浏览器加载 · 共 ${fmt(perf.n)} 次样本` : "首屏 LCP、首次内容绘制 FCP、首字节 TTFB 与布局偏移 CLS"}</p></div></div>
           <div class="card-body">${perf
             ? `<div class="perf-tiles">
                  ${perfTile("首屏 LCP", perf.lcp ? msText(perf.lcp) : "—", perf.lcp ? perfRating("lcp", perf.lcp) : null)}
+                 ${perfTile("首次内容绘制 FCP", perf.fcp ? msText(perf.fcp) : "—", perf.fcp ? perfRating("fcp", perf.fcp) : null)}
                  ${perfTile("首字节 TTFB", msText(perf.ttfb), perfRating("ttfb", perf.ttfb))}
                  ${perfTile("布局偏移 CLS", (Number(perf.cls) || 0).toFixed(3), perfRating("cls", perf.cls))}
-                 ${perfTile("完整加载", msText(perf.load), null)}
+                 <div class="perf-tile is-wide"><small>完整加载</small><b>${msText(perf.load)}</b></div>
                </div>
-               <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}</div>
+               <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}${Array.isArray(perf.fcpHist) && perf.fcpHist.some((v) => Number(v) > 0) ? distBlock("首次内容绘制 FCP 分布", ["1.8 秒内", "1.8–3 秒", "3–4 秒", "4 秒以上"], perf.fcpHist, "次加载") : ""}</div>
                ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h4>较慢页面</h4><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
                  const rate = lcp ? perfRating("lcp", lcp) : null;
                  return `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">LCP ${lcp ? msText(lcp) : "—"} · TTFB ${msText(ttfb)} · ${fmt(n)} 次</span>${rate ? `<em class="rate-badge ${rate[0]}">${rate[1]}</em>` : ""}</div>`;
@@ -3867,7 +3891,7 @@
     let expWarn = false;
     if (r.perf && r.perf.lcp) {
       const rate = perfRating("lcp", r.perf.lcp);
-      exp.push(`首屏 LCP 平均 ${msText(r.perf.lcp)}（${rate[1]}）`);
+      exp.push(`首屏 LCP 平均 ${msText(r.perf.lcp)}（${rate[1]}）${r.perf.fcp ? `，FCP 平均 ${msText(r.perf.fcp)}` : ""}`);
       if (rate[0] !== "good") expWarn = true;
     }
     if (r.frust && r.frust.rage) {
@@ -4108,7 +4132,7 @@
               <li>${icon("check")}<span>访问时间（以服务器时间为准）</span></li>
               <li>${icon("check")}<span>国家或地区（平台提供时）</span></li>
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
-              <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
+              <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、首次内容绘制 FCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
             </ul>
           </div>
           <div class="card">
@@ -4606,6 +4630,11 @@
       ["1 天", "2–3 天", "4–7 天", "8 天以上"].forEach((label, i) => rows.push([label, r.visitDays[i] || 0]));
       rows.push([]);
     }
+    if (Array.isArray(r.returnGaps) && r.returnGaps.some((v) => Number(v) > 0)) {
+      rows.push(["访客回访间隔（相邻两次到访的天数）", "次数"]);
+      ["次日", "2–3 天", "4–7 天", "8–14 天", "15 天以上"].forEach((label, i) => rows.push([label, r.returnGaps[i] || 0]));
+      rows.push([]);
+    }
     if (r.read) {
       rows.push(["内容阅读", "平均读完", (r.read.avgDepth || 0) + "%", "平均阅读（秒）", r.read.avgSec || 0, "样本", r.read.n || 0]);
       distCsv("滚动深度分布", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], r.read.sdHist);
@@ -4617,8 +4646,9 @@
       }
     }
     if (r.perf) {
-      rows.push(["加载性能", "首屏 LCP（毫秒）", r.perf.lcp || 0, "首字节 TTFB（毫秒）", r.perf.ttfb || 0, "CLS", r.perf.cls || 0, "完整加载（毫秒）", r.perf.load || 0, "样本", r.perf.n || 0]);
+      rows.push(["加载性能", "首屏 LCP（毫秒）", r.perf.lcp || 0, "首次内容绘制 FCP（毫秒）", r.perf.fcp || 0, "首字节 TTFB（毫秒）", r.perf.ttfb || 0, "CLS", r.perf.cls || 0, "完整加载（毫秒）", r.perf.load || 0, "样本", r.perf.n || 0]);
       distCsv("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], r.perf.lcpHist);
+      distCsv("首次内容绘制 FCP 分布", ["1.8 秒内", "1.8–3 秒", "3–4 秒", "4 秒以上"], r.perf.fcpHist);
       if (Array.isArray(r.perf.pages) && r.perf.pages.length) {
         rows.push(["页面加载性能", "LCP（毫秒）", "TTFB（毫秒）", "样本"]);
         for (const [p, n, lcp, ttfb] of r.perf.pages) rows.push([labelOf(p), lcp, ttfb, n]);

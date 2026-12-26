@@ -1116,3 +1116,7 @@ html.embed-mode .view { max-width: none; padding: 14px 16px 28px; }
   .bd-name { flex-basis: 76px; }
   .bd-num { font-size: 11px; }
 }
+
+/* ============ 加载性能 FCP / 页面流转（v34） ============ */
+.perf-tile.is-wide { grid-column: 1 / -1; flex-wrap: nowrap; align-items: baseline; justify-content: space-between; }
+.perf-tile.is-wide small { flex: 0 0 auto; }
