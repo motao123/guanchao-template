@@ -6,6 +6,7 @@
 - 源码仓库（私有）：CNB `code_free/guanchao`（部署源）· GitHub `motao123/guanchao`（镜像，仅维护者可见）
 - 公开模板仓库：CNB `code_free/guanchao-template` · GitHub https://github.com/motao123/guanchao-template （内容与正式版同步，一键部署用）
 - 演示站：https://guanchao-demo.imotao.com/ ｜ Makers 项目 `guanchao-demo`（`makers-oxgolilvjapz`）｜ Blob store `guanchao-demo` ｜ 仓库 CNB `code_free/guanchao-demo` · GitHub https://github.com/motao123/guanchao-demo
+- Docker 自托管：同一套云函数可在自己的服务器 / NAS 上用 Docker 运行（`Dockerfile` + `docker-compose.yml` + `selfhost/`，数据存本地卷），不依赖 EdgeOne，步骤与反向代理配置见 [docker.md](docker.md)
 
 ## 从零部署（控制台操作）
 
@@ -40,7 +41,7 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 > 本项目 Provider 为 Cnb，部署源是 CNB 仓库 `code_free/guanchao`（GitHub 镜像 `motao123/guanchao` 仅同步代码，不参与部署），由 `main` 分支 push 触发的 webhook 自动部署到 EdgeOne Makers；`edgeone makers deploy` 只适用于 Upload 型项目，不要对本项目使用。
 
-发布前检查：改 `src/app/*.js` 后先 `npm run build:app`，再 `npm test`；改了 `index.html` / `app.js` / `style.css` 要把 `index.html` 里的 `?v=` 数字加一。演示版仓库单独提交推送，`git push origin main` 同推 CNB 与 GitHub 镜像。
+发布前检查：改 `src/app/*.js` 后先 `npm run build:app`，再 `npm test`；改了 `index.html` / `app.js` / `style.css` 要把 `index.html` 里的 `?v=` 数字加一；改了 `selfhost/` 或 Docker 文件也跑一次 `npm test`（含 Docker 运行时测试，不需要本机安装 Docker，若改了静态资源清单同步更新 `selfhost/server.mjs` 的白名单与 `Dockerfile` 的 COPY）。演示版仓库单独提交推送，`git push origin main` 同推 CNB 与 GitHub 镜像。
 
 ## 完整目录结构
 
@@ -74,7 +75,10 @@ cloud-functions/api/
   _auth.js              账号记录、密码哈希、会话 token、验证码签名（仅 node:crypto）
   _share.js             只读分享令牌：创建、校验、列表、撤销与站点清理
   _notify.js            异常提醒判断与 Webhook 推送（企业微信 / 飞书 / 钉钉 / 通用 JSON）
-docs/                   详细文档：功能详解 / 接口与接入 / 存储与隐私 / 已知边界 / 部署与维护
+selfhost/               独立运行入口 server.mjs 与文件系统 Blob 适配器 fs-db.mjs（Docker / VPS 自托管）
+Dockerfile              Docker 镜像（Node 22 Alpine + 生产依赖 + 静态资源，非 root 运行，/data 数据卷）
+docker-compose.yml      docker compose up -d --build 一键启动与 guanchao-data 数据卷
+docs/                   详细文档：功能详解 / 接口与接入 / 存储与隐私 / 已知边界 / Docker 自托管 / 部署与维护
 .cnb.yml               CNB 推送后通知 EdgeOne Makers 重新部署（GitHub / Gitee 部署不需要）
 ```
 

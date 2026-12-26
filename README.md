@@ -2,7 +2,7 @@
 
 > 看见每一次到访，不打扰每一位访客。
 
-给独立站点用的轻量流量统计：**不用 Cookie、不保存访客原始 IP、不依赖第三方服务**，数据存在自己的 EdgeOne Makers 项目里。统计脚本 gzip 后约 3.4 KB，一行代码接入，部署后即有完整自托管看板。
+给独立站点用的轻量流量统计：**不用 Cookie、不保存访客原始 IP、不依赖第三方服务**。可一键部署到 EdgeOne Makers，也可用 Docker 自托管；数据存在自己的 EdgeOne Makers 项目或本地数据卷里。统计脚本 gzip 后约 3.4 KB，一行代码接入，部署后即有完整自托管看板。
 
 [![使用 EdgeOne Makers 部署](https://cdnstatic.tencentcs.com/edgeone/pages/deploy.svg)](https://edgeone.ai/makers/new?repository-url=https%3A%2F%2Fgithub.com%2Fmotao123%2Fguanchao-template)
 
@@ -11,6 +11,7 @@
 - 公开模板：https://github.com/motao123/guanchao-template （点上方按钮或右上角 Use this template 一键部署）
 - 演示版仓库：https://github.com/motao123/guanchao-demo
 - 正式版源码（私有）：CNB `code_free/guanchao`（部署源）· GitHub `motao123/guanchao`（镜像）
+- Docker 自托管：`docker compose up -d --build`，见 [docs/docker.md](docs/docker.md)
 
 ## 特性
 
@@ -37,6 +38,16 @@
 
 更完整的步骤（含忘记密码、演示站界面版教程等）见 [docs/deploy.md](docs/deploy.md)。
 
+## Docker 自托管
+
+不想用 EdgeOne Makers 时，可以用 Docker 跑在自己的服务器或 NAS 上：同一个 Node 进程提供看板静态文件、`t.js` 与全部 `/api/*` 接口，功能与云函数版一致，数据落在本地数据卷。
+
+```bash
+docker compose up -d --build      # 构建并启动，默认 http://服务器IP:8080
+```
+
+首次打开按页面提示设置管理员账号即可；HTTPS 反向代理、数据备份恢复、环境变量、升级与限制见 [docs/docker.md](docs/docker.md)。
+
 ## 接入网站
 
 ```html
@@ -54,7 +65,8 @@
 
 ```bash
 npm install            # 仅首次，安装 @edgeone/pages-blob（测试用内存 Blob，不访问线上数据）
-npm test               # node --test：聚合、鉴权、站点管理、采集与统计接口等
+npm test               # node --test：聚合、鉴权、站点管理、采集与统计接口、Docker 运行时与文件存储适配器等
+npm start              # 独立运行（Docker 同款入口 selfhost/server.mjs，默认 8080，数据存 ./data）
 npm run preview        # 本地预览（内存 Blob + 示例数据，http://127.0.0.1:8099）
 npm run e2e            # 浏览器冒烟测试（需先启动 preview，依赖 Python Playwright）
 npm run build:app      # 修改 src/app/*.js 后重新生成 app.js
@@ -72,8 +84,10 @@ src/app/               前端源码（15 个按功能拆分的文件，按文件
 app.js / style.css     前端产物与样式
 t.src.js / t.js        统计脚本源码与压缩产物（gzip 约 3.4 KB，无依赖）
 index.html             控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
+selfhost/              独立运行服务器 server.mjs 与文件系统 Blob 适配器 fs-db.mjs（Docker / VPS 自托管）
+Dockerfile             Docker 镜像；docker-compose.yml 一键启动与数据卷；.dockerignore 构建排除
 scripts/               preview.mjs 本地预览 · build-app.mjs 前端合并 · bench.mjs 读取成本基准
-tests/                 自动化测试（node:test + 内存 Blob）与 e2e/smoke.py 浏览器冒烟
+tests/                 自动化测试（node:test + 内存 Blob / 临时目录）与 e2e/smoke.py 浏览器冒烟
 docs/                  详细文档（见下）
 brand/                 图标与分享封面
 ```
@@ -88,6 +102,7 @@ brand/                 图标与分享封面
 | [接口与接入](docs/api.md) | 接入脚本属性、全部 API 参数与返回字段 |
 | [存储与隐私](docs/storage.md) | Blob 存储模型、统计口径、读取成本、隐私口径 |
 | [已知边界](docs/limits.md) | 抽样、近似值、旧数据兼容等边界 |
+| [Docker 自托管](docs/docker.md) | 镜像构建与启动、反向代理 HTTPS、备份恢复、环境变量、与 Makers 版的差别 |
 | [部署与维护](docs/deploy.md) | 三仓库说明、从零部署、维护者命令、完整目录结构 |
 
 ## 正式版、模板与演示版

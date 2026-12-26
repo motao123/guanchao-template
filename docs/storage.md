@@ -1,6 +1,6 @@
 # 存储、统计口径与隐私
 
-观潮把数据存在自己的 EdgeOne Pages Blob 里，以下说明存储结构、统计口径、读取成本与隐私口径。返回 [README](../README.md)。
+观潮把数据存在自己的 EdgeOne Pages Blob 里，以下说明存储结构、统计口径、读取成本与隐私口径。Docker 自托管时，同一套键值以文件形式落在本地数据目录（键名即相对路径，写入先写临时文件再原子重命名），见 [docker.md](docker.md)。返回 [README](../README.md)。
 
 ## 存储模型
 

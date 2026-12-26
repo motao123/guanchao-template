@@ -1,0 +1,19 @@
+services:
+  guanchao:
+    build: .
+    image: guanchao:latest
+    container_name: guanchao
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      TZ: Asia/Shanghai
+      # 部署在 Nginx / Caddy 等反向代理后面时保持 1；容器端口直接暴露公网且没有反代时改成 "0"
+      TRUST_PROXY: "1"
+      # 可选：固定访客哈希盐（不设置会在首次初始化时自动生成并保存在数据卷 meta/auth.json 中）
+      # HASH_SALT: "换成一长串随机字符"
+    volumes:
+      - guanchao-data:/data
+
+volumes:
+  guanchao-data:

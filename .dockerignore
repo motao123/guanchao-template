@@ -1,0 +1,13 @@
+.git
+.github
+node_modules
+data
+.env
+.secrets.json
+tests
+docs
+scripts
+src
+*.md
+.cnb.yml
+edgeone.json

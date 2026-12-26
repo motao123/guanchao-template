@@ -8,6 +8,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "start": "node selfhost/server.mjs",
     "build:script": "terser t.src.js -c passes=2 --comments false -m -o t.js",
     "preview": "node scripts/preview.mjs",
     "e2e": "python tests/e2e/smoke.py --site preview",
