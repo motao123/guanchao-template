@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
 import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
-import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
+import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions, goalBreakdown, funnelBreakdown } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
 
@@ -1252,3 +1252,81 @@ test("严格连续漏斗：中间夹杂其他页面时按顺序算完成、严�
   assert.deepEqual(funnelCounts(ag2, ["/thanks", "注册"], "strict"), [1, 1]);
 });
 
+
+test("目标与漏斗分群拆解、脚本错误版本与环境（v33）", async () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    // 访客 1：手机 / Chrome / Android / CN / 搜索，完成注册
+    ev({ t: t0, p: "/", v: "m1", h: 10, d: "mobile", b: "chrome", o: "android", c: "CN", r: "baidu.com" }),
+    ev({ t: t0 + 10000, p: "/thanks", v: "m1", h: 10, d: "mobile", b: "chrome", o: "android", c: "CN" }),
+    { t: t0 + 20000, k: "e", e: "注册", p: "/thanks", v: "m1", h: 10, d: "mobile", b: "chrome", o: "android", c: "CN" },
+    // 访客 2：手机 / Chrome / Android / CN / 直接，只到 /thanks
+    ev({ t: t0 + 30000, p: "/", v: "m2", h: 10, d: "mobile", b: "chrome", o: "android", c: "CN" }),
+    ev({ t: t0 + 40000, p: "/thanks", v: "m2", h: 10, d: "mobile", b: "chrome", o: "android", c: "CN" }),
+    // 访客 3：桌面 / Safari / macOS / US / 社交，完成注册两次
+    ev({ t: t0 + 50000, p: "/", v: "m3", h: 10, d: "desktop", b: "safari", o: "macos", c: "US", r: "zhihu.com" }),
+    ev({ t: t0 + 60000, p: "/thanks", v: "m3", h: 10, d: "desktop", b: "safari", o: "macos", c: "US" }),
+    { t: t0 + 70000, k: "e", e: "注册", p: "/thanks", v: "m3", h: 10, d: "desktop", b: "safari", o: "macos", c: "US" },
+    { t: t0 + 80000, k: "e", e: "注册", p: "/thanks", v: "m3", h: 10, d: "desktop", b: "safari", o: "macos", c: "US" },
+    // 访客 4：桌面 / Firefox / Windows / CN / 直接，只看首页
+    ev({ t: t0 + 90000, p: "/", v: "m4", h: 10, d: "desktop", b: "firefox", o: "windows", c: "CN" }),
+    // 脚本错误：带版本与环境
+    { t: t0 + 100000, k: "x", m: "TypeError: boom", v: "m1", h: 10, p: "/", rel: "v1.2.3", env: "production" },
+    { t: t0 + 110000, k: "x", m: "ReferenceError: x is not defined", v: "m3", h: 10, p: "/", rel: "v1.2.4", env: "staging" },
+    { t: t0 + 120000, k: "x", m: "TypeError: boom", v: "m4", h: 10, p: "/", rel: "v1.2.3", env: "production" },
+  ];
+  const agg = aggregate(events, { siteId: "v33", date: "2026-12-25", scope: "day" });
+  // 错误版本 / 环境计数
+  assert.deepEqual(agg.errRel, { "v1.2.3": 2, "v1.2.4": 1 });
+  assert.deepEqual(agg.errEnv, { production: 2, staging: 1 });
+  // 会话路径与入口分群一一对应
+  assert.ok(agg.jmetaList.length >= 3, JSON.stringify(agg.jmetaList));
+  assert.equal(agg.jmeta.length, agg.journeys.length);
+
+  // 目标分群拆解：手机 1/2、桌面 1/2；渠道：搜索 1/1、社交 1/1、直接 0/2
+  const gb = goalBreakdown(agg, "注册");
+  assert.equal(gb.sessions, 2);
+  assert.deepEqual(gb.breakdown.devices.find((r) => r[0] === "mobile"), ["mobile", 1, 2]);
+  assert.deepEqual(gb.breakdown.devices.find((r) => r[0] === "desktop"), ["desktop", 1, 2]);
+  assert.deepEqual(gb.breakdown.channels.find((r) => r[0] === "search"), ["search", 1, 1]);
+  assert.deepEqual(gb.breakdown.channels.find((r) => r[0] === "social"), ["social", 1, 1]);
+  assert.deepEqual(gb.breakdown.channels.find((r) => r[0] === "direct"), ["direct", 0, 2]);
+  assert.equal(gb.breakdown.countries[0][0], "CN");
+  // 属性目标没有会话拆解
+  assert.equal(goalBreakdown(agg, "注册 渠道=app"), null);
+
+  // 漏斗分群拆解：行格式 [分群, 第 1 步, 第 2 步, 第 3 步, 该分群访问次数]
+  const fb = funnelBreakdown(agg, ["/", "/thanks", "注册"], "order", 6);
+  assert.deepEqual(fb.devices.find((r) => r[0] === "mobile"), ["mobile", 2, 2, 1, 2]);
+  assert.deepEqual(fb.devices.find((r) => r[0] === "desktop"), ["desktop", 2, 1, 1, 2]);
+  assert.deepEqual(fb.channels.find((r) => r[0] === "direct"), ["direct", 2, 1, 0, 2]);
+  assert.deepEqual(fb.countries.find((r) => r[0] === "US"), ["US", 1, 1, 1, 1]);
+
+  // buildStats 输出：目标 sessions / repeat / breakdown、漏斗 breakdown 与错误版本环境
+  const db = memoryDb();
+  for (let i = 0; i < events.length; i++) await db.setJSON("ev/v33/2026-12-25/10/" + String(i).padStart(4, "0") + ".json", events[i]);
+  const site = { id: "v33", tz: TZ, domains: ["v33.test"], funnel: ["/", "/thanks", "注册"], goals: ["注册", "注册 渠道=app"] };
+  const now = Date.UTC(2026, 11, 25, 8, 0, 0);
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  const g0 = st.range.goals[0];
+  assert.equal(g0.conversions, 3);
+  assert.equal(g0.sessions, 2);
+  assert.equal(Number(g0.repeat.toFixed(2)), 1.5);
+  assert.deepEqual(g0.breakdown.devices.find((r) => r[0] === "mobile"), ["mobile", 1, 2]);
+  assert.deepEqual(g0.breakdown.os.find((r) => r[0] === "ios" || r[0] === "android"), ["android", 1, 2]);
+  const g1 = st.range.goals[1];
+  assert.equal(g1.type, "prop");
+  assert.equal(g1.sessions, null);
+  assert.equal(g1.repeat, 0);
+  assert.equal(g1.breakdown, null);
+  assert.deepEqual(st.range.funnel.breakdown.devices.find((r) => r[0] === "mobile"), ["mobile", 2, 2, 1, 2]);
+  assert.deepEqual(st.range.errorMeta.release, [["v1.2.3", 2], ["v1.2.4", 1]]);
+  assert.deepEqual(st.range.errorMeta.env, [["production", 2], ["staging", 1]]);
+
+  // 旧聚合没有 jmeta：不报错，分群明细为空
+  const old = { ...agg };
+  delete old.jmeta;
+  delete old.jmetaList;
+  assert.equal(goalBreakdown(old, "注册"), null);
+  assert.deepEqual(funnelBreakdown(old, ["/", "/thanks", "注册"]), { devices: [], browsers: [], os: [], countries: [], channels: [] });
+});

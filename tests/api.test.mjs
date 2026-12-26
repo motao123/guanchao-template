@@ -1634,3 +1634,65 @@ test("登录记录：失败与成功均记录、不存 IP、最多保留 20 条�
   assert.equal(r.status, 200, JSON.stringify(r.data));
 });
 
+
+test("错误版本与环境、目标与漏斗分群拆解接口联动（v33）", async () => {
+  dropLiveCache();
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "v33-api",
+    name: "v33 接口",
+    domains: "v33.test",
+    funnel: "/\n/thanks\n注册",
+    goals: "注册",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+
+  const UA_SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+  const origin = "https://v33.test";
+  const wait = () => new Promise((res) => setTimeout(res, 6));
+  // 访客 1：手机 Safari，完成注册
+  await collect({ s: "v33-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.3.1" });
+  await wait();
+  await collect({ s: "v33-api", k: "p", p: "/thanks", z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.3.1" });
+  await wait();
+  await collect({ s: "v33-api", k: "e", e: "注册", p: "/thanks", z: "Asia/Shanghai" }, { origin, ua: UA_SAFARI, ip: "9.9.3.1" });
+  await wait();
+  // 访客 2：桌面 Chrome，只看首页；页面浏览带 rel/env 应被忽略
+  await collect({ s: "v33-api", k: "p", p: "/", rel: "should-ignore", env: "should-ignore", z: "Asia/Shanghai" }, { origin, ip: "9.9.3.2" });
+  await wait();
+  // 脚本错误：版本 / 环境字段清洗与截断
+  await collect({ s: "v33-api", k: "x", m: "TypeError: boom", p: "/", rel: " v1.0.0 ", env: "production", z: "Asia/Shanghai" }, { origin, ip: "9.9.3.1" });
+  await wait();
+  await collect({ s: "v33-api", k: "x", m: "ReferenceError: nope", p: "/", rel: "v1.1.0", env: "staging", z: "Asia/Shanghai" }, { origin, ip: "9.9.3.2" });
+  await wait();
+  await collect({ s: "v33-api", k: "x", m: "TypeError: boom", p: "/", rel: "x".repeat(40), env: "y".repeat(30), z: "Asia/Shanghai" }, { origin, ip: "9.9.3.1" });
+
+  const stat = async () => {
+    const res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v33-api&days=1&fresh=1", { method: "GET", token }), env });
+    return { status: res.status, data: await res.json() };
+  };
+  const st = await stat();
+  assert.equal(st.status, 200, JSON.stringify(st.data));
+  // 错误版本 / 环境汇总（trim 后去空格、超长截断）
+  assert.ok(st.data.range.errorMeta.release.some(([k, n]) => k === "v1.0.0" && n === 1), JSON.stringify(st.data.range.errorMeta.release));
+  assert.equal(st.data.range.errorMeta.release.some(([k]) => k === "x".repeat(20)), true);
+  assert.equal(st.data.range.errorMeta.release.every(([k]) => k.length <= 20), true);
+  assert.equal(st.data.range.errorMeta.env.some(([k]) => k === "y".repeat(16)), true);
+  assert.equal(st.data.range.errorMeta.env.some(([k]) => k === "should-ignore"), false);
+  // 目标详情：完成会话、重复转化与按设备 / 渠道的转化拆解
+  const g = st.data.range.goals[0];
+  assert.equal(g.sessions, 1);
+  assert.equal(g.repeat, 1);
+  assert.ok(g.breakdown && Array.isArray(g.breakdown.devices), JSON.stringify(g.breakdown));
+  assert.equal(g.breakdown.devices.some(([k, c, t]) => k === "mobile" && c === 1 && t === 1), true);
+  assert.equal(g.breakdown.devices.some(([k, c, t]) => k === "desktop" && c === 0 && t === 1), true);
+  assert.equal(g.breakdown.channels.some(([k, c]) => k === "search" && c === 1), true);
+  assert.equal(g.breakdown.browsers.some(([k, c]) => k === "safari" && c === 1), true);
+  // 漏斗分群拆解：手机 Safari 完成 3 步，桌面 Chrome 停在第 1 步
+  const fb = st.data.range.funnel.breakdown;
+  assert.deepEqual(fb.devices.find((x) => x[0] === "mobile"), ["mobile", 1, 1, 1, 1]);
+  assert.deepEqual(fb.devices.find((x) => x[0] === "desktop"), ["desktop", 1, 0, 0, 1]);
+  assert.deepEqual(fb.channels.find((x) => x[0] === "search"), ["search", 1, 1, 1, 1]);
+
+  await callAdmin({ action: "sites.delete", id: "v33-api", token });
+});

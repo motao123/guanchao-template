@@ -1093,6 +1093,155 @@
       </div>`);
   }
 
+  /* ---------- 目标详情与漏斗分群拆解（参考 Umami 的目标 / 漏斗深入分析） ---------- */
+  const BD_DIMS = [
+    ["devices", "设备", (k) => DEVICE_NAMES[k] || k || "其他"],
+    ["browsers", "浏览器", (k) => BROWSER_NAMES[k] || k || "其他"],
+    ["os", "系统", (k) => OS_NAMES[k] || k || "其他"],
+    ["countries", "地区", (k) => (k === "unknown" ? "未知" : countryName(k) || k)],
+    ["channels", "渠道", (k) => channelName(k)],
+  ];
+
+  /** 分群转化拆解列表：每行 分群 · 转化率条 · 完成会话 / 该分群会话 · 转化率 */
+  function bdListHtml(rows, nameFn) {
+    const list = Array.isArray(rows) ? rows.filter((x) => Array.isArray(x) && x.length >= 3) : [];
+    if (!list.length) return `<div class="empty-mini">这个维度暂无分群明细（旧聚合没有会话分群记录）</div>`;
+    return `<div class="bd-list">${list.map(([k, conv, tot]) => {
+      const c = Number(conv) || 0;
+      const t = Number(tot) || 0;
+      const rate = t ? (c / t) * 100 : 0;
+      return `<div class="bd-row">
+          <span class="bd-name" title="${esc(String(k))}">${esc(nameFn ? nameFn(k) : k)}</span>
+          <span class="bd-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, rate)).toFixed(1)}%"></i></span>
+          <span class="bd-num">${fmt(c)} / ${fmt(t)}</span>
+          <b class="bd-rate">${rate.toFixed(1)}%</b>
+        </div>`;
+    }).join("")}</div>
+    <p class="ps-note">完成会话 / 该分群总会话 · 分群按进入站点时的入口归类，最多显示 8 个分群</p>`;
+  }
+
+  function bdTabsHtml() {
+    return `<div class="mini-tabs bd-tabs" role="tablist" aria-label="分群维度">${BD_DIMS.map(([key, label], i) => `<button type="button" role="tab" data-bd="${key}" aria-selected="${i === 0 ? "true" : "false"}" tabindex="${i === 0 ? "0" : "-1"}" class="${i === 0 ? "active" : ""}">${label}</button>`).join("")}</div>`;
+  }
+
+  function bindBdTabs(paint) {
+    const btns = $$("#modalBody [data-bd]");
+    btns.forEach((b) => b.addEventListener("click", () => {
+      btns.forEach((x) => {
+        const on = x === b;
+        x.classList.toggle("active", on);
+        x.setAttribute("aria-selected", on ? "true" : "false");
+        x.tabIndex = on ? 0 : -1;
+      });
+      paint(b.getAttribute("data-bd"));
+    }));
+  }
+
+  /** 目标详情弹窗：转化次数 / 转化率 / 完成会话 / 重复转化，每日转化与分群转化拆解 */
+  function openGoalModal(site, idx, data) {
+    const r = data && data.range;
+    const g = r && Array.isArray(r.goals) ? r.goals[idx] : null;
+    if (!g) { toast("这个目标没有更多明细"); return; }
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = r && r.titles && typeof r.titles === "object" ? r.titles : {};
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
+    const isPage = g.name[0] === "/";
+    const isProp = g.type === "prop";
+    const total = Number(g.conversions) || 0;
+    const sess = g.sessions == null ? null : Number(g.sessions) || 0;
+    const repeat = sess ? total / sess : 0;
+    const dates = (data.series || []).map((x) => x.d);
+    const src = Array.isArray(g.sources) ? g.sources : [];
+    const bd = g.breakdown && typeof g.breakdown === "object" ? g.breakdown : null;
+    const modeLabel = isPage ? "页面目标" : isProp ? "属性条件目标" : "事件目标";
+    const html = `<div class="detail-modal">
+        <p class="detail-sub">${modeLabel} · ${esc(periodText(data))}${isProp ? " · 属性条件，不统计来源与会话拆解" : ""}</p>
+        <div class="md-stats">
+          <div><small>转化次数</small><b>${fmt(total)}</b></div>
+          <div><small>转化率</small><b>${(g.rate || 0).toFixed(1)}%</b></div>
+          <div><small>完成会话</small><b>${sess == null ? "—" : fmt(sess)}</b></div>
+          <div><small>重复转化</small><b>${sess ? repeat.toFixed(2) + " 次" : "—"}</b></div>
+        </div>
+        <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无"}</p>
+        <h4 class="md-title">每日转化次数</h4>
+        <div class="md-bars-wrap">${detailBarsHtml(g.series || [], dates)}</div>
+        ${isProp
+          ? `<div class="empty-mini" style="margin-top:14px">带属性条件的目标只统计命中次数，不支持按会话分群拆解；可以改用事件名本身作为目标查看分群。</div>`
+          : `<h4 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h4>
+             ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="bdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}`}
+        ${!isProp && src.length ? `<h4 class="md-title">主要来源 <small>按完成会话数</small></h4>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
+      </div>`;
+    openModal(`目标 · ${nameOf(g.name)}`, html);
+    if (bd && !isProp) {
+      const paint = (key) => {
+        const box = $("#bdBody");
+        const dim = BD_DIMS.find((x) => x[0] === key) || BD_DIMS[0];
+        if (box) box.innerHTML = bdListHtml(bd[dim[0]], dim[2]);
+      };
+      bindBdTabs(paint);
+      paint(BD_DIMS[0][0]);
+    }
+  }
+
+  /** 漏斗分群拆解弹窗：汇总指标、各步人数，以及按设备 / 浏览器 / 系统 / 地区 / 渠道的各步到达人数 */
+  function openFunnelDetailModal(site, data) {
+    const f = data && data.range && data.range.funnel;
+    if (!f || !Array.isArray(f.steps) || !f.steps.length) { toast("当前周期还没有漏斗数据"); return; }
+    const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
+    const titles = data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
+    const nameOf = (p) => pageDisplayName(labels, titles, p);
+    const steps = f.steps;
+    const n = steps.length;
+    const bd = f.breakdown && typeof f.breakdown === "object" ? f.breakdown : null;
+    const modeTxt = f.mode === "strict" ? "严格连续" : f.mode === "flex" ? "弹性漏斗" : "按顺序";
+    const overallRate = f.entered ? ((Number(steps[n - 1].count) || 0) / f.entered) * 100 : 0;
+    const stepHead = steps.map((st, i) => `<th title="${esc(st.step)}">${i + 1}. ${esc(nameOf(st.step))}</th>`).join("");
+    const paintBd = (key) => {
+      const box = $("#fbdBody");
+      if (!box) return;
+      const dim = BD_DIMS.find((x) => x[0] === key) || BD_DIMS[0];
+      const rows = bd && Array.isArray(bd[dim[0]]) ? bd[dim[0]] : [];
+      if (!rows.length) { box.innerHTML = `<div class="empty-mini">这个维度暂无分群明细（旧聚合没有会话分群记录）</div>`; return; }
+      const body = rows.map((row) => {
+        const seg = row[0];
+        const counts = row.slice(1, 1 + n);
+        const tot = Number(row[1 + n]) || 0;
+        const first = Number(counts[0]) || 0;
+        const last = Number(counts[n - 1]) || 0;
+        const rate = first ? (last / first) * 100 : 0;
+        return `<tr>
+            <td class="fbd-seg" title="${esc(String(seg))}">${esc(dim[2](seg))}<em>${fmt(tot)} 次访问</em></td>
+            ${steps.map((_, i) => `<td>${fmt(Number(counts[i]) || 0)}</td>`).join("")}
+            <td><b>${first ? rate.toFixed(1) + "%" : "—"}</b></td>
+          </tr>`;
+      }).join("");
+      box.innerHTML = `<div class="fbd-wrap"><table class="fbd-table">
+          <thead><tr><th>分群</th>${stepHead}<th>转化率</th></tr></thead>
+          <tbody>${body}</tbody>
+        </table></div>
+        <p class="ps-note">每步人数为到达该步的会话数；分群按进入站点时的入口归类，最多显示 6 个分群${f.mode === "strict" ? "；严格连续模式下各步人数均为整段连续走完的访问次数" : ""}。</p>`;
+    };
+    const html = `<div class="detail-modal">
+        <p class="detail-sub">${modeTxt} · 共 ${n} 步 · ${esc(periodText(data))}</p>
+        <div class="md-stats">
+          <div><small>进入漏斗</small><b>${fmt(f.entered || 0)}</b></div>
+          <div><small>完整完成</small><b>${fmt(f.completed || 0)}</b></div>
+          <div><small>整体转化率</small><b>${overallRate.toFixed(1)}%</b></div>
+          <div><small>上期完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
+        </div>
+        <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · 上期转化率 ${(f.prevRate || 0).toFixed(1)}%` : " · 上期没有可对比的访问记录"}</p>
+        <h4 class="md-title">各步人数</h4>
+        <div class="md-rank">${steps.map((st, i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(st.step)}">${esc(nameOf(st.step))}</span><b>${fmt(st.count || 0)}</b><em class="md-pct">${f.entered ? (((st.count || 0) / f.entered) * 100).toFixed(1) + "%" : "—"}</em></div>`).join("")}</div>
+        <h4 class="md-title">分群拆解 <small>各步到达人数</small></h4>
+        ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="fbdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}
+      </div>`;
+    openModal("漏斗 · 分群拆解", html);
+    if (bd) {
+      bindBdTabs(paintBd);
+      paintBd(BD_DIMS[0][0]);
+    }
+  }
+
   function openPageModal(site, page, data, canEdit) {
     const labels = site && site.labels && typeof site.labels === "object" ? site.labels : {};
     const titles = data && data.range && data.range.titles && typeof data.range.titles === "object" ? data.range.titles : {};
@@ -1416,11 +1565,15 @@
         row4.push(card("事件属性", "事件名 · 属性", `<div class="card-body">${rankList(r.props, { total: propTotal, limit: 6, cls: "bars-coral" }).replace(/<em>[^<]*<\/em>/g, "")}</div>`));
       }
       if (r.errors && r.errors.length) {
-        const errTotal = r.errors.reduce((a, b) => a + b[1], 0);
+        const errTotal = r.errors.reduce((a, b) => a + (Number(b[1]) || 0), 0);
         const errPages = Array.isArray(r.errorPages) ? r.errorPages.slice(0, 3).map(([p, n]) => `${pageName(p)} ${fmt(n)}`).join(" · ") : "";
+        const errMeta = r.errorMeta && typeof r.errorMeta === "object" ? r.errorMeta : null;
+        const errRel = errMeta && Array.isArray(errMeta.release) && errMeta.release.length ? errMeta.release.slice(0, 2).map(([k, n]) => `${k} ${fmt(n)}`).join(" · ") : "";
+        const errEnv = errMeta && Array.isArray(errMeta.env) && errMeta.env.length ? errMeta.env.slice(0, 2).map(([k, n]) => `${k} ${fmt(n)}`).join(" · ") : "";
+        const errMetaTxt = [errRel ? `版本 ${errRel}` : "", errEnv ? `环境 ${errEnv}` : ""].filter(Boolean).join(" · ");
         row4.push(`<div class="card" id="errorsCard">
-            <div class="card-head"><div><h2 class="card-title">脚本错误</h2><p class="card-sub">共 ${fmt(errTotal)} 次 · 只记录错误信息与所在页面</p></div></div>
-            <div class="card-body">${rankList(r.errors, { total: errTotal, limit: 6, cls: "bars-coral", empty: "还没有脚本错误" }).replace(/<em>[^<]*<\/em>/g, "")}${errPages ? `<p class="err-pages" title="错误所在页面">${esc(errPages)}</p>` : ""}</div>
+            <div class="card-head"><div><h2 class="card-title">脚本错误</h2><p class="card-sub">共 ${fmt(errTotal)} 次 · 只记录错误信息与所在页面${errMetaTxt ? " · 可用 data-release / data-environment 标注版本与环境" : ""}</p></div></div>
+            <div class="card-body">${rankList(r.errors, { total: errTotal, limit: 6, cls: "bars-coral", empty: "还没有脚本错误" }).replace(/<em>[^<]*<\/em>/g, "")}${errPages ? `<p class="err-pages" title="错误所在页面">${esc(errPages)}</p>` : ""}${errMetaTxt ? `<p class="err-pages" title="错误来源版本与环境">${esc(errMetaTxt)}</p>` : ""}</div>
           </div>`);
       }
       // 站内搜索：从页面地址的 q / wd / keyword / search 等参数自动识别搜索词
@@ -1473,7 +1626,7 @@
       goalEditSteps = goalsList.length ? goalsList.map((g) => g.name) : configuredGoals;
       let goalBody = "";
       if (goalsList.length) {
-        goalBody = `<div class="goal-grid">${goalsList.map((g) => {
+        goalBody = `<div class="goal-grid">${goalsList.map((g, gi) => {
           const isPage = g.name[0] === "/";
           const isProp = g.type === "prop";
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
@@ -1483,7 +1636,7 @@
           const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
           const gmax = Math.max(1, ...gsv);
           const spark = gsv.length > 1 ? `<span class="goal-spark" title="近 ${gsv.length} 天每日转化次数" aria-hidden="true">${gsv.map((v) => `<i style="height:${v > 0 ? Math.max(16, Math.round((v / gmax) * 100)) : 6}%"></i>`).join("")}</span>` : "";
-          return `<div class="goal-item">
+          return `<div class="goal-item is-clickable" data-goal-idx="${gi}" role="button" tabindex="0" title="点击查看目标详情">
               <div class="goal-top"><em class="fn-tag${isPage ? "" : " is-event"}${isProp ? " is-prop" : ""}">${isPage ? "页面" : isProp ? "属性" : "事件"}</em><span class="goal-name" title="${esc(g.name)}">${esc(pageName(g.name))}</span></div>
               <div class="goal-num"><b>${fmt(g.conversions)}</b><i>次</i><em>转化率 ${(g.rate || 0).toFixed(1)}%</em></div>
               <div class="goal-meta">${esc(metaTxt)}</div>
@@ -1503,7 +1656,7 @@
       }
       const goalCard = (goalsList.length || configuredGoals.length || canEdit) ? `<div class="card goal-card" id="goalCard">
           <div class="card-head">
-            <div><h2 class="card-title">转化目标</h2><p class="card-sub">${goalsList.length ? `共 ${goalsList.length} 个目标 · 转化率 = 转化次数 ÷ 访问次数 · 来源按完成会话数` : "设置事件名或页面路径，跟踪关键动作"}</p></div>
+            <div><h2 class="card-title">转化目标</h2><p class="card-sub">${goalsList.length ? `共 ${goalsList.length} 个目标 · 转化率 = 转化次数 ÷ 访问次数 · 点击卡片看详情` : "设置事件名或页面路径，跟踪关键动作"}</p></div>
             ${canEdit && (goalsList.length || configuredGoals.length) ? `<button class="btn btn-ghost btn-sm" type="button" data-goal-edit>${icon("edit")}<span>管理目标</span></button>` : ""}
           </div>
           <div class="card-body">${goalBody}</div>
@@ -1620,6 +1773,7 @@
       const funnelCard = `<div class="card funnel-card" id="funnelCard">
           <div class="card-head">
             <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? (cardMode === "flex" ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : cardMode === "strict" ? `共 ${funnel.steps.length} 步 · 严格连续：每一步必须紧接着出现` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
+            ${funnel && funnel.entered > 0 ? `<button class="btn btn-ghost btn-sm" type="button" id="funnelDetailBtn">${icon("layers")}<span>分群拆解</span></button>` : ""}
             ${canEdit && (funnel || configuredFunnel) ? `<button class="btn btn-ghost btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
           </div>
           <div class="card-body">${funnelBody}</div>
@@ -1947,9 +2101,26 @@
     $$("#funnelCard [data-funnel-edit]").forEach((btn) => {
       btn.addEventListener("click", () => openFunnelModal(s, funnelEditSteps, data));
     });
+    const funnelDetailBtn = $("#funnelDetailBtn");
+    if (funnelDetailBtn) funnelDetailBtn.addEventListener("click", () => openFunnelDetailModal(s, data));
     $$("#goalCard [data-goal-edit]").forEach((btn) => {
       btn.addEventListener("click", () => openGoalsModal(s, goalEditSteps, data));
     });
+    const goalCardEl = $("#goalCard");
+    if (goalCardEl) {
+      goalCardEl.addEventListener("click", (ev) => {
+        if (ev.target.closest("[data-goal-edit]")) return;
+        const item = ev.target.closest("[data-goal-idx]");
+        if (item) openGoalModal(s, Number(item.getAttribute("data-goal-idx")), data);
+      });
+      goalCardEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const item = ev.target.closest("[data-goal-idx]");
+        if (!item) return;
+        ev.preventDefault();
+        openGoalModal(s, Number(item.getAttribute("data-goal-idx")), data);
+      });
+    }
     const cmpBtn = $("#cmpBtn");
     if (cmpBtn) {
       cmpBtn.addEventListener("click", () => {
@@ -2250,6 +2421,23 @@
     zone.addEventListener("pointermove", (ev) => show(ev.clientX));
     zone.addEventListener("pointerdown", (ev) => show(ev.clientX));
     zone.addEventListener("pointerleave", hide);
+    // 点击趋势图某一天：跳到该日单日视图（保留分享令牌与嵌入模式）
+    if (state.siteId) {
+      zone.style.cursor = "pointer";
+      zone.setAttribute("aria-label", "点击某天查看当天");
+      zone.addEventListener("click", (ev) => {
+        const rect = svg.getBoundingClientRect();
+        const mx = ev.clientX - rect.left;
+        let idx = series.length === 1 ? 0 : Math.round(((mx - pad.l) / iw) * (series.length - 1));
+        idx = Math.max(0, Math.min(series.length - 1, idx));
+        const day = series[idx] && series[idx].d;
+        if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
+        if (data.from === day && data.to === day) return;
+        const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+        const embed = state.embed ? "&embed=1" : "";
+        location.hash = `#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${share}${embed}`;
+      });
+    }
   }
 
   function renderHours(el, hours, data) {
@@ -3938,7 +4126,7 @@
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
               <li>${icon("check")}<span>数据按自然日切分，历史明细会自动汇总成日统计</span></li>
-              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗；脚本错误会自动汇总到看板</span></li>
+              <li>${icon("check")}<span>站点设置里可以填转化目标、页面别名、忽略路径、事件标注与异常提醒 Webhook；看板上可以设置转化漏斗；脚本错误会自动汇总到看板（可在 script 标签加 data-release / data-environment 标注版本与环境）</span></li>
               <li>${icon("check")}<span>看板右上角可以选自定义日期区间、生成带 utm 参数的推广链接；总览页有跨站点趋势与站点排行</span></li>
               <li>${icon("check")}<span>看板顶部有实时动态（近 30 分钟每分钟浏览与正在浏览的页面）；访问趋势可开启「对比上期」</span></li>
               <li>${icon("check")}<span>来源卡片支持按搜索引擎 / 社交媒体 / 付费推广等渠道归类；可设置最多 5 个转化目标并查看完成来源</span></li>

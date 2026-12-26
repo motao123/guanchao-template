@@ -14,6 +14,7 @@ export const JOURNEY_STEPS_MAX = 16;
 export const JOURNEY_TOKENS_MAX = 240;
 export const JOURNEY_EVENTS_MAX = 80;
 export const JOURNEY_MERGED_CAP = 8000;
+export const JOURNEY_META_MAX = 240;
 
 const DUR_BOUNDS = [10, 30, 60, 180]; // 秒：<10s / 10–29s / 30–59s / 1–3 分钟 / ≥3 分钟
 const DEPTH_BOUNDS = [2, 3, 6, 11]; // 页：1 / 2 / 3–5 / 6–10 / ≥11
@@ -66,6 +67,8 @@ const MAP_LIMITS = {
   errorPages: 40,
   rageEls: 40,
   ragePages: 40,
+  errRel: 20,
+  errEnv: 12,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -106,6 +109,8 @@ export function emptyAgg(siteId, date, scope, hour) {
     channels: {},
     errors: {},
     errorPages: {},
+    errRel: {},
+    errEnv: {},
     rageEls: {},
     ragePages: {},
     titles: {},
@@ -116,6 +121,9 @@ export function emptyAgg(siteId, date, scope, hour) {
     journeys: [],
     jrefList: [],
     jrefIdx: [],
+    // 入口分群：jmetaList 为去重后的「设备\t浏览器\t系统\t地区\t渠道」，jmeta 与 journeys 一一对应
+    jmetaList: [],
+    jmeta: [],
     journeySkipped: 0,
     // 内容阅读（k:"g"）：滚动深度与可见阅读时长
     engN: 0,
@@ -230,6 +238,15 @@ function trimAgg(agg) {
   } else {
     agg.jrefIdx = [];
   }
+  agg.jmetaList = Array.isArray(agg.jmetaList) ? agg.jmetaList.map((x) => (typeof x === "string" && x ? x : "")).slice(0, JOURNEY_META_MAX) : [];
+  if (Array.isArray(agg.jmeta) && agg.jmeta.length >= agg.journeys.length) {
+    agg.jmeta = agg.journeys.map((_, i) => {
+      const v = Number(agg.jmeta[i]);
+      return Number.isInteger(v) && v >= 0 && v < agg.jmetaList.length && agg.jmetaList[v] ? v : -1;
+    });
+  } else {
+    agg.jmeta = [];
+  }
   agg.journeySkipped = Math.max(0, Math.round(agg.journeySkipped || 0));
   agg.engN = Math.max(0, Math.round(agg.engN || 0));
   agg.engSum = Math.max(0, Number(agg.engSum) || 0);
@@ -313,6 +330,9 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       campaign: ev.u || "",
       ch: channelOf(ev.r || "direct", ev.u || ""),
       d: ev.d || "other",
+      b: ev.b || "other",
+      o: ev.o || "other",
+      c: ev.c || "unknown",
       pages: new Set([p]),
       lastPageT: ev.t,
       lastPageP: p,
@@ -375,6 +395,10 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
     // 脚本错误：只记错误信息与所在页面，不计入浏览、会话与跳出
     if (ev.k === "x") {
       const msg = String(ev.m || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+      const rel = String(ev.rel || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 20);
+      const env = String(ev.env || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 16);
+      if (rel) inc(agg.errRel, rel);
+      if (env) inc(agg.errEnv, env);
       if (msg) {
         inc(agg.errors, msg);
         inc(agg.errorPages, ev.p || "/");
@@ -467,6 +491,7 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
   const pageIdx = new Map();
   const eventIdx = new Map();
   const refIdx = new Map();
+  const metaIdx = new Map();
   for (const s of sessions) {
     if (agg.journeys.length >= JOURNEY_CAP) break;
     const tokens = [];
@@ -507,6 +532,21 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
       }
     }
     agg.jrefIdx.push(ri);
+    // 记录这个会话的入口分群（设备 / 浏览器 / 系统 / 地区 / 渠道），用于目标与漏斗的分群拆解
+    const mstr = [s.d || "other", s.b || "other", s.o || "other", s.c || "unknown", s.ch || channelOf(s.ref, s.campaign)]
+      .map((x) => String(x).replace(/\t/g, " ").slice(0, 24))
+      .join("\t");
+    let mi = metaIdx.get(mstr);
+    if (mi === undefined) {
+      if (agg.jmetaList.length < JOURNEY_META_MAX) {
+        mi = agg.jmetaList.length;
+        agg.jmetaList.push(mstr);
+        metaIdx.set(mstr, mi);
+      } else {
+        mi = -1;
+      }
+    }
+    agg.jmeta.push(mi);
   }
   agg.journeySkipped = Math.max(0, sessions.length - agg.journeys.length);
 
@@ -530,6 +570,7 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
   const pageOut = new Map();
   const eventOut = new Map();
   const refOut = new Map();
+  const metaOut = new Map();
   let jSeen = 0;
   let jSkip = 0;
   let seed = 20261225;
@@ -627,6 +668,26 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
       rTo.push(oi);
     }
     const rIdxFrom = Array.isArray(a.jrefIdx) ? a.jrefIdx : [];
+    // 入口分群索引改写到合并后的分群表
+    const mMetaFrom = Array.isArray(a.jmeta) ? a.jmeta : [];
+    const mMetaListFrom = Array.isArray(a.jmetaList) ? a.jmetaList : [];
+    const mTo = [];
+    for (const m of mMetaListFrom) {
+      if (typeof m !== "string" || !m) {
+        mTo.push(-1);
+        continue;
+      }
+      let oi = metaOut.get(m);
+      if (oi === undefined) {
+        if (out.jmetaList.length >= JOURNEY_META_MAX) oi = -1;
+        else {
+          oi = out.jmetaList.length;
+          out.jmetaList.push(m);
+          metaOut.set(m, oi);
+        }
+      }
+      mTo.push(oi);
+    }
     for (let ji = 0; ji < a.journeys.length; ji++) {
       const raw = a.journeys[ji];
       if (typeof raw !== "string" || !raw) continue;
@@ -645,16 +706,20 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
       const s = next.join(",");
       const srcRef = Number(rIdxFrom[ji]);
       const ri = Number.isInteger(srcRef) && srcRef >= 0 && srcRef < rTo.length ? rTo[srcRef] : -1;
+      const oldMi = Number(mMetaFrom[ji]);
+      const mi = Number.isInteger(oldMi) && oldMi >= 0 && oldMi < mTo.length ? mTo[oldMi] : -1;
       jSeen += 1;
       if (out.journeys.length < JOURNEY_MERGED_CAP) {
         out.journeys.push(s);
         out.jrefIdx.push(ri);
+        out.jmeta.push(mi);
       } else {
         // 长周期跨日均匀抽样，避免只保留最早几天
         const pick = rand() % jSeen;
         if (pick < JOURNEY_MERGED_CAP) {
           out.journeys[pick] = s;
           out.jrefIdx[pick] = ri;
+          out.jmeta[pick] = mi;
         }
       }
     }
@@ -808,6 +873,144 @@ export function goalSources(agg, goal, limit = 6) {
   }
   if (token === null) return { total: 0, refs: [] };
   return countRefsBySessions(agg, (tokens) => tokens.includes(token), limit);
+}
+
+/** 取第 ji 条会话路径的入口分群：[设备, 浏览器, 系统, 地区, 渠道]；旧聚合没有分群记录时返回 null */
+function journeyMeta(agg, ji) {
+  const list = Array.isArray(agg.jmetaList) ? agg.jmetaList : [];
+  const idx = Array.isArray(agg.jmeta) ? agg.jmeta[ji] : -1;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= list.length) return null;
+  const parts = String(list[idx] || "").split("\t");
+  return parts.length >= 5 ? parts : null;
+}
+
+/** 转化目标在会话序列里的 token（页面 → 数字索引，事件 → e+索引；属性目标没有 token） */
+function goalToken(agg, goal) {
+  const info = goalInfo(goal);
+  if (!info || info.type === "prop" || !goal) return null;
+  if (goal[0] === "/") {
+    const i = (agg.jpages || []).indexOf(goal);
+    return i >= 0 ? String(i) : null;
+  }
+  const i = (agg.jevents || []).indexOf(goal);
+  return i >= 0 ? "e" + i : null;
+}
+
+const META_DIMS = [
+  ["devices", 0],
+  ["browsers", 1],
+  ["os", 2],
+  ["countries", 3],
+  ["channels", 4],
+];
+
+/**
+ * 转化目标的分群拆解：按会话入口分群统计完成会话数 / 该分群总会话数，
+ * 返回 { sessions: 完成会话数, breakdown: { devices: [[分群, 完成会话, 总会话], …], … } }；
+ * 属性目标或没有会话路径记录时返回 null。
+ */
+export function goalBreakdown(agg, goal, limit = 8) {
+  const want = agg ? goalToken(agg, goal) : null;
+  if (!agg || want === null || !Array.isArray(agg.journeys) || !agg.journeys.length) return null;
+  const totals = META_DIMS.map(() => new Map());
+  const convs = META_DIMS.map(() => new Map());
+  let matched = 0;
+  let metaSeen = 0;
+  for (let ji = 0; ji < agg.journeys.length; ji++) {
+    const raw = agg.journeys[ji];
+    if (typeof raw !== "string" || !raw) continue;
+    const parts = journeyMeta(agg, ji);
+    if (!parts) continue;
+    metaSeen += 1;
+    const hit = raw.split(",").includes(want);
+    if (hit) matched += 1;
+    for (let d = 0; d < META_DIMS.length; d++) {
+      const k = parts[d] || "unknown";
+      totals[d].set(k, (totals[d].get(k) || 0) + 1);
+      if (hit) convs[d].set(k, (convs[d].get(k) || 0) + 1);
+    }
+  }
+  if (!metaSeen) return null;
+  const breakdown = {};
+  for (let d = 0; d < META_DIMS.length; d++) {
+    const rows = Array.from(totals[d].entries()).map(([k, total]) => [k, convs[d].get(k) || 0, total]);
+    rows.sort((a, b) => b[1] - a[1] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])));
+    breakdown[META_DIMS[d][0]] = rows.slice(0, limit);
+  }
+  return { sessions: matched, breakdown };
+}
+
+/** 把一条会话序列在指定漏斗模式下的各步命中数累加到 counts（口径与 funnelCounts 一致） */
+function countJourneySteps(tokens, want, mode, counts) {
+  if (!want || !want.length) return false;
+  if (mode === "strict") {
+    if (!hasStrictRun(tokens, want)) return false;
+    for (let i = 0; i < want.length; i++) counts[i] += 1;
+    return true;
+  }
+  if (mode === true || mode === "flex") {
+    const first = want[0];
+    const last = want[want.length - 1];
+    const fi = tokens.indexOf(first);
+    if (fi < 0) return false;
+    counts[0] += 1;
+    let k = 1;
+    let done = false;
+    for (let i = fi + 1; i < tokens.length; i++) {
+      const tk = tokens[i];
+      if (tk === last) {
+        counts[want.length - 1] += 1;
+        done = true;
+        break;
+      }
+      if (k < want.length - 1 && tk === want[k]) {
+        counts[k] += 1;
+        k += 1;
+      }
+    }
+    return done;
+  }
+  let k = 0;
+  for (const tk of tokens) if (k < want.length && tk === want[k]) k += 1;
+  for (let i = 0; i < k; i++) counts[i] += 1;
+  return k >= want.length;
+}
+
+/**
+ * 漏斗按设备 / 浏览器 / 系统 / 地区 / 渠道拆解：
+ * 每个分群返回 [分群, 第 1 步人数, …, 第 N 步人数, 该分群访问次数]，按首步人数降序（最多 limit 个）。
+ */
+export function funnelBreakdown(agg, steps, mode = false, limit = 6) {
+  const out = {};
+  for (const [name] of META_DIMS) out[name] = [];
+  if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length || !Array.isArray(steps) || steps.length < 2) return out;
+  const want = funnelTokens(agg, steps);
+  if (!want) return out;
+  const groups = META_DIMS.map(() => new Map());
+  for (let ji = 0; ji < agg.journeys.length; ji++) {
+    const raw = agg.journeys[ji];
+    if (typeof raw !== "string" || !raw) continue;
+    const parts = journeyMeta(agg, ji);
+    if (!parts) continue;
+    const counts = new Array(steps.length).fill(0);
+    countJourneySteps(raw.split(","), want, mode, counts);
+    for (let d = 0; d < META_DIMS.length; d++) {
+      const key = parts[d] || "unknown";
+      let row = groups[d].get(key);
+      if (!row) {
+        row = new Array(steps.length + 1).fill(0);
+        groups[d].set(key, row);
+      }
+      row[steps.length] += 1;
+      for (let i = 0; i < steps.length; i++) row[i] += counts[i];
+    }
+  }
+  for (let d = 0; d < META_DIMS.length; d++) {
+    const rows = Array.from(groups[d].entries()).map(([k, arr]) => [k, ...arr]);
+    rows.sort((a, b) => b[1] - a[1] || b[b.length - 1] - a[a.length - 1] || String(a[0]).localeCompare(String(b[0])));
+    out[META_DIMS[d][0]] = rows.slice(0, limit);
+  }
+  return out;
 }
 
 /** 合并聚合上的常见路径：只看页面步骤，返回 [[页面数组, 次数], ...]（单页会话不算路径） */
@@ -1486,6 +1689,7 @@ function rangeShape(agg) {
     search: searchN ? { n: searchN, terms: searchTerms } : null,
     errors: pairs(agg.errors, 20),
     errorPages: pairs(agg.errorPages, 12),
+    errorMeta: { release: pairs(agg.errRel, 6), env: pairs(agg.errEnv, 6) },
     frust: rageTotal ? { rage: rageTotal, els: rageEls, pages: pairs(agg.ragePages, 6) } : null,
     titles: agg.titles && typeof agg.titles === "object" ? agg.titles : {},
     read: engN ? {
@@ -1660,6 +1864,7 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       const info = goalInfo(name);
       const conversions = countGoal(range, name);
       const src = goalSources(range, name, 6);
+      const gb = goalBreakdown(range, name, 8);
       return {
         name,
         type: info ? info.type : "event",
@@ -1670,6 +1875,10 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
         series: rangeAggs.map((a) => countGoal(a, name)),
         sources: src.refs,
         sourceTotal: src.total,
+        // 会话级的完成会话数 / 重复转化（次/会话）与入口分群拆解（旧聚合或属性目标为空）
+        sessions: gb ? gb.sessions : null,
+        repeat: gb && gb.sessions ? conversions / gb.sessions : 0,
+        breakdown: gb ? gb.breakdown : null,
       };
     });
     rangeOut.goal = rangeOut.goals[0];
@@ -1815,6 +2024,8 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     const fs = funnelSources(range, funnelSteps, 6, funnelMode);
     rangeOut.funnel.sources = fs.refs;
     rangeOut.funnel.sourceTotal = fs.total;
+    // 每一步按入口分群（设备 / 浏览器 / 系统 / 地区 / 渠道）拆解
+    rangeOut.funnel.breakdown = funnelBreakdown(range, funnelSteps, funnelMode, 6);
   }
 
   // 页面流向（相邻页面步骤）与每周留存表（仅近 30 / 90 天窗口足够 8 周）

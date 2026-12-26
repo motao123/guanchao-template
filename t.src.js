@@ -21,6 +21,15 @@
   }
   var endpoint = host + "/api/collect";
 
+  // 脚本错误标注版本与环境：script 标签上可加 data-release / data-environment（例如 v1.2.3 / production）
+  function attrText(name, max) {
+    var v = "";
+    try { v = String(s.getAttribute(name) || ""); } catch (err) {}
+    return v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  }
+  var release = attrText("data-release", 20);
+  var envName = attrText("data-environment", 16);
+
   var nav = w.navigator || {};
   var loc = w.location || {};
   var lang = "";
@@ -205,7 +214,10 @@
     if (!text || errSeen[text]) return;
     errSeen[text] = 1;
     errCount++;
-    send("x", "", false, null, { m: text });
+    var extra = { m: text };
+    if (release) extra.rel = release;
+    if (envName) extra.env = envName;
+    send("x", "", false, null, extra);
   }
   w.addEventListener("error", function (ev) {
     try {

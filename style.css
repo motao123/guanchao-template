@@ -1089,3 +1089,30 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 html.embed-mode .sidebar, html.embed-mode .mobilebar, html.embed-mode .scrim, html.embed-mode .crumb, html.embed-mode .readonly-banner, html.embed-mode .demo-banner { display: none !important; }
 html.embed-mode .view { max-width: none; padding: 14px 16px 28px; }
 @media (max-width: 560px) { .ov-search { max-width: none; flex-basis: 100%; } }
+
+/* ============ 目标 / 漏斗分群拆解 ============ */
+.goal-item.is-clickable { cursor: pointer; transition: border-color 0.15s, background 0.15s, box-shadow 0.15s; }
+.goal-item.is-clickable:hover { border-color: var(--aqua); background: var(--surface); box-shadow: 0 2px 8px rgba(14, 39, 54, 0.06); }
+.goal-item.is-clickable:focus-visible { outline: 2px solid var(--aqua); outline-offset: 2px; }
+.bd-head { display: flex; align-items: center; margin: 2px 0 8px; }
+.bd-list { margin-top: 2px; }
+.bd-row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line-2); font-size: 12.5px; }
+.bd-row:first-child { border-top: 0; }
+.bd-name { flex: 0 1 112px; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+.bd-bar { flex: 1 1 auto; min-width: 28px; height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.bd-bar i { display: block; height: 100%; border-radius: 999px; background: var(--aqua); opacity: 0.85; }
+.bd-num { flex: none; font-size: 11.5px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.bd-rate { flex: none; width: 50px; text-align: right; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; }
+.fbd-wrap { overflow-x: auto; margin-top: 2px; }
+.fbd-table { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 12px; }
+.fbd-table th, .fbd-table td { padding: 7px 8px; border-top: 1px solid var(--line-2); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fbd-table th { border-top: 0; color: var(--ink-3); font-weight: 500; font-size: 11px; }
+.fbd-table th:first-child, .fbd-table td:first-child { text-align: left; }
+.fbd-table th:not(:first-child) { max-width: 96px; overflow: hidden; text-overflow: ellipsis; }
+.fbd-seg { max-width: 150px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-weight: 600; }
+.fbd-seg em { display: block; font-style: normal; font-weight: 400; font-size: 10.5px; color: var(--ink-3); }
+.fbd-table td b { font-weight: 650; color: var(--ink); }
+@media (max-width: 640px) {
+  .bd-name { flex-basis: 76px; }
+  .bd-num { font-size: 11px; }
+}

@@ -159,6 +159,8 @@ export async function onRequestPost({ request, env }) {
     const screen = kind === "p" ? screenBucket(body.sw) : "";
     const errMsg = kind === "x" ? cleanTitle(body.m, 120) : "";
     if (kind === "x" && !errMsg) return noContent();
+    const errRel = kind === "x" ? cleanTitle(body.rel, 20) : "";
+    const errEnv = kind === "x" ? cleanTitle(body.env, 16) : "";
     const rageEl = kind === "f" ? cleanTitle(body.el, 40) : "";
     if (kind === "f" && (body.ft !== "rage" || !rageEl)) return noContent();
 
@@ -181,6 +183,8 @@ export async function onRequestPost({ request, env }) {
     if (lang) ev.lg = lang;
     if (screen) ev.sb = screen;
     if (errMsg) ev.m = errMsg;
+    if (errRel) ev.rel = errRel;
+    if (errEnv) ev.env = errEnv;
     if (kind === "f") {
       ev.f = "rage";
       ev.el = rageEl;
