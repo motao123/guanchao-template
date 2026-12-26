@@ -3613,7 +3613,12 @@
         if (data && data.site) data.site.views = next;
         rerenderViews();
         if (okMsg) toast(okMsg);
-        refreshSite(site.id, state.siteReadOnly);
+        // 用当前统计数据直接重绘看板，让标题下方的视图标签立即出现 / 消失（避免命中 12 秒统计缓存拿到旧视图）
+        if (state.lastStats && state.lastStats.site && state.lastStats.site.id === site.id && state.route.name === "site") {
+          paintSite(state.lastStats, state.siteReadOnly);
+        } else if (state.route.name === "site") {
+          refreshSite(site.id, state.siteReadOnly, { manual: true });
+        }
       };
       const listEl = $("#viewList");
       if (listEl) {
