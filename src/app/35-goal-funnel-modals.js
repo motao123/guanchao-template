@@ -67,7 +67,7 @@
           <div><small>完成会话</small><b>${sess == null ? "—" : fmt(sess)}</b></div>
           <div><small>重复转化</small><b>${sess ? repeat.toFixed(2) + " 次" : "—"}</b></div>
         </div>
-        <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无"}</p>
+        <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `${cmpWordOf(data)} ${fmt(g.prevConversions)} 次` : `${cmpWordOf(data)}无`}</p>
         <h4 class="md-title">每日转化次数</h4>
         <div class="md-bars-wrap">${detailBarsHtml(g.series || [], dates)}</div>
         ${isProp
@@ -133,9 +133,9 @@
           <div><small>进入漏斗</small><b>${fmt(f.entered || 0)}</b></div>
           <div><small>完整完成</small><b>${fmt(f.completed || 0)}</b></div>
           <div><small>整体转化率</small><b>${overallRate.toFixed(1)}%</b></div>
-          <div><small>上期完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
+          <div><small>${cmpWordOf(data)}完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
         </div>
-        <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · 上期转化率 ${(f.prevRate || 0).toFixed(1)}%` : " · 上期没有可对比的访问记录"}</p>
+        <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · ${cmpWordOf(data)}转化率 ${(f.prevRate || 0).toFixed(1)}%` : ` · ${cmpWordOf(data)}没有可对比的访问记录`}</p>
         <h4 class="md-title">各步人数</h4>
         <div class="md-rank">${steps.map((st, i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(st.step)}">${esc(nameOf(st.step))}</span><b>${fmt(st.count || 0)}</b><em class="md-pct">${f.entered ? (((st.count || 0) / f.entered) * 100).toFixed(1) + "%" : "—"}</em></div>`).join("")}</div>
         <h4 class="md-title">分群拆解 <small>各步到达人数</small></h4>

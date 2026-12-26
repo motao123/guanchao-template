@@ -1788,22 +1788,35 @@ function rangeShape(agg) {
   };
 }
 
-/** 读取近 N 天（含今天）或自定义区间（from ~ to，最多 RANGE_DAYS_MAX 天）的完整统计与上一周期概览 */
-export async function buildStats(db, site, days, now = Date.now(), { fresh = false, from = "", to = "" } = {}) {
+/** 读取近 N 天（含今天）或自定义区间（from ~ to，最多 RANGE_DAYS_MAX 天）的完整统计与对比周期概览
+    可选 cmpFrom / cmpTo 指定任意对比区间（同样最多 RANGE_DAYS_MAX 天、不晚于今天），不传时默认对比紧邻的前一段等长区间 */
+export async function buildStats(db, site, days, now = Date.now(), { fresh = false, from = "", to = "", cmpFrom = "", cmpTo = "" } = {}) {
   if (Number(site.retention) > 0) await purgeExpired(db, site, now).catch(() => 0);
   const tz = site.tz || DEFAULT_TZ;
   const today = dateKeyInTz(now, tz);
+  const daySpan = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1;
   let endDate = today;
   let startDate = shiftDate(today, -(Math.max(1, days) - 1));
   // 自定义区间：from / to 都合法、from ≤ to ≤ 今天、跨度不超过 RANGE_DAYS_MAX 天才生效，否则退回近 N 天
   if (isoDateOk(from) && isoDateOk(to) && from <= to && to <= today) {
-    const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1;
+    const span = daySpan(from, to);
     if (span >= 1 && span <= RANGE_DAYS_MAX) {
       startDate = from;
       endDate = to;
     }
   }
-  const sk = `${site.id}|${startDate}|${endDate}`;
+  // 自定义对比区间：合法时替代默认的「紧邻前一段」，长度可与当前区间不同，趋势图按结束日对齐
+  let cmpStart = "";
+  let cmpEnd = "";
+  if (isoDateOk(cmpFrom) && isoDateOk(cmpTo) && cmpFrom <= cmpTo && cmpTo <= today) {
+    const span = daySpan(cmpFrom, cmpTo);
+    if (span >= 1 && span <= RANGE_DAYS_MAX) {
+      cmpStart = cmpFrom;
+      cmpEnd = cmpTo;
+    }
+  }
+  const cmpOn = !!cmpStart;
+  const sk = `${site.id}|${startDate}|${endDate}|${cmpOn ? cmpStart + "~" + cmpEnd : ""}`;
   if (!fresh) {
     const hit = statsCache.get(sk);
     if (hit && now - hit.at < STATS_CACHE_MS) return hit.value;
@@ -1811,14 +1824,25 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   const dateList = [];
   for (let d = startDate; d <= endDate; d = shiftDate(d, 1)) dateList.push(d);
   days = dateList.length;
+  // 对比区间日期（升序）：自定义时为其整段，否则为紧邻的前 days 天
   const prevList = [];
-  for (let i = 1; i <= days; i++) prevList.push(shiftDate(startDate, -i));
+  if (cmpOn) {
+    for (let d = cmpStart; d <= cmpEnd; d = shiftDate(d, 1)) prevList.push(d);
+  } else {
+    for (let i = days - 1; i >= 0; i--) prevList.push(shiftDate(startDate, -(i + 1)));
+  }
+  // 趋势图按对比区间结束日对齐（默认即 startDate 的前一天）
+  const alignEnd = cmpOn ? cmpEnd : shiftDate(startDate, -1);
+  // 留存表需要回看最多 8 周（56 天）；自定义对比区间可能不覆盖这段，按需补齐更早的日期
+  const retBack = days >= 30 ? Math.max(0, RETENTION_WEEKS * 7 - days) : 0;
+  const extraDates = [];
+  for (let k = 1; k <= retBack; k++) extraDates.push(shiftDate(startDate, -k));
 
-  // 今天用实时聚合（区间不含今天时不用读实时）；过去日与上一周期一起限并发读取。
+  // 今天用实时聚合（区间不含今天时不用读实时）；过去日与对比周期一起限并发读取。
   // 先一次列出站点已有数据的日期（日聚合 / 原始事件 / 小时缓存），空日期直接跳过，不再逐日 list + get。
   const liveNeeded = endDate === today;
   const pastDates = dateList.filter((d) => d !== today);
-  const needDates = pastDates.concat(prevList);
+  const needDates = Array.from(new Set(pastDates.concat(prevList, extraDates)));
   const [live, aggKeys, rawKeysAll, hourKeysAll] = await Promise.all([
     liveNeeded ? liveDay(db, site, now, { fresh }) : Promise.resolve({ agg: null, realtime: { pv: 0, uv: 0 }, recent: [] }),
     listJsonKeys(db, `agg/${site.id}/`).catch(() => null),
@@ -1848,14 +1872,15 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     return finalizeDay(db, site, d);
   });
 
-  const pastAggByDate = new Map();
-  for (let i = 0; i < pastDates.length; i++) pastAggByDate.set(pastDates[i], dayAggs[i]);
-  const prevAggs = dayAggs.slice(pastDates.length);
+  const loadedByDate = new Map();
+  for (let i = 0; i < needDates.length; i++) loadedByDate.set(needDates[i], dayAggs[i]);
+  const aggOn = (d) => (d === today ? live.agg : loadedByDate.get(d) || null);
+  const prevAggs = prevList.map(aggOn);
 
   const rangeAggs = [];
   const series = [];
   for (const d of dateList) {
-    const agg = d === today ? live.agg : (pastAggByDate.get(d) || null);
+    const agg = aggOn(d);
     rangeAggs.push(agg);
     series.push({
       d,
@@ -1871,12 +1896,14 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
 
   const prevAgg = mergeAggs(prevAggs, { siteId: site.id, date: today, scope: "prev", journeys: false });
 
-  // 上一周期逐日序列（与当前周期按天对齐），用于趋势图「对比上期」
+  // 对比区间逐日序列：趋势图与当前周期按结束日对齐；自定义对比区间较短时，前面几天补 0
   const prevSeries = [];
   for (let i = 0; i < days; i++) {
-    const a = prevAggs[days - 1 - i];
+    const d = shiftDate(alignEnd, -(days - 1 - i));
+    const inRange = cmpOn ? d >= cmpStart && d <= cmpEnd : true;
+    const a = inRange ? aggOn(d) : null;
     prevSeries.push({
-      d: shiftDate(startDate, -(days - i)),
+      d,
       pv: a ? a.pv : 0,
       uv: a ? uvOf(a) : 0,
       sessions: a ? a.sessions : 0,
@@ -2134,9 +2161,9 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   // 页面流向（相邻页面步骤）与每周留存表（仅近 30 / 90 天窗口足够 8 周）
   rangeOut.flows = topFlows(range, 8);
   if (days >= 30) {
+    // 留存表的 8 周窗口：当前区间 + 对比区间 + 为窗口补齐的更早日期（按日期取值，与对比区间长度无关）
     const byDate = new Map();
-    for (let i = 0; i < dateList.length; i++) byDate.set(dateList[i], rangeAggs[i]);
-    for (let i = 0; i < prevList.length; i++) byDate.set(prevList[i], prevAggs[i]);
+    for (const d of new Set(dateList.concat(needDates))) byDate.set(d, aggOn(d));
     rangeOut.retention = buildRetention(byDate, endDate, RETENTION_WEEKS);
   } else {
     rangeOut.retention = null;
@@ -2152,6 +2179,12 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     days,
     from: startDate,
     to: endDate,
+    cmp: cmpOn,
+    cmpFrom: cmpOn ? cmpStart : "",
+    cmpTo: cmpOn ? cmpEnd : "",
+    prevFrom: prevList[0] || "",
+    prevTo: prevList[prevList.length - 1] || "",
+    prevDays: prevList.length,
     series,
     prevSeries,
     range: rangeOut,
@@ -2166,8 +2199,12 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     recent: live.recent || [],
     notes,
   };
-  // 今日 / 单日视图：返回前一日 24 小时分布，用于时段对比
-  if (days === 1) value.prevHours = (prevAgg.hours || []).map((n) => Number(n) || 0);
+  // 今日 / 单日视图：返回对比时段 24 小时分布，用于时段对比；自定义对比跨多天时按日均折算
+  if (days === 1) {
+    let prevHours = (prevAgg.hours || []).map((n) => Number(n) || 0);
+    if (cmpOn && prevList.length > 1) prevHours = prevHours.map((n) => Math.round(n / prevList.length));
+    value.prevHours = prevHours;
+  }
   if (statsCache.size > 200) statsCache.clear();
   statsCache.set(sk, { at: now, value });
   return value;

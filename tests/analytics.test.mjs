@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, goalInfo, parseFunnelMode, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf, parseViews } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions, goalBreakdown, funnelBreakdown } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -1433,4 +1433,135 @@ test("FCP 性能指标与访客回访间隔分布（v34）", async () => {
   // 单日视图没有回访间隔
   const st1 = await buildStats(db, site, 1, now, { fresh: true });
   assert.deepEqual(st1.range.returnGaps, [0, 0, 0, 0, 0]);
+});
+
+
+test("parseViews 解析保存的视图：合法性、去重、上限与相对周期（v36）", () => {
+  const out = parseViews([
+    { name: "  发布 周  ", from: "2026-12-01", to: "2026-12-10", cmpFrom: "2026-11-01", cmpTo: "2026-11-10" },
+    { name: "预置七天", days: 30 },
+    { name: "", days: 7 },
+    "bad",
+    { name: "预置七天", days: 1 },
+    { name: "非法区间", from: "2026-12-10", to: "2026-12-01", days: 90 },
+    { name: "超长区间", from: "2026-01-01", to: "2026-12-31", days: 7 },
+    { name: "怪天数", days: 45 },
+  ]);
+  assert.equal(out.length, 5);
+  assert.deepEqual(out[0], { name: "发布 周", days: 10, from: "2026-12-01", to: "2026-12-10", cmpFrom: "2026-11-01", cmpTo: "2026-11-10" });
+  assert.deepEqual(out[1], { name: "预置七天", days: 30, from: "", to: "", cmpFrom: "", cmpTo: "" });
+  assert.deepEqual(out[2], { name: "非法区间", days: 90, from: "", to: "", cmpFrom: "", cmpTo: "" });
+  assert.deepEqual(out[3], { name: "超长区间", days: 7, from: "", to: "", cmpFrom: "", cmpTo: "" });
+  assert.deepEqual(out[4], { name: "怪天数", days: 7, from: "", to: "", cmpFrom: "", cmpTo: "" });
+  // 非法对比区间会被清掉；最多 8 个；名称最长 16 字
+  const many = parseViews(Array.from({ length: 12 }, (_, i) => ({ name: "视图" + i, days: 7, cmpFrom: "2026-12-05", cmpTo: "2026-12-01" })));
+  assert.equal(many.length, 8);
+  assert.equal(many[0].cmpFrom, "");
+  assert.equal(parseViews([{ name: "很长的视图名称".repeat(4), days: 7 }])[0].name.length, 16);
+  assert.deepEqual(parseViews(null), []);
+});
+
+test("自定义对比区间：任意两段日期对比、结束日对齐、非法回退与留存窗口补齐（v36）", async () => {
+  dropLiveCache();
+  const db = memoryDb();
+  const site = { id: "cmp-site", tz: TZ, domains: ["cmp.test"] };
+  const now = Date.UTC(2026, 11, 25, 8, 0, 0); // 上海 12-25 16:00
+  const put = async (date, n, v, h = 10) => {
+    const [y, m, d] = date.split("-").map(Number);
+    const t = Date.UTC(y, m - 1, d, 2, 0, 0);
+    await db.setJSON(`ev/cmp-site/${date}/10/${String(n).padStart(4, "0")}.json`, ev({ t, p: "/", v, h }));
+  };
+  await put("2026-12-20", 1, "p1");
+  await put("2026-12-20", 2, "p2");
+  await put("2026-12-20", 3, "p3");
+  await put("2026-12-20", 4, "p4");
+  await put("2026-12-20", 5, "p5");
+  await put("2026-12-21", 1, "q1");
+  await put("2026-12-21", 2, "q2");
+  await put("2026-12-21", 3, "q3");
+  await put("2026-12-22", 1, "r1");
+  await put("2026-12-22", 2, "r2");
+  await put("2026-12-23", 1, "s1");
+  await put("2026-12-23", 2, "s2");
+  await put("2026-12-23", 3, "s3");
+  await put("2026-12-23", 4, "s4");
+  await put("2026-12-23", 5, "s5");
+  await put("2026-12-23", 6, "s6");
+  await put("2026-12-23", 7, "s7");
+  await put("2026-12-24", 1, "t1");
+  await put("2026-12-24", 2, "t2");
+  await put("2026-12-24", 3, "t3");
+  await put("2026-12-24", 4, "t4");
+
+  // 1) 默认（不传对比区间）：对比紧邻前一段等长区间
+  const stDef = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-23", to: "2026-12-24" });
+  assert.equal(stDef.cmp, false);
+  assert.equal(stDef.cmpFrom, "");
+  assert.equal(stDef.cmpTo, "");
+  assert.equal(stDef.prevFrom, "2026-12-21");
+  assert.equal(stDef.prevTo, "2026-12-22");
+  assert.equal(stDef.prevDays, 2);
+  assert.equal(stDef.prev.pv, 5);
+  assert.deepEqual(stDef.prevSeries.map((x) => [x.d, x.pv]), [["2026-12-21", 3], ["2026-12-22", 2]]);
+
+  // 2) 自定义对比区间（等长）
+  const st = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-23", to: "2026-12-24", cmpFrom: "2026-12-20", cmpTo: "2026-12-21" });
+  assert.equal(st.cmp, true);
+  assert.equal(st.from, "2026-12-23");
+  assert.equal(st.to, "2026-12-24");
+  assert.equal(st.cmpFrom, "2026-12-20");
+  assert.equal(st.cmpTo, "2026-12-21");
+  assert.equal(st.prevFrom, "2026-12-20");
+  assert.equal(st.prevTo, "2026-12-21");
+  assert.equal(st.prevDays, 2);
+  assert.equal(st.range.pv, 11);
+  assert.equal(st.prev.pv, 8);
+  assert.deepEqual(st.prevSeries.map((x) => [x.d, x.pv]), [["2026-12-20", 5], ["2026-12-21", 3]]);
+
+  // 3) 长度不同：按结束日对齐，对比区间较短时前面补 0
+  const st2 = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-22", to: "2026-12-24", cmpFrom: "2026-12-20", cmpTo: "2026-12-20" });
+  assert.equal(st2.cmp, true);
+  assert.equal(st2.days, 3);
+  assert.equal(st2.prevDays, 1);
+  assert.equal(st2.prev.pv, 5);
+  assert.deepEqual(st2.prevSeries.map((x) => [x.d, x.pv]), [["2026-12-18", 0], ["2026-12-19", 0], ["2026-12-20", 5]]);
+
+  // 4) 单日视图：跨多天的对比区间按日均折算 24 小时分布
+  const st3 = await buildStats(db, site, 1, now, { fresh: true, from: "2026-12-24", to: "2026-12-24", cmpFrom: "2026-12-20", cmpTo: "2026-12-21" });
+  assert.equal(st3.cmp, true);
+  assert.equal(st3.prevDays, 2);
+  assert.equal(st3.prevHours.length, 24);
+  assert.equal(st3.prevHours[10], 4); // (5 + 3) / 2
+
+  // 5) 非法对比区间（晚于今天 / 倒序 / 超过 90 天）直接忽略并退回默认对比
+  for (const bad of [
+    { cmpFrom: "2026-12-26", cmpTo: "2026-12-26" },
+    { cmpFrom: "2026-12-22", cmpTo: "2026-12-20" },
+    { cmpFrom: "2026-09-01", cmpTo: "2026-12-01" },
+    { cmpFrom: "2026-12-20", cmpTo: "" },
+  ]) {
+    const sx = await buildStats(db, site, 7, now, { fresh: true, from: "2026-12-23", to: "2026-12-24", ...bad });
+    assert.equal(sx.cmp, false, JSON.stringify(bad));
+    assert.equal(sx.prevFrom, "2026-12-21");
+    assert.equal(sx.prevTo, "2026-12-22");
+  }
+
+  // 6) 30 天区间的留存表：自定义对比区间只覆盖 1 天时，仍需补齐 8 周窗口，结果与默认对比一致
+  const db2 = memoryDb();
+  const site2 = { id: "cmp-ret", tz: TZ, domains: ["cmp-ret.test"] };
+  for (let back = 0; back < 56; back++) {
+    const date = shiftDate("2026-12-24", -back);
+    const [y, m, d] = date.split("-").map(Number);
+    const t = Date.UTC(y, m - 1, d, 2, 0, 0);
+    for (let k = 0; k < 2; k++) {
+      await db2.setJSON(`ev/cmp-ret/${date}/10/${String(k).padStart(4, "0")}.json`, ev({ t: t + k * 1000, p: "/", v: "rv" + ((back + k) % 5), h: 10 }));
+    }
+  }
+  const retDef = await buildStats(db2, site2, 30, Date.UTC(2026, 11, 25, 8, 0, 0), { fresh: true, from: "2026-11-25", to: "2026-12-24" });
+  const retCmp = await buildStats(db2, site2, 30, Date.UTC(2026, 11, 25, 8, 0, 0), { fresh: true, from: "2026-11-25", to: "2026-12-24", cmpFrom: "2026-11-20", cmpTo: "2026-11-20" });
+  assert.equal(retCmp.cmp, true);
+  assert.equal(retDef.range.retention.rows.length, 8);
+  assert.deepEqual(retCmp.range.retention, retDef.range.retention);
+  assert.equal(retCmp.prevDays, 1);
+  assert.equal(retCmp.prev.pv, 2);
 });

@@ -166,6 +166,7 @@ export function publicSite(site) {
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
     notes: Array.isArray(site.notes) ? site.notes.slice(0, 20) : [],
+    views: Array.isArray(site.views) ? site.views.slice(0, 8) : [],
     webhookOn: !!(site.hook && site.hook.url),
     apiKeyOn: !!site.apiKey,
     createdAt: site.createdAt || 0,
@@ -374,6 +375,41 @@ export function corsAllowed(site, origin) {
   if (!list.length) return "";
   if (list.includes("*") || list.includes(o)) return o;
   return "";
+}
+
+/** 保存的视图：每项 { name, days, from, to, cmpFrom, cmpTo }，最多 8 个；from/to 成对合法时按自定义区间，否则按 days（1/7/30/90，缺省 7） */
+export function parseViews(input) {
+  const out = [];
+  if (!Array.isArray(input)) return out;
+  const spanOf = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1;
+  for (const it of input) {
+    if (out.length >= 8) break;
+    if (!it || typeof it !== "object") continue;
+    const name = String(it.name == null ? "" : it.name).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 16);
+    if (!name || out.some((v) => v.name === name)) continue;
+    let from = "";
+    let to = "";
+    if (isoDateOk(it.from) && isoDateOk(it.to) && it.from <= it.to) {
+      const span = spanOf(it.from, it.to);
+      if (span >= 1 && span <= 90) {
+        from = it.from;
+        to = it.to;
+      }
+    }
+    let cmpFrom = "";
+    let cmpTo = "";
+    if (isoDateOk(it.cmpFrom) && isoDateOk(it.cmpTo) && it.cmpFrom <= it.cmpTo) {
+      const span = spanOf(it.cmpFrom, it.cmpTo);
+      if (span >= 1 && span <= 90) {
+        cmpFrom = it.cmpFrom;
+        cmpTo = it.cmpTo;
+      }
+    }
+    const d = parseInt(it.days, 10);
+    const days = from ? spanOf(from, to) : [1, 7, 30, 90].includes(d) ? d : 7;
+    out.push({ name, days, from, to, cmpFrom, cmpTo });
+  }
+  return out;
 }
 
 /** 事件标注：接受 [{ d, t }] 或「YYYY-MM-DD = 文字」文本行；最多 20 条，文字 ≤ 60 字 */

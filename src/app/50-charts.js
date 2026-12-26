@@ -31,23 +31,24 @@
     if (metric === "stay") return v >= 600 ? Math.round(v / 60) + "分" : Math.round(v) + "秒";
     return axisNum(v);
   }
-  function trendLegendHtml(metric, cmp) {
+  function trendLegendHtml(metric, cmp, word) {
+    const w = word || "上期";
     const item = (cls, text) => `<span><i class="${cls}"></i>${text}</span>`;
     if (metric === "pvuv") {
-      return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"><i class="uv prev"></i>上期访客</span>` : "");
+      return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}浏览</span><span class="cmp-legend"><i class="uv prev"></i>${w}访客</span>` : "");
     }
     if (metric === "newret") {
       return item("pv", "新访客") + item("uv", "回访访客");
     }
     const name = TREND_METRICS[metric].label;
-    return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期${name}</span>` : "");
+    return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}${name}</span>` : "");
   }
 
   function renderTrend(el, data) {
     const days = data.days;
     if (days === 1) {
       const cmpBtnS = $("#cmpBtn");
-      if (cmpBtnS) { cmpBtnS.hidden = false; cmpBtnS.textContent = data.to === data.today ? "对比昨日" : "对比前一日"; }
+      if (cmpBtnS) { cmpBtnS.hidden = false; cmpBtnS.textContent = data.cmp ? "对比区间" : data.to === data.today ? "对比昨日" : "对比前一日"; }
       renderHours(el, data.range.hours || [], data);
       return;
     }
@@ -57,15 +58,16 @@
     const dualNew = metric === "newret";
     const dual = metric === "pvuv" || dualNew;
     const cmp = !!(state.cmpOn && prevSeries && !dualNew);
+    const cWord = data.cmp ? "对比区间" : "上期";
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
     const legendEl = $("#trendLegend");
-    if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp);
+    if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp, cWord);
     const subEl = $("#trendSub");
     if (subEl) subEl.textContent = TREND_METRICS[metric].sub;
     const cmpBtnEl = $("#cmpBtn");
-    if (cmpBtnEl) { cmpBtnEl.textContent = "对比上期"; cmpBtnEl.hidden = dualNew; }
+    if (cmpBtnEl) { cmpBtnEl.textContent = data.cmp ? "对比区间" : "对比上期"; cmpBtnEl.hidden = dualNew; }
 
     const pad = { l: 40, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
@@ -209,8 +211,8 @@
       }
       const cmpRows = cmp
         ? (dual
-            ? `<div class="row prev"><span>上期浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>上期访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>`
-            : `<div class="row prev"><span>上期${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, prev[idx])}</em></div>`)
+            ? `<div class="row prev"><span>${cWord}浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>${cWord}访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>`
+            : `<div class="row prev"><span>${cWord}${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, prev[idx])}</em></div>`)
         : "";
       tip.innerHTML = `<b>${p.d}</b>
         ${rows}
@@ -250,7 +252,8 @@
         if (data.from === day && data.to === day) return;
         const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
         const embed = state.embed ? "&embed=1" : "";
-        location.hash = `#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${share}${embed}`;
+        const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+        location.hash = `#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${cmpQ}${share}${embed}`;
       });
     }
   }
@@ -263,7 +266,7 @@
     const cmp = !!(state.cmpOn && prevHoursRaw);
     const isToday = data.to === data.today;
     const todayLabel = isToday ? "今日浏览" : "当日浏览";
-    const prevLabel = isToday ? "昨日" : "前一日";
+    const prevLabel = data.cmp ? (data.prevDays > 1 ? "对比日均" : "对比区间") : isToday ? "昨日" : "前一日";
     const legendEl = $("#trendLegend");
     if (legendEl) {
       legendEl.innerHTML = `<span><i class="pv"></i>${todayLabel}</span>${cmp ? `<span><i class="uv prev"></i>${prevLabel}浏览</span>` : ""}`;

@@ -23,6 +23,8 @@
     embed: false,
     siteFrom: "",
     siteTo: "",
+    siteCmpFrom: "",
+    siteCmpTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
     moreOpen: localStorage.getItem("gc_more") === "1",
     trendMetric: localStorage.getItem("gc_metric") || "pvuv",
@@ -55,6 +57,10 @@
   function shiftDayStr(dateStr, delta) {
     const [y, m, d] = String(dateStr).split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  }
+  /** 对比基准的称呼：指定了自定义对比区间时叫「对比区间」，否则叫「上期」 */
+  function cmpWordOf(data) {
+    return data && data.cmp ? "对比区间" : "上期";
   }
   function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
   function timeStr(ts) {
@@ -611,9 +617,15 @@
       state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
       const from = String(route.params.get("from") || "");
       const to = String(route.params.get("to") || "");
+      const cmpFrom = String(route.params.get("cmpFrom") || "");
+      const cmpTo = String(route.params.get("cmpTo") || "");
       const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+      const spanOk = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1 <= 90;
       state.siteFrom = dateOk(from) && dateOk(to) && from <= to ? from : "";
       state.siteTo = state.siteFrom ? to : "";
+      // 自定义对比区间：成对合法、顺序正确且不超过 90 天才采用，否则当作未指定
+      state.siteCmpFrom = dateOk(cmpFrom) && dateOk(cmpTo) && cmpFrom <= cmpTo && spanOk(cmpFrom, cmpTo) ? cmpFrom : "";
+      state.siteCmpTo = state.siteCmpFrom ? cmpTo : "";
       state.shareToken = String(route.params.get("share") || "").trim();
       await openSite(route.id);
       return;
@@ -642,9 +654,10 @@
 
   /* ================= 看板：打开与刷新 ================= */
 
-  function statsUrl(id, days, fresh, share, from, to) {
+  function statsUrl(id, days, fresh, share, from, to, cmpFrom, cmpTo) {
     const range = from && to ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : "";
-    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
+    const cmp = cmpFrom && cmpTo ? `&cmpFrom=${encodeURIComponent(cmpFrom)}&cmpTo=${encodeURIComponent(cmpTo)}` : "";
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${cmp}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
   }
 
   async function openSite(id) {
@@ -656,13 +669,15 @@
     const share = state.shareToken || "";
     const from = state.siteFrom;
     const to = state.siteTo;
+    const cmpFrom = state.siteCmpFrom;
+    const cmpTo = state.siteCmpTo;
     let data = null;
     let readOnly = false;
 
     try {
       if (state.token) {
         try {
-          data = await api(statsUrl(id, state.siteDays, false, "", from, to), { token: state.token });
+          data = await api(statsUrl(id, state.siteDays, false, "", from, to, cmpFrom, cmpTo), { token: state.token });
         } catch (err) {
           if (err.status === 401) {
             clearToken();
@@ -675,7 +690,7 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays, false, share, from, to));
+        data = await api(statsUrl(id, state.siteDays, false, share, from, to, cmpFrom, cmpTo));
         readOnly = true;
       }
     } catch (err) {
@@ -690,6 +705,8 @@
     }
     if (seq !== state.viewSeq) return;
 
+    // 服务端不认可的对比区间（例如晚于今天）会被忽略，前端同步清空，避免定时刷新时参数一直对不上
+    if (!data.cmp && state.siteCmpFrom) { state.siteCmpFrom = ""; state.siteCmpTo = ""; }
     state.lastStats = data;
     state.siteReadOnly = readOnly;
     state.siteId = id;
@@ -713,11 +730,14 @@
       const manual = !!(opts && opts.manual);
       const from = state.siteFrom;
       const to = state.siteTo;
+      const cmpFrom = state.siteCmpFrom;
+      const cmpTo = state.siteCmpTo;
       const data = await api(
-        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to),
+        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to, cmpFrom, cmpTo),
         readOnly ? {} : { token: state.token }
       );
-      const sameRange = from && to ? data.from === from && data.to === to : data.days === state.siteDays;
+      const sameRange = (from && to ? data.from === from && data.to === to : data.days === state.siteDays) &&
+        (data.cmpFrom || "") === (cmpFrom || "") && (data.cmpTo || "") === (cmpTo || "");
       if (state.route.name === "site" && state.route.id === id && sameRange) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;
@@ -1034,7 +1054,7 @@
         <p class="detail-sub">自定义事件 · ${esc(periodText(data))}${d.total ? "" : " · 当前周期内未发生"}</p>
         <div class="md-stats">
           <div><small>区间次数</small><b>${fmt(total)}</b></div>
-          <div><small>上期次数</small><b>${fmt(prev)}</b></div>
+          <div><small>${cmpWordOf(data)}次数</small><b>${fmt(prev)}</b></div>
           <div><small>日均次数</small><b>${avg}</b></div>
           <div><small>占访问次数</small><b>${rate}</b></div>
         </div>
@@ -1176,7 +1196,7 @@
           <div><small>完成会话</small><b>${sess == null ? "—" : fmt(sess)}</b></div>
           <div><small>重复转化</small><b>${sess ? repeat.toFixed(2) + " 次" : "—"}</b></div>
         </div>
-        <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无"}</p>
+        <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `${cmpWordOf(data)} ${fmt(g.prevConversions)} 次` : `${cmpWordOf(data)}无`}</p>
         <h4 class="md-title">每日转化次数</h4>
         <div class="md-bars-wrap">${detailBarsHtml(g.series || [], dates)}</div>
         ${isProp
@@ -1242,9 +1262,9 @@
           <div><small>进入漏斗</small><b>${fmt(f.entered || 0)}</b></div>
           <div><small>完整完成</small><b>${fmt(f.completed || 0)}</b></div>
           <div><small>整体转化率</small><b>${overallRate.toFixed(1)}%</b></div>
-          <div><small>上期完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
+          <div><small>${cmpWordOf(data)}完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
         </div>
-        <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · 上期转化率 ${(f.prevRate || 0).toFixed(1)}%` : " · 上期没有可对比的访问记录"}</p>
+        <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · ${cmpWordOf(data)}转化率 ${(f.prevRate || 0).toFixed(1)}%` : ` · ${cmpWordOf(data)}没有可对比的访问记录`}</p>
         <h4 class="md-title">各步人数</h4>
         <div class="md-rank">${steps.map((st, i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(st.step)}">${esc(nameOf(st.step))}</span><b>${fmt(st.count || 0)}</b><em class="md-pct">${f.entered ? (((st.count || 0) / f.entered) * 100).toFixed(1) + "%" : "—"}</em></div>`).join("")}</div>
         <h4 class="md-title">分群拆解 <small>各步到达人数</small></h4>
@@ -1426,7 +1446,11 @@
     const singleDay = days === 1;
     const periodLabel = isCustom ? `${String(data.from).slice(5)} ~ ${String(data.to).slice(5)}` : singleDay ? "今日" : `近 ${days} 天`;
     const liveNow = data.to === data.today;
-    const prevLabel = singleDay && !isCustom ? "较昨日" : "较上期";
+    // 自定义对比区间：KPI、趋势图和各处「上期」文案改成「对比区间」
+    const cmpOn = !!data.cmp;
+    const cmpLabel = cmpOn ? `对比 ${String(data.cmpFrom).slice(5)} ~ ${String(data.cmpTo).slice(5)}` : "";
+    const pWord = cmpOn ? "对比区间" : "上期";
+    const prevLabel = cmpOn ? "较对比区间" : singleDay && !isCustom ? "较昨日" : "较上期";
     const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
     const prevBounce = prev.sessions ? ((prev.bounces || 0) / prev.sessions) * 100 : 0;
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
@@ -1491,7 +1515,7 @@
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
             <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub" id="trendSub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>
+            <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">${cmpOn ? "对比区间" : "对比上期"}</button></div>
           </div>
           ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
             ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["depth", "页次"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
@@ -1652,7 +1676,7 @@
           const isProp = g.type === "prop";
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
           const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
-          const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
+          const prevTxt = g.prevConversions ? `${pWord} ${fmt(g.prevConversions)} 次` : `${pWord}无`;
           const metaTxt = isProp ? `${prevTxt} · 属性条件，不统计来源` : `${prevTxt}${srcTxt ? ` · ${srcTxt}` : ""}`;
           const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
           const gmax = Math.max(1, ...gsv);
@@ -1745,7 +1769,7 @@
           const isEvent = st.step[0] !== "/";
           const isOpt = fFlex && i > 0 && i < lastStep;
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
-          const prevPart = funnel.prevTracked ? ` · 上期 ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
+          const prevPart = funnel.prevTracked ? ` · ${pWord} ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
           let sub;
           if (i === 0) {
             const baseTxt = `占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%`;
@@ -1772,8 +1796,8 @@
           <div class="fn-sum">
             <span><small>完整完成</small><b>${fmt(funnel.completed)}</b></span>
             <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
-            ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
-            ${funnel.prevTracked ? `<span><small>上期转化率</small><b>${(funnel.prevRate || 0).toFixed(1)}<i>%</i></b></span>` : ""}
+            ${funnel.prevCompleted ? `<span><small>${pWord}完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
+            ${funnel.prevTracked ? `<span><small>${pWord}转化率</small><b>${(funnel.prevRate || 0).toFixed(1)}<i>%</i></b></span>` : ""}
           </div>
           ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
@@ -2013,15 +2037,39 @@
         ${moreHtml}`;
     }
 
+    // 保存的视图：看板标题下方一行小标签，点击即可切到对应区间与对比区间
+    const viewList = Array.isArray(s.views) ? s.views : [];
+    const viewSpanTxt = (a, b, d) => (a && b ? `${String(a).slice(5)} ~ ${String(b).slice(5)}` : d === 1 ? "今日" : `近 ${d || 7} 天`);
+    const viewHref = (v) => {
+      const q = [];
+      if (v.from && v.to) q.push(`from=${v.from}`, `to=${v.to}`);
+      else q.push(`days=${v.days || 7}`);
+      if (v.cmpFrom && v.cmpTo) q.push(`cmpFrom=${v.cmpFrom}`, `cmpTo=${v.cmpTo}`);
+      if (state.shareToken) q.push(`share=${encodeURIComponent(state.shareToken)}`);
+      if (state.embed) q.push("embed=1");
+      return `#/site/${encodeURIComponent(s.id)}?${q.join("&")}`;
+    };
+    const viewIsActive = (v) => {
+      const baseOk = v.from && v.to ? isCustom && data.from === v.from && data.to === v.to : !isCustom && data.days === (v.days || 7);
+      const cmpOk = v.cmpFrom && v.cmpTo ? cmpOn && data.cmpFrom === v.cmpFrom && data.cmpTo === v.cmpTo : !cmpOn;
+      return baseOk && cmpOk;
+    };
+    const viewTip = (v) => `${viewSpanTxt(v.from, v.to, v.days)}${v.cmpFrom && v.cmpTo ? ` · 对比 ${viewSpanTxt(v.cmpFrom, v.cmpTo, 0)}` : ""}`;
+    const viewsHtml = viewList.length
+      ? `<div class="view-chips" id="viewChips" aria-label="保存的视图"><span class="view-chips-label">${icon("book")}视图</span>${viewList.map((v) => `<a class="view-chip${viewIsActive(v) ? " active" : ""}" href="${esc(viewHref(v))}" title="${esc(viewTip(v))}">${esc(v.name)}</a>`).join("")}</div>`
+      : "";
+
     $("#view").innerHTML = `${banner}
       <div class="dash-head">
         <div class="dash-title">
           ${crumb}
           <h1>${esc(s.name)} <span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需登录"}</span></h1>
+          ${viewsHtml}
           <div class="dash-meta">
             ${liveNow
               ? `<span class="live-pill"><i class="pulse"></i>最近 5 分钟 <b>${fmt(data.realtime.pv)}</b> 次浏览 · <b>${fmt(data.realtime.uv)}</b> 位访客</span>`
               : `<span class="live-pill is-history"><i class="pulse"></i>历史区间 · 截至 ${esc(data.to)}</span>`}
+            ${cmpOn ? `<button type="button" class="cmp-chip" id="cmpClear" title="清除对比区间，恢复默认上期对比">${icon("calendar")}${esc(cmpLabel)}${icon("close")}</button>` : ""}
             <span class="meta-dot"></span><span>更新于 ${timeStr(data.generatedAt)}</span>
             <span class="meta-dot"></span><span>${esc(tzLabel(s.tz))}</span>
             <span class="meta-dot"></span><span>${domains}</span>
@@ -2032,7 +2080,7 @@
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
             ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${!isCustom && days === d}" data-days="${d}" class="${!isCustom && days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
-          <button class="icon-btn bordered${isCustom ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom ? `自定义区间：${periodLabel}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
+          <button class="icon-btn bordered${isCustom || cmpOn ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom || cmpOn ? `当前区间：${periodLabel}${cmpOn ? `，${cmpLabel}` : ""}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
           ${state.token && !readOnly ? `<button class="icon-btn bordered" id="utmBtn" type="button" title="推广链接生成" aria-label="推广链接生成">${icon("tag")}</button>` : ""}
           <button class="icon-btn bordered" id="weeklyBtn" type="button" title="周报与月报" aria-label="周报与月报">${icon("calendar")}</button>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
@@ -2045,7 +2093,8 @@
       b.addEventListener("click", () => {
         const d = Number(b.getAttribute("data-days"));
         if (!state.siteFrom && d === state.siteDays) return;
-        const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}${state.embed ? "&embed=1" : ""}`;
+        const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+        const q = `days=${d}${cmpQ}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}${state.embed ? "&embed=1" : ""}`;
         location.hash = `#/site/${encodeURIComponent(s.id)}?${q}`;
       });
     });
@@ -2059,6 +2108,15 @@
     }
     const rangeBtn = $("#rangeBtn");
     if (rangeBtn) rangeBtn.addEventListener("click", () => openRangeModal(s, data));
+    const cmpClearBtn = $("#cmpClear");
+    if (cmpClearBtn) {
+      cmpClearBtn.addEventListener("click", () => {
+        const base = isCustom ? `from=${data.from}&to=${data.to}` : `days=${days}`;
+        const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+        const embed = state.embed ? "&embed=1" : "";
+        location.hash = `#/site/${encodeURIComponent(s.id)}?${base}${share}${embed}`;
+      });
+    }
     const utmBtn = $("#utmBtn");
     if (utmBtn) utmBtn.addEventListener("click", () => openUtmModal(s));
     const exb = $("#exportBtn");
@@ -2261,23 +2319,24 @@
     if (metric === "stay") return v >= 600 ? Math.round(v / 60) + "分" : Math.round(v) + "秒";
     return axisNum(v);
   }
-  function trendLegendHtml(metric, cmp) {
+  function trendLegendHtml(metric, cmp, word) {
+    const w = word || "上期";
     const item = (cls, text) => `<span><i class="${cls}"></i>${text}</span>`;
     if (metric === "pvuv") {
-      return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期浏览</span><span class="cmp-legend"><i class="uv prev"></i>上期访客</span>` : "");
+      return item("pv", "浏览量") + item("uv", "访客") + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}浏览</span><span class="cmp-legend"><i class="uv prev"></i>${w}访客</span>` : "");
     }
     if (metric === "newret") {
       return item("pv", "新访客") + item("uv", "回访访客");
     }
     const name = TREND_METRICS[metric].label;
-    return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>上期${name}</span>` : "");
+    return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}${name}</span>` : "");
   }
 
   function renderTrend(el, data) {
     const days = data.days;
     if (days === 1) {
       const cmpBtnS = $("#cmpBtn");
-      if (cmpBtnS) { cmpBtnS.hidden = false; cmpBtnS.textContent = data.to === data.today ? "对比昨日" : "对比前一日"; }
+      if (cmpBtnS) { cmpBtnS.hidden = false; cmpBtnS.textContent = data.cmp ? "对比区间" : data.to === data.today ? "对比昨日" : "对比前一日"; }
       renderHours(el, data.range.hours || [], data);
       return;
     }
@@ -2287,15 +2346,16 @@
     const dualNew = metric === "newret";
     const dual = metric === "pvuv" || dualNew;
     const cmp = !!(state.cmpOn && prevSeries && !dualNew);
+    const cWord = data.cmp ? "对比区间" : "上期";
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
     const legendEl = $("#trendLegend");
-    if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp);
+    if (legendEl) legendEl.innerHTML = trendLegendHtml(metric, cmp, cWord);
     const subEl = $("#trendSub");
     if (subEl) subEl.textContent = TREND_METRICS[metric].sub;
     const cmpBtnEl = $("#cmpBtn");
-    if (cmpBtnEl) { cmpBtnEl.textContent = "对比上期"; cmpBtnEl.hidden = dualNew; }
+    if (cmpBtnEl) { cmpBtnEl.textContent = data.cmp ? "对比区间" : "对比上期"; cmpBtnEl.hidden = dualNew; }
 
     const pad = { l: 40, r: 14, t: 14, b: 26 };
     const iw = W - pad.l - pad.r;
@@ -2439,8 +2499,8 @@
       }
       const cmpRows = cmp
         ? (dual
-            ? `<div class="row prev"><span>上期浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>上期访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>`
-            : `<div class="row prev"><span>上期${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, prev[idx])}</em></div>`)
+            ? `<div class="row prev"><span>${cWord}浏览</span><em>${fmt(prevSeries[idx].pv)}</em></div><div class="row prev"><span>${cWord}访客</span><em>${fmt(prevSeries[idx].uv)}</em></div>`
+            : `<div class="row prev"><span>${cWord}${TREND_METRICS[metric].label}</span><em>${trendFmt(metric, prev[idx])}</em></div>`)
         : "";
       tip.innerHTML = `<b>${p.d}</b>
         ${rows}
@@ -2480,7 +2540,8 @@
         if (data.from === day && data.to === day) return;
         const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
         const embed = state.embed ? "&embed=1" : "";
-        location.hash = `#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${share}${embed}`;
+        const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+        location.hash = `#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${cmpQ}${share}${embed}`;
       });
     }
   }
@@ -2493,7 +2554,7 @@
     const cmp = !!(state.cmpOn && prevHoursRaw);
     const isToday = data.to === data.today;
     const todayLabel = isToday ? "今日浏览" : "当日浏览";
-    const prevLabel = isToday ? "昨日" : "前一日";
+    const prevLabel = data.cmp ? (data.prevDays > 1 ? "对比日均" : "对比区间") : isToday ? "昨日" : "前一日";
     const legendEl = $("#trendLegend");
     if (legendEl) {
       legendEl.innerHTML = `<span><i class="pv"></i>${todayLabel}</span>${cmp ? `<span><i class="uv prev"></i>${prevLabel}浏览</span>` : ""}`;
@@ -3404,10 +3465,31 @@
 
   /* ================= 自定义日期范围 ================= */
 
+  /** 保存视图时，若区间正好等于某个快捷周期则存成相对周期（days），避免日期过期 */
+  function viewPresetDays(from, to, today) {
+    if (to !== today) return 0;
+    if (from === today) return 1;
+    if (from === shiftDayStr(today, -6)) return 7;
+    if (from === shiftDayStr(today, -29)) return 30;
+    if (from === shiftDayStr(today, -89)) return 90;
+    return 0;
+  }
+  function viewSummaryText(v) {
+    const base = v.from && v.to ? `${v.from.slice(5)} ~ ${v.to.slice(5)}` : v.days === 1 ? "今日" : `近 ${v.days || 7} 天`;
+    return base + (v.cmpFrom && v.cmpTo ? ` · 对比 ${v.cmpFrom.slice(5)} ~ ${v.cmpTo.slice(5)}` : "");
+  }
+
   function openRangeModal(site, data) {
     const today = (data && data.today) || new Date().toISOString().slice(0, 10);
     const curFrom = state.siteFrom || (data && data.from) || shiftDayStr(today, -6);
     const curTo = state.siteTo || (data && data.to) || today;
+    const curCmpFrom = state.siteCmpFrom || "";
+    const curCmpTo = state.siteCmpTo || "";
+    const canManage = !!(state.token && !state.siteReadOnly);
+    const views = Array.isArray(site.views) ? site.views.slice() : [];
+    const viewsListHtml = () => views.length
+      ? views.map((v) => `<span class="view-tag"><b>${esc(v.name)}</b><em>${esc(viewSummaryText(v))}</em><button type="button" class="view-tag-x" data-view-del="${esc(v.name)}" title="删除视图" aria-label="删除视图 ${esc(v.name)}">${icon("close")}</button></span>`).join("")
+      : `<span class="view-empty">还没有保存的视图，设置好区间后可以在下面存下来。</span>`;
     openModal("自定义日期范围", `<form class="modal-form range-form" id="rangeForm" novalidate autocomplete="off">
         <div class="range-presets" role="group" aria-label="快捷区间">
           ${[[7, "近 7 天"], [14, "近 14 天"], [30, "近 30 天"], [60, "近 60 天"]].map(([n, t]) => `<button type="button" class="btn btn-soft btn-sm" data-preset="${n}">${t}</button>`).join("")}
@@ -3418,7 +3500,23 @@
           <label class="field"><span class="field-label">开始日期</span><input id="rangeFrom" type="date" max="${esc(today)}" value="${esc(curFrom)}"></label>
           <label class="field"><span class="field-label">结束日期</span><input id="rangeTo" type="date" max="${esc(today)}" value="${esc(curTo)}"></label>
         </div>
-        <p class="field-hint">可选最近 90 天以内的任意连续区间（含首尾两天）；看板会自动对比紧邻的前一段等长区间。</p>
+        <div class="range-cmp">
+          <div class="range-cmp-head"><span class="field-label">对比区间（可选）</span><button type="button" class="link-btn" id="rangeCmpClear">恢复默认对比</button></div>
+          <div class="range-inputs">
+            <label class="field"><span class="field-label">对比开始</span><input id="rangeCmpFrom" type="date" max="${esc(today)}" value="${esc(curCmpFrom)}"></label>
+            <label class="field"><span class="field-label">对比结束</span><input id="rangeCmpTo" type="date" max="${esc(today)}" value="${esc(curCmpTo)}"></label>
+          </div>
+          <p class="field-hint">留空时自动对比紧邻的前一段等长区间；填写后改为对比这段任意日期（同样最长 90 天，趋势图按结束日对齐）。</p>
+        </div>
+        ${canManage ? `<div class="range-views" id="rangeViews">
+          <span class="field-label">保存的视图</span>
+          <div class="range-view-list" id="viewList">${viewsListHtml()}</div>
+          <div class="range-view-save">
+            <input id="viewName" type="text" maxlength="16" placeholder="给这组区间起个名字（最多 16 字）" aria-label="视图名称" autocomplete="off">
+            <button type="button" class="btn btn-soft btn-sm" id="viewSave">${icon("book")}<span>保存为视图</span></button>
+          </div>
+          <p class="field-hint">视图最多 8 个，保存在站点里；看板标题下方会显示视图标签，点一下即可切换到对应的区间与对比区间。</p>
+        </div>` : ""}
         <p class="form-error" id="rangeError" hidden></p>
         <div class="modal-actions">
           <button type="button" class="btn btn-soft" data-close="1">取消</button>
@@ -3426,6 +3524,12 @@
         </div>
       </form>`);
 
+    const fail = (msg) => {
+      const err = $("#rangeError");
+      if (err) { err.textContent = msg; err.hidden = false; }
+      return null;
+    };
+    const spanOf = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1;
     const setRange = (from, to) => {
       const f = $("#rangeFrom");
       const t = $("#rangeTo");
@@ -3433,6 +3537,28 @@
       if (t) t.value = to;
       const err = $("#rangeError");
       if (err) err.hidden = true;
+    };
+    // 读取并校验当前区间与对比区间；不合法时把原因显示在 #rangeError 并返回 null
+    const readRange = () => {
+      const from = $("#rangeFrom").value;
+      const to = $("#rangeTo").value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return fail("请选择开始和结束日期。");
+      if (from > to) return fail("开始日期不能晚于结束日期。");
+      if (to > today) return fail("结束日期不能晚于今天。");
+      if (spanOf(from, to) > 90) return fail("区间最长 90 天，请缩短后再试。");
+      const cf = (($("#rangeCmpFrom") || {}).value || "").trim();
+      const ct = (($("#rangeCmpTo") || {}).value || "").trim();
+      let cmpFrom = "";
+      let cmpTo = "";
+      if (cf || ct) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cf) || !/^\d{4}-\d{2}-\d{2}$/.test(ct)) return fail("对比区间需要同时填写开始和结束日期。");
+        if (cf > ct) return fail("对比区间的开始日期不能晚于结束日期。");
+        if (ct > today) return fail("对比区间的结束日期不能晚于今天。");
+        if (spanOf(cf, ct) > 90) return fail("对比区间最长 90 天，请缩短后再试。");
+        cmpFrom = cf;
+        cmpTo = ct;
+      }
+      return { from, to, cmpFrom, cmpTo };
     };
     $$("#modalBody [data-preset]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -3449,23 +3575,86 @@
         }
       });
     });
+    const cmpClearBtn = $("#rangeCmpClear");
+    if (cmpClearBtn) {
+      cmpClearBtn.addEventListener("click", () => {
+        const a = $("#rangeCmpFrom");
+        const b = $("#rangeCmpTo");
+        if (a) a.value = "";
+        if (b) b.value = "";
+        const err = $("#rangeError");
+        if (err) err.hidden = true;
+      });
+    }
     const form = $("#rangeForm");
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
-      const from = $("#rangeFrom").value;
-      const to = $("#rangeTo").value;
-      const err = $("#rangeError");
-      const fail = (msg) => { err.textContent = msg; err.hidden = false; };
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return fail("请选择开始和结束日期。");
-      if (from > to) return fail("开始日期不能晚于结束日期。");
-      if (to > today) return fail("结束日期不能晚于今天。");
-      const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1;
-      if (span > 90) return fail("区间最长 90 天，请缩短后再试。");
+      const cur = readRange();
+      if (!cur) return;
       closeModal();
       const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
       const embed = state.embed ? "&embed=1" : "";
-      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${from}&to=${to}${share}${embed}`;
+      const cmpQ = cur.cmpFrom ? `&cmpFrom=${cur.cmpFrom}&cmpTo=${cur.cmpTo}` : "";
+      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${cur.from}&to=${cur.to}${cmpQ}${share}${embed}`;
     });
+
+    // 保存的视图：保存 / 删除（仅登录且非只读时显示）
+    if (canManage) {
+      const rerenderViews = () => {
+        const listEl = $("#viewList");
+        if (listEl) listEl.innerHTML = viewsListHtml();
+      };
+      const persistViews = async (list, okMsg) => {
+        const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, views: list } });
+        const next = Array.isArray(res.site && res.site.views) ? res.site.views : list;
+        views.length = 0;
+        for (const v of next) views.push(v);
+        site.views = next;
+        if (data && data.site) data.site.views = next;
+        rerenderViews();
+        if (okMsg) toast(okMsg);
+        refreshSite(site.id, state.siteReadOnly);
+      };
+      const listEl = $("#viewList");
+      if (listEl) {
+        listEl.addEventListener("click", async (ev) => {
+          const del = ev.target.closest("[data-view-del]");
+          if (!del) return;
+          const name = del.getAttribute("data-view-del");
+          try {
+            await persistViews(views.filter((v) => v.name !== name), `视图「${name}」已删除`);
+          } catch (err) {
+            fail(err.message || "删除视图失败，请稍后再试");
+          }
+        });
+      }
+      const saveBtn = $("#viewSave");
+      if (saveBtn) {
+        saveBtn.addEventListener("click", async () => {
+          const cur = readRange();
+          if (!cur) return;
+          const nameEl = $("#viewName");
+          const name = String((nameEl && nameEl.value) || "").replace(/\s+/g, " ").trim().slice(0, 16);
+          if (!name) return fail("请先给视图起个名字。");
+          const preset = viewPresetDays(cur.from, cur.to, today);
+          const view = { name, days: preset || spanOf(cur.from, cur.to), from: preset ? "" : cur.from, to: preset ? "" : cur.to, cmpFrom: cur.cmpFrom, cmpTo: cur.cmpTo };
+          const next = views.slice();
+          const idx = next.findIndex((v) => v.name === name);
+          if (idx >= 0) next[idx] = view;
+          else next.push(view);
+          if (next.length > 8) return fail("视图最多保存 8 个，请先删除一个。");
+          saveBtn.disabled = true;
+          try {
+            await persistViews(next, idx >= 0 ? `视图「${name}」已更新` : `视图「${name}」已保存`);
+            if (nameEl) nameEl.value = "";
+          } catch (err) {
+            fail(err.message || "保存视图失败，请稍后再试");
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+      }
+    }
   }
 
   /* ================= 推广链接生成 ================= */
@@ -3820,7 +4009,7 @@
     const pv = Number(r.pv) || 0;
     if (!pv) return out;
     const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
-    const cmpWord = days === 1 && data.to === data.today ? "较昨日" : "较上期";
+    const cmpWord = data.cmp ? "较对比区间" : days === 1 && data.to === data.today ? "较昨日" : "较上期";
     const push = (tone, label, text) => out.push({ tone, label, text });
 
     // 1. 流量趋势
@@ -3832,7 +4021,7 @@
       const desc = tone === "up" ? `增长 ${Math.abs(chg).toFixed(1)}%` : tone === "down" ? `下降 ${Math.abs(chg).toFixed(1)}%` : "基本持平";
       push(tone, "流量", `浏览量 ${fmt(pv)} 次，${cmpWord}${desc}${avgPv}`);
     } else {
-      push("flat", "流量", `浏览量 ${fmt(pv)} 次${avgPv}；上期没有访问，暂时无法对比`);
+      push("flat", "流量", `浏览量 ${fmt(pv)} 次${avgPv}；${data.cmp ? "对比区间" : "上期"}没有访问，暂时无法对比`);
     }
 
     // 2. 来源结构
@@ -4519,6 +4708,7 @@
     const rows = [];
     rows.push(["观潮流量报表"]);
     rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.from && data.to ? `${data.from} ~ ${data.to}（${data.days} 天）` : data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
+    if (data.cmp) rows.push(["对比区间", `${data.cmpFrom} ~ ${data.cmpTo}（${data.prevDays || 0} 天）`]);
     if (r.goal && !Array.isArray(r.goals)) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
     const labelOf = (k) => {
       const alias = s.labels && s.labels[k];

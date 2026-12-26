@@ -11,6 +11,7 @@
     const rows = [];
     rows.push(["观潮流量报表"]);
     rows.push(["站点", s.name || s.id || "", "站点编号", s.id || "", "统计周期", data.from && data.to ? `${data.from} ~ ${data.to}（${data.days} 天）` : data.days === 1 ? "今日" : "近 " + data.days + " 天", "导出时间", new Date().toLocaleString("zh-CN", { hour12: false })]);
+    if (data.cmp) rows.push(["对比区间", `${data.cmpFrom} ~ ${data.cmpTo}（${data.prevDays || 0} 天）`]);
     if (r.goal && !Array.isArray(r.goals)) rows.push(["转化目标", r.goal.name, "转化次数", r.goal.conversions, "转化率", (r.goal.rate || 0).toFixed(1) + "%"]);
     const labelOf = (k) => {
       const alias = s.labels && s.labels[k];

@@ -7,7 +7,11 @@
     const singleDay = days === 1;
     const periodLabel = isCustom ? `${String(data.from).slice(5)} ~ ${String(data.to).slice(5)}` : singleDay ? "今日" : `近 ${days} 天`;
     const liveNow = data.to === data.today;
-    const prevLabel = singleDay && !isCustom ? "较昨日" : "较上期";
+    // 自定义对比区间：KPI、趋势图和各处「上期」文案改成「对比区间」
+    const cmpOn = !!data.cmp;
+    const cmpLabel = cmpOn ? `对比 ${String(data.cmpFrom).slice(5)} ~ ${String(data.cmpTo).slice(5)}` : "";
+    const pWord = cmpOn ? "对比区间" : "上期";
+    const prevLabel = cmpOn ? "较对比区间" : singleDay && !isCustom ? "较昨日" : "较上期";
     const bounce = r.sessions ? (r.bounces / r.sessions) * 100 : 0;
     const prevBounce = prev.sessions ? ((prev.bounces || 0) / prev.sessions) * 100 : 0;
     const avgDur = r.sessions ? r.dur / r.sessions : 0;
@@ -72,7 +76,7 @@
       const trendCard = `<div class="card trend-card">
           <div class="card-head">
             <div><h2 class="card-title">${singleDay ? (isCustom ? "当日时段分布" : "今日时段分布") : "访问趋势"}</h2><p class="card-sub" id="trendSub">${singleDay ? "按小时 · 浏览量" : "浏览量 / 访客数"}</p></div>
-            <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">对比上期</button></div>
+            <div class="trend-tools"><div class="legend" id="trendLegend"></div><button type="button" class="cmp-btn${state.cmpOn ? " active" : ""}" id="cmpBtn" aria-pressed="${state.cmpOn}">${cmpOn ? "对比区间" : "对比上期"}</button></div>
           </div>
           ${singleDay ? "" : `<div class="mini-tabs trend-metrics" id="trendMetrics" role="tablist" aria-label="趋势指标">
             ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["depth", "页次"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
@@ -233,7 +237,7 @@
           const isProp = g.type === "prop";
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
           const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
-          const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
+          const prevTxt = g.prevConversions ? `${pWord} ${fmt(g.prevConversions)} 次` : `${pWord}无`;
           const metaTxt = isProp ? `${prevTxt} · 属性条件，不统计来源` : `${prevTxt}${srcTxt ? ` · ${srcTxt}` : ""}`;
           const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
           const gmax = Math.max(1, ...gsv);
@@ -326,7 +330,7 @@
           const isEvent = st.step[0] !== "/";
           const isOpt = fFlex && i > 0 && i < lastStep;
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
-          const prevPart = funnel.prevTracked ? ` · 上期 ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
+          const prevPart = funnel.prevTracked ? ` · ${pWord} ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
           let sub;
           if (i === 0) {
             const baseTxt = `占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%`;
@@ -353,8 +357,8 @@
           <div class="fn-sum">
             <span><small>完整完成</small><b>${fmt(funnel.completed)}</b></span>
             <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
-            ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
-            ${funnel.prevTracked ? `<span><small>上期转化率</small><b>${(funnel.prevRate || 0).toFixed(1)}<i>%</i></b></span>` : ""}
+            ${funnel.prevCompleted ? `<span><small>${pWord}完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
+            ${funnel.prevTracked ? `<span><small>${pWord}转化率</small><b>${(funnel.prevRate || 0).toFixed(1)}<i>%</i></b></span>` : ""}
           </div>
           ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
@@ -594,15 +598,39 @@
         ${moreHtml}`;
     }
 
+    // 保存的视图：看板标题下方一行小标签，点击即可切到对应区间与对比区间
+    const viewList = Array.isArray(s.views) ? s.views : [];
+    const viewSpanTxt = (a, b, d) => (a && b ? `${String(a).slice(5)} ~ ${String(b).slice(5)}` : d === 1 ? "今日" : `近 ${d || 7} 天`);
+    const viewHref = (v) => {
+      const q = [];
+      if (v.from && v.to) q.push(`from=${v.from}`, `to=${v.to}`);
+      else q.push(`days=${v.days || 7}`);
+      if (v.cmpFrom && v.cmpTo) q.push(`cmpFrom=${v.cmpFrom}`, `cmpTo=${v.cmpTo}`);
+      if (state.shareToken) q.push(`share=${encodeURIComponent(state.shareToken)}`);
+      if (state.embed) q.push("embed=1");
+      return `#/site/${encodeURIComponent(s.id)}?${q.join("&")}`;
+    };
+    const viewIsActive = (v) => {
+      const baseOk = v.from && v.to ? isCustom && data.from === v.from && data.to === v.to : !isCustom && data.days === (v.days || 7);
+      const cmpOk = v.cmpFrom && v.cmpTo ? cmpOn && data.cmpFrom === v.cmpFrom && data.cmpTo === v.cmpTo : !cmpOn;
+      return baseOk && cmpOk;
+    };
+    const viewTip = (v) => `${viewSpanTxt(v.from, v.to, v.days)}${v.cmpFrom && v.cmpTo ? ` · 对比 ${viewSpanTxt(v.cmpFrom, v.cmpTo, 0)}` : ""}`;
+    const viewsHtml = viewList.length
+      ? `<div class="view-chips" id="viewChips" aria-label="保存的视图"><span class="view-chips-label">${icon("book")}视图</span>${viewList.map((v) => `<a class="view-chip${viewIsActive(v) ? " active" : ""}" href="${esc(viewHref(v))}" title="${esc(viewTip(v))}">${esc(v.name)}</a>`).join("")}</div>`
+      : "";
+
     $("#view").innerHTML = `${banner}
       <div class="dash-head">
         <div class="dash-title">
           ${crumb}
           <h1>${esc(s.name)} <span class="badge ${s.public ? "public" : "private"}">${s.public ? "公开看板" : "需登录"}</span></h1>
+          ${viewsHtml}
           <div class="dash-meta">
             ${liveNow
               ? `<span class="live-pill"><i class="pulse"></i>最近 5 分钟 <b>${fmt(data.realtime.pv)}</b> 次浏览 · <b>${fmt(data.realtime.uv)}</b> 位访客</span>`
               : `<span class="live-pill is-history"><i class="pulse"></i>历史区间 · 截至 ${esc(data.to)}</span>`}
+            ${cmpOn ? `<button type="button" class="cmp-chip" id="cmpClear" title="清除对比区间，恢复默认上期对比">${icon("calendar")}${esc(cmpLabel)}${icon("close")}</button>` : ""}
             <span class="meta-dot"></span><span>更新于 ${timeStr(data.generatedAt)}</span>
             <span class="meta-dot"></span><span>${esc(tzLabel(s.tz))}</span>
             <span class="meta-dot"></span><span>${domains}</span>
@@ -613,7 +641,7 @@
           <div class="seg" id="segDays" role="tablist" aria-label="统计周期">
             ${[[1, "今日"], [7, "近 7 天"], [30, "近 30 天"], [90, "近 90 天"]].map(([d, t]) => `<button type="button" role="tab" aria-selected="${!isCustom && days === d}" data-days="${d}" class="${!isCustom && days === d ? "active" : ""}">${t}</button>`).join("")}
           </div>
-          <button class="icon-btn bordered${isCustom ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom ? `自定义区间：${periodLabel}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
+          <button class="icon-btn bordered${isCustom || cmpOn ? " is-active" : ""}" id="rangeBtn" type="button" title="${isCustom || cmpOn ? `当前区间：${periodLabel}${cmpOn ? `，${cmpLabel}` : ""}（点击修改）` : "自定义日期范围"}" aria-label="自定义日期范围">${icon("range")}</button>
           ${state.token && !readOnly ? `<button class="icon-btn bordered" id="utmBtn" type="button" title="推广链接生成" aria-label="推广链接生成">${icon("tag")}</button>` : ""}
           <button class="icon-btn bordered" id="weeklyBtn" type="button" title="周报与月报" aria-label="周报与月报">${icon("calendar")}</button>
           <button class="icon-btn bordered" id="refreshBtn" type="button" title="刷新数据" aria-label="刷新数据">${icon("refresh")}</button>
@@ -626,7 +654,8 @@
       b.addEventListener("click", () => {
         const d = Number(b.getAttribute("data-days"));
         if (!state.siteFrom && d === state.siteDays) return;
-        const q = `days=${d}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}${state.embed ? "&embed=1" : ""}`;
+        const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+        const q = `days=${d}${cmpQ}${state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : ""}${state.embed ? "&embed=1" : ""}`;
         location.hash = `#/site/${encodeURIComponent(s.id)}?${q}`;
       });
     });
@@ -640,6 +669,15 @@
     }
     const rangeBtn = $("#rangeBtn");
     if (rangeBtn) rangeBtn.addEventListener("click", () => openRangeModal(s, data));
+    const cmpClearBtn = $("#cmpClear");
+    if (cmpClearBtn) {
+      cmpClearBtn.addEventListener("click", () => {
+        const base = isCustom ? `from=${data.from}&to=${data.to}` : `days=${days}`;
+        const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+        const embed = state.embed ? "&embed=1" : "";
+        location.hash = `#/site/${encodeURIComponent(s.id)}?${base}${share}${embed}`;
+      });
+    }
     const utmBtn = $("#utmBtn");
     if (utmBtn) utmBtn.addEventListener("click", () => openUtmModal(s));
     const exb = $("#exportBtn");

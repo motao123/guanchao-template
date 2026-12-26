@@ -111,6 +111,10 @@ export async function seedPreview(db, now = Date.now()) {
       "/archive": "归档",
     },
     notes: [{ d: shiftDate(firstDate, 2), t: "发布新文章" }],
+    views: [
+      { name: "近 7 天对比首日", days: 7, from: shiftDate(today, -6), to: today, cmpFrom: shiftDate(today, -7), cmpTo: shiftDate(today, -7) },
+      { name: "今日对比 4 天前", days: 1, from: "", to: "", cmpFrom: shiftDate(today, -4), cmpTo: shiftDate(today, -4) },
+    ],
     createdAt: now - 8 * 86400000,
     updatedAt: now,
   };

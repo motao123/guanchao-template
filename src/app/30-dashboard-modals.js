@@ -262,7 +262,7 @@
         <p class="detail-sub">自定义事件 · ${esc(periodText(data))}${d.total ? "" : " · 当前周期内未发生"}</p>
         <div class="md-stats">
           <div><small>区间次数</small><b>${fmt(total)}</b></div>
-          <div><small>上期次数</small><b>${fmt(prev)}</b></div>
+          <div><small>${cmpWordOf(data)}次数</small><b>${fmt(prev)}</b></div>
           <div><small>日均次数</small><b>${avg}</b></div>
           <div><small>占访问次数</small><b>${rate}</b></div>
         </div>

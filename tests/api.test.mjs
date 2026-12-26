@@ -16,7 +16,7 @@ const { onRequestGet: statsGet, onRequestOptions: statsOptions } = await import(
 const { onRequestGet: badgeGet } = await import("../cloud-functions/api/badge.js");
 const { onRequestGet: sessionsGet } = await import("../cloud-functions/api/sessions.js");
 const { dateKeyInTz, shiftDate } = await import("../cloud-functions/api/_core.js");
-const { dropLiveCache } = await import("../cloud-functions/api/_agg.js");
+const { aggregate, dropLiveCache } = await import("../cloud-functions/api/_agg.js");
 const { makeCaptcha, baseSecret, readAuth, dropAuthCache, visitorHashWithSalt, totpCode, withLoginLog, LOGIN_LOG_MAX } = await import("../cloud-functions/api/_auth.js");
 
 async function freshCaptcha() {
@@ -1748,4 +1748,106 @@ test("页面流转、事件拆解、目标经过页面与 FCP 接口联动（v34
   assert.equal(rng.returnGaps.length, 5);
 
   await callAdmin({ action: "sites.delete", id: "v34-api", token });
+});
+
+
+test("自定义对比区间与保存视图接口联动（v36）", async () => {
+  dropLiveCache();
+  const tz = "Asia/Shanghai";
+  const today = dateKeyInTz(Date.now(), tz);
+  // 1) 创建站点时带 views：过滤非法项并按名称去重
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "v36-api",
+    name: "v36 对比与视图",
+    domains: "v36.test",
+    tz,
+    views: [
+      { name: "发布周", from: "2026-12-01", to: "2026-12-07", cmpFrom: "2026-11-01", cmpTo: "2026-11-07" },
+      { name: "近 7 天", days: 7 },
+      { name: "近 7 天", days: 30 },
+      { name: "  ", days: 7 },
+      { name: "坏区间", from: "2026-12-10", to: "2026-12-01", days: 30, cmpFrom: "2026-12-05", cmpTo: "2026-12-01" },
+    ],
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.views, [
+    { name: "发布周", days: 7, from: "2026-12-01", to: "2026-12-07", cmpFrom: "2026-11-01", cmpTo: "2026-11-07" },
+    { name: "近 7 天", days: 7, from: "", to: "", cmpFrom: "", cmpTo: "" },
+    { name: "坏区间", days: 30, from: "", to: "", cmpFrom: "", cmpTo: "" },
+  ]);
+
+  // 2) 准备几天的日聚合：d1 / d2 / d3 / d4
+  const d1 = shiftDate(today, -10);
+  const d2 = shiftDate(today, -9);
+  const d3 = shiftDate(today, -3);
+  const d4 = shiftDate(today, -2);
+  const mk = async (date, n, visitor) => {
+    const t = Date.parse(date + "T02:00:00Z");
+    const evs = Array.from({ length: n }, (_, i) => ({ t: t + i * 1000, k: "p", p: "/", r: "", d: "desktop", b: "chrome", o: "windows", c: "CN", h: 10, v: visitor }));
+    const agg = aggregate(evs, { siteId: "v36-api", date, scope: "day" });
+    agg.final = true;
+    await db.setJSON(`agg/v36-api/${date}.json`, agg);
+  };
+  await mk(d1, 3, "va");
+  await mk(d2, 2, "vb");
+  await mk(d3, 4, "vc");
+  await mk(d4, 1, "vd");
+
+  // 3) 自定义对比区间：d3~d4 对比 d1~d2
+  let res = await statsGet({
+    request: makeRequest(`https://chao.test/api/stats?site=v36-api&days=7&fresh=1&from=${d3}&to=${d4}&cmpFrom=${d1}&cmpTo=${d2}`, { method: "GET", token }),
+    env,
+  });
+  let data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  assert.equal(data.cmp, true);
+  assert.equal(data.cmpFrom, d1);
+  assert.equal(data.cmpTo, d2);
+  assert.equal(data.prevFrom, d1);
+  assert.equal(data.prevTo, d2);
+  assert.equal(data.prevDays, 2);
+  assert.equal(data.range.pv, 5);
+  assert.equal(data.prev.pv, 5);
+  assert.deepEqual(data.prevSeries.map((x) => [x.d, x.pv]), [[d1, 3], [d2, 2]]);
+  // 视图随统计接口一起返回，公开/分享看板可见
+  assert.equal(data.site.views.length, 3);
+
+  // 4) 不传对比区间：默认对比紧邻前一段（today-5 ~ today-4，无数据）
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=v36-api&days=7&fresh=1&from=${d3}&to=${d4}`, { method: "GET", token }), env });
+  data = await res.json();
+  assert.equal(data.cmp, false);
+  assert.equal(data.cmpFrom, "");
+  assert.equal(data.prevFrom, shiftDate(d3, -2));
+  assert.equal(data.prevTo, shiftDate(d3, -1));
+  assert.equal(data.prev.pv, 0);
+
+  // 5) 对比区间结束日晚于今天：服务端忽略并退回默认
+  res = await statsGet({ request: makeRequest(`https://chao.test/api/stats?site=v36-api&days=7&fresh=1&from=${d3}&to=${d4}&cmpFrom=${d4}&cmpTo=${shiftDate(today, 1)}`, { method: "GET", token }), env });
+  data = await res.json();
+  assert.equal(data.cmp, false);
+  assert.equal(data.prevFrom, shiftDate(d3, -2));
+
+  // 6) sites.update：更新视图；只改名字不会清掉视图
+  r = await callAdmin({ action: "sites.update", id: "v36-api", views: [{ name: "只看对比", from: d3, to: d4, cmpFrom: d1, cmpTo: d2 }] }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.views, [{ name: "只看对比", days: 2, from: d3, to: d4, cmpFrom: d1, cmpTo: d2 }]);
+  r = await callAdmin({ action: "sites.update", id: "v36-api", name: "v36 改名" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.site.name, "v36 改名");
+  assert.equal(r.data.site.views.length, 1);
+  assert.equal(r.data.site.views[0].name, "只看对比");
+
+  // 7) 备份导出 / 导入保留视图
+  r = await callAdmin({ action: "backup.export" }, { token });
+  const exported = r.data.data.sites.find((x) => x.id === "v36-api");
+  assert.ok(exported && exported.views.length === 1, JSON.stringify(r.data.data.sites.map((x) => x.id)));
+  r = await callAdmin({ action: "backup.import", data: { version: 1, sites: [{ ...exported, id: "v36-imp", name: "导入视图", domains: "v36imp.test" }], shares: [] } }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  r = await callAdmin({ action: "sites.list" }, { token });
+  const imp = r.data.sites.find((x) => x.id === "v36-imp");
+  assert.ok(imp && imp.views.length === 1 && imp.views[0].name === "只看对比", JSON.stringify(imp && imp.views));
+
+  await callAdmin({ action: "sites.delete", id: "v36-api", token });
+  await callAdmin({ action: "sites.delete", id: "v36-imp", token });
 });

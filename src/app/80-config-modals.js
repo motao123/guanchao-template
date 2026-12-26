@@ -1,9 +1,30 @@
   /* ================= 自定义日期范围 ================= */
 
+  /** 保存视图时，若区间正好等于某个快捷周期则存成相对周期（days），避免日期过期 */
+  function viewPresetDays(from, to, today) {
+    if (to !== today) return 0;
+    if (from === today) return 1;
+    if (from === shiftDayStr(today, -6)) return 7;
+    if (from === shiftDayStr(today, -29)) return 30;
+    if (from === shiftDayStr(today, -89)) return 90;
+    return 0;
+  }
+  function viewSummaryText(v) {
+    const base = v.from && v.to ? `${v.from.slice(5)} ~ ${v.to.slice(5)}` : v.days === 1 ? "今日" : `近 ${v.days || 7} 天`;
+    return base + (v.cmpFrom && v.cmpTo ? ` · 对比 ${v.cmpFrom.slice(5)} ~ ${v.cmpTo.slice(5)}` : "");
+  }
+
   function openRangeModal(site, data) {
     const today = (data && data.today) || new Date().toISOString().slice(0, 10);
     const curFrom = state.siteFrom || (data && data.from) || shiftDayStr(today, -6);
     const curTo = state.siteTo || (data && data.to) || today;
+    const curCmpFrom = state.siteCmpFrom || "";
+    const curCmpTo = state.siteCmpTo || "";
+    const canManage = !!(state.token && !state.siteReadOnly);
+    const views = Array.isArray(site.views) ? site.views.slice() : [];
+    const viewsListHtml = () => views.length
+      ? views.map((v) => `<span class="view-tag"><b>${esc(v.name)}</b><em>${esc(viewSummaryText(v))}</em><button type="button" class="view-tag-x" data-view-del="${esc(v.name)}" title="删除视图" aria-label="删除视图 ${esc(v.name)}">${icon("close")}</button></span>`).join("")
+      : `<span class="view-empty">还没有保存的视图，设置好区间后可以在下面存下来。</span>`;
     openModal("自定义日期范围", `<form class="modal-form range-form" id="rangeForm" novalidate autocomplete="off">
         <div class="range-presets" role="group" aria-label="快捷区间">
           ${[[7, "近 7 天"], [14, "近 14 天"], [30, "近 30 天"], [60, "近 60 天"]].map(([n, t]) => `<button type="button" class="btn btn-soft btn-sm" data-preset="${n}">${t}</button>`).join("")}
@@ -14,7 +35,23 @@
           <label class="field"><span class="field-label">开始日期</span><input id="rangeFrom" type="date" max="${esc(today)}" value="${esc(curFrom)}"></label>
           <label class="field"><span class="field-label">结束日期</span><input id="rangeTo" type="date" max="${esc(today)}" value="${esc(curTo)}"></label>
         </div>
-        <p class="field-hint">可选最近 90 天以内的任意连续区间（含首尾两天）；看板会自动对比紧邻的前一段等长区间。</p>
+        <div class="range-cmp">
+          <div class="range-cmp-head"><span class="field-label">对比区间（可选）</span><button type="button" class="link-btn" id="rangeCmpClear">恢复默认对比</button></div>
+          <div class="range-inputs">
+            <label class="field"><span class="field-label">对比开始</span><input id="rangeCmpFrom" type="date" max="${esc(today)}" value="${esc(curCmpFrom)}"></label>
+            <label class="field"><span class="field-label">对比结束</span><input id="rangeCmpTo" type="date" max="${esc(today)}" value="${esc(curCmpTo)}"></label>
+          </div>
+          <p class="field-hint">留空时自动对比紧邻的前一段等长区间；填写后改为对比这段任意日期（同样最长 90 天，趋势图按结束日对齐）。</p>
+        </div>
+        ${canManage ? `<div class="range-views" id="rangeViews">
+          <span class="field-label">保存的视图</span>
+          <div class="range-view-list" id="viewList">${viewsListHtml()}</div>
+          <div class="range-view-save">
+            <input id="viewName" type="text" maxlength="16" placeholder="给这组区间起个名字（最多 16 字）" aria-label="视图名称" autocomplete="off">
+            <button type="button" class="btn btn-soft btn-sm" id="viewSave">${icon("book")}<span>保存为视图</span></button>
+          </div>
+          <p class="field-hint">视图最多 8 个，保存在站点里；看板标题下方会显示视图标签，点一下即可切换到对应的区间与对比区间。</p>
+        </div>` : ""}
         <p class="form-error" id="rangeError" hidden></p>
         <div class="modal-actions">
           <button type="button" class="btn btn-soft" data-close="1">取消</button>
@@ -22,6 +59,12 @@
         </div>
       </form>`);
 
+    const fail = (msg) => {
+      const err = $("#rangeError");
+      if (err) { err.textContent = msg; err.hidden = false; }
+      return null;
+    };
+    const spanOf = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1;
     const setRange = (from, to) => {
       const f = $("#rangeFrom");
       const t = $("#rangeTo");
@@ -29,6 +72,28 @@
       if (t) t.value = to;
       const err = $("#rangeError");
       if (err) err.hidden = true;
+    };
+    // 读取并校验当前区间与对比区间；不合法时把原因显示在 #rangeError 并返回 null
+    const readRange = () => {
+      const from = $("#rangeFrom").value;
+      const to = $("#rangeTo").value;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return fail("请选择开始和结束日期。");
+      if (from > to) return fail("开始日期不能晚于结束日期。");
+      if (to > today) return fail("结束日期不能晚于今天。");
+      if (spanOf(from, to) > 90) return fail("区间最长 90 天，请缩短后再试。");
+      const cf = (($("#rangeCmpFrom") || {}).value || "").trim();
+      const ct = (($("#rangeCmpTo") || {}).value || "").trim();
+      let cmpFrom = "";
+      let cmpTo = "";
+      if (cf || ct) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(cf) || !/^\d{4}-\d{2}-\d{2}$/.test(ct)) return fail("对比区间需要同时填写开始和结束日期。");
+        if (cf > ct) return fail("对比区间的开始日期不能晚于结束日期。");
+        if (ct > today) return fail("对比区间的结束日期不能晚于今天。");
+        if (spanOf(cf, ct) > 90) return fail("对比区间最长 90 天，请缩短后再试。");
+        cmpFrom = cf;
+        cmpTo = ct;
+      }
+      return { from, to, cmpFrom, cmpTo };
     };
     $$("#modalBody [data-preset]").forEach((b) => {
       b.addEventListener("click", () => {
@@ -45,23 +110,86 @@
         }
       });
     });
+    const cmpClearBtn = $("#rangeCmpClear");
+    if (cmpClearBtn) {
+      cmpClearBtn.addEventListener("click", () => {
+        const a = $("#rangeCmpFrom");
+        const b = $("#rangeCmpTo");
+        if (a) a.value = "";
+        if (b) b.value = "";
+        const err = $("#rangeError");
+        if (err) err.hidden = true;
+      });
+    }
     const form = $("#rangeForm");
     form.addEventListener("submit", (ev) => {
       ev.preventDefault();
-      const from = $("#rangeFrom").value;
-      const to = $("#rangeTo").value;
-      const err = $("#rangeError");
-      const fail = (msg) => { err.textContent = msg; err.hidden = false; };
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return fail("请选择开始和结束日期。");
-      if (from > to) return fail("开始日期不能晚于结束日期。");
-      if (to > today) return fail("结束日期不能晚于今天。");
-      const span = Math.round((Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000) + 1;
-      if (span > 90) return fail("区间最长 90 天，请缩短后再试。");
+      const cur = readRange();
+      if (!cur) return;
       closeModal();
       const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
       const embed = state.embed ? "&embed=1" : "";
-      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${from}&to=${to}${share}${embed}`;
+      const cmpQ = cur.cmpFrom ? `&cmpFrom=${cur.cmpFrom}&cmpTo=${cur.cmpTo}` : "";
+      location.hash = `#/site/${encodeURIComponent(site.id)}?from=${cur.from}&to=${cur.to}${cmpQ}${share}${embed}`;
     });
+
+    // 保存的视图：保存 / 删除（仅登录且非只读时显示）
+    if (canManage) {
+      const rerenderViews = () => {
+        const listEl = $("#viewList");
+        if (listEl) listEl.innerHTML = viewsListHtml();
+      };
+      const persistViews = async (list, okMsg) => {
+        const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, views: list } });
+        const next = Array.isArray(res.site && res.site.views) ? res.site.views : list;
+        views.length = 0;
+        for (const v of next) views.push(v);
+        site.views = next;
+        if (data && data.site) data.site.views = next;
+        rerenderViews();
+        if (okMsg) toast(okMsg);
+        refreshSite(site.id, state.siteReadOnly);
+      };
+      const listEl = $("#viewList");
+      if (listEl) {
+        listEl.addEventListener("click", async (ev) => {
+          const del = ev.target.closest("[data-view-del]");
+          if (!del) return;
+          const name = del.getAttribute("data-view-del");
+          try {
+            await persistViews(views.filter((v) => v.name !== name), `视图「${name}」已删除`);
+          } catch (err) {
+            fail(err.message || "删除视图失败，请稍后再试");
+          }
+        });
+      }
+      const saveBtn = $("#viewSave");
+      if (saveBtn) {
+        saveBtn.addEventListener("click", async () => {
+          const cur = readRange();
+          if (!cur) return;
+          const nameEl = $("#viewName");
+          const name = String((nameEl && nameEl.value) || "").replace(/\s+/g, " ").trim().slice(0, 16);
+          if (!name) return fail("请先给视图起个名字。");
+          const preset = viewPresetDays(cur.from, cur.to, today);
+          const view = { name, days: preset || spanOf(cur.from, cur.to), from: preset ? "" : cur.from, to: preset ? "" : cur.to, cmpFrom: cur.cmpFrom, cmpTo: cur.cmpTo };
+          const next = views.slice();
+          const idx = next.findIndex((v) => v.name === name);
+          if (idx >= 0) next[idx] = view;
+          else next.push(view);
+          if (next.length > 8) return fail("视图最多保存 8 个，请先删除一个。");
+          saveBtn.disabled = true;
+          try {
+            await persistViews(next, idx >= 0 ? `视图「${name}」已更新` : `视图「${name}」已保存`);
+            if (nameEl) nameEl.value = "";
+          } catch (err) {
+            fail(err.message || "保存视图失败，请稍后再试");
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+      }
+    }
   }
 
   /* ================= 推广链接生成 ================= */

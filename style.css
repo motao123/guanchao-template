@@ -1143,3 +1143,38 @@ html.embed-mode .view { max-width: none; padding: 14px 16px 28px; }
   .more-title small { display: none; }
   .more-body { padding: 14px 14px 16px; }
 }
+
+/* ============ 自定义对比区间与保存的视图（v36） ============ */
+.cmp-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid rgba(23, 135, 155, 0.35); background: var(--aqua-soft); color: var(--aqua); font-size: 11.5px; font-weight: 600; font-family: inherit; cursor: pointer; transition: border-color 0.15s; }
+.cmp-chip:hover { border-color: var(--aqua); }
+.cmp-chip svg { width: 12px; height: 12px; stroke-width: 2.2; }
+.cmp-chip svg:first-child { opacity: 0.8; }
+.cmp-chip svg, .view-chips-label svg, .view-tag-x svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.view-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 9px; }
+.view-chips-label { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); font-size: 12px; }
+.view-chips-label svg { width: 13px; height: 13px; opacity: 0.75; }
+.view-chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+.view-chip:hover { border-color: var(--aqua); color: var(--aqua); }
+.view-chip.active { border-color: var(--aqua); background: var(--aqua-soft); color: var(--aqua); font-weight: 650; }
+.range-cmp, .range-views { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.range-cmp-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.link-btn { height: 24px; padding: 0 4px; border: 0; background: none; color: var(--aqua); font-size: 12px; font-family: inherit; cursor: pointer; border-radius: 6px; }
+.link-btn:hover { text-decoration: underline; }
+.range-view-list { display: flex; flex-direction: column; gap: 6px; }
+.view-empty { font-size: 12px; color: var(--ink-3); }
+.view-tag { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 10px; border-radius: 9px; background: var(--surface); border: 1px solid var(--line-2); font-size: 12px; }
+.view-tag b { flex: none; max-width: 45%; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-tag em { flex: 1 1 auto; min-width: 0; color: var(--ink-3); font-style: normal; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.view-tag-x { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; border: 0; background: transparent; color: var(--ink-3); cursor: pointer; }
+.view-tag-x:hover { background: var(--bad-soft); color: var(--bad); }
+.view-tag-x svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.range-view-save { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.range-view-save input { flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 12.5px; font-family: inherit; }
+.range-view-save input:focus { border-color: var(--aqua); outline: none; }
+.range-view-save .btn { flex: none; }
+@media (max-width: 640px) {
+  .view-tag { flex-wrap: wrap; }
+  .view-tag b { flex: 1 1 auto; max-width: none; }
+  .view-tag-x { order: 2; }
+  .view-tag em { order: 3; flex-basis: 100%; white-space: normal; }
+}

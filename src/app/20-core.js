@@ -35,9 +35,15 @@
       state.siteDays = [1, 7, 30, 90].includes(d) ? d : 7;
       const from = String(route.params.get("from") || "");
       const to = String(route.params.get("to") || "");
+      const cmpFrom = String(route.params.get("cmpFrom") || "");
+      const cmpTo = String(route.params.get("cmpTo") || "");
       const dateOk = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
+      const spanOk = (a, b) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400000) + 1 <= 90;
       state.siteFrom = dateOk(from) && dateOk(to) && from <= to ? from : "";
       state.siteTo = state.siteFrom ? to : "";
+      // 自定义对比区间：成对合法、顺序正确且不超过 90 天才采用，否则当作未指定
+      state.siteCmpFrom = dateOk(cmpFrom) && dateOk(cmpTo) && cmpFrom <= cmpTo && spanOk(cmpFrom, cmpTo) ? cmpFrom : "";
+      state.siteCmpTo = state.siteCmpFrom ? cmpTo : "";
       state.shareToken = String(route.params.get("share") || "").trim();
       await openSite(route.id);
       return;
@@ -66,9 +72,10 @@
 
   /* ================= 看板：打开与刷新 ================= */
 
-  function statsUrl(id, days, fresh, share, from, to) {
+  function statsUrl(id, days, fresh, share, from, to, cmpFrom, cmpTo) {
     const range = from && to ? `&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}` : "";
-    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
+    const cmp = cmpFrom && cmpTo ? `&cmpFrom=${encodeURIComponent(cmpFrom)}&cmpTo=${encodeURIComponent(cmpTo)}` : "";
+    return `/api/stats?site=${encodeURIComponent(id)}&days=${days}${range}${cmp}${fresh ? "&fresh=1" : ""}${share ? "&share=" + encodeURIComponent(share) : ""}`;
   }
 
   async function openSite(id) {
@@ -80,13 +87,15 @@
     const share = state.shareToken || "";
     const from = state.siteFrom;
     const to = state.siteTo;
+    const cmpFrom = state.siteCmpFrom;
+    const cmpTo = state.siteCmpTo;
     let data = null;
     let readOnly = false;
 
     try {
       if (state.token) {
         try {
-          data = await api(statsUrl(id, state.siteDays, false, "", from, to), { token: state.token });
+          data = await api(statsUrl(id, state.siteDays, false, "", from, to, cmpFrom, cmpTo), { token: state.token });
         } catch (err) {
           if (err.status === 401) {
             clearToken();
@@ -99,7 +108,7 @@
         }
       }
       if (!data) {
-        data = await api(statsUrl(id, state.siteDays, false, share, from, to));
+        data = await api(statsUrl(id, state.siteDays, false, share, from, to, cmpFrom, cmpTo));
         readOnly = true;
       }
     } catch (err) {
@@ -114,6 +123,8 @@
     }
     if (seq !== state.viewSeq) return;
 
+    // 服务端不认可的对比区间（例如晚于今天）会被忽略，前端同步清空，避免定时刷新时参数一直对不上
+    if (!data.cmp && state.siteCmpFrom) { state.siteCmpFrom = ""; state.siteCmpTo = ""; }
     state.lastStats = data;
     state.siteReadOnly = readOnly;
     state.siteId = id;
@@ -137,11 +148,14 @@
       const manual = !!(opts && opts.manual);
       const from = state.siteFrom;
       const to = state.siteTo;
+      const cmpFrom = state.siteCmpFrom;
+      const cmpTo = state.siteCmpTo;
       const data = await api(
-        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to),
+        statsUrl(id, state.siteDays, manual, readOnly ? state.shareToken : "", from, to, cmpFrom, cmpTo),
         readOnly ? {} : { token: state.token }
       );
-      const sameRange = from && to ? data.from === from && data.to === to : data.days === state.siteDays;
+      const sameRange = (from && to ? data.from === from && data.to === to : data.days === state.siteDays) &&
+        (data.cmpFrom || "") === (cmpFrom || "") && (data.cmpTo || "") === (cmpTo || "");
       if (state.route.name === "site" && state.route.id === id && sameRange) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;

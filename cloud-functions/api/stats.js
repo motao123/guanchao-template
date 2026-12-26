@@ -5,7 +5,7 @@ import { maybeNotify } from "./_notify.js";
 
 /* 观潮 · 看板数据：GET /api/stats?site=<id>&days=1|7|30|90[&from=YYYY-MM-DD&to=YYYY-MM-DD][&share=<只读分享令牌>]
    公开站点（public:true）不登录也能看；其余站点需会话 token（Authorization: Bearer）或该站点的只读分享令牌（query share / 请求头 X-Share-Token）。
-   传 from / to 时按自定义区间统计（最多 90 天），此时 days 由区间跨度决定。
+   传 from / to 时按自定义区间统计（最多 90 天），此时 days 由区间跨度决定；可选 cmpFrom / cmpTo 指定任意对比区间（最多 90 天、不晚于今天），不传则对比紧邻前一段。
    站点配置 cors 时，白名单内的 Origin 可跨域读取（含 OPTIONS 预检）；同一实例内每个 IP 每分钟最多 240 次统计读取。 */
 
 function withCors(res, origin) {
@@ -94,9 +94,11 @@ export async function onRequestGet({ request, env }) {
     days = Math.max(1, Math.min(RANGE_DAYS_MAX, days));
     const from = String(url.searchParams.get("from") || "");
     const to = String(url.searchParams.get("to") || "");
+    const cmpFrom = String(url.searchParams.get("cmpFrom") || "");
+    const cmpTo = String(url.searchParams.get("cmpTo") || "");
 
     const fresh = url.searchParams.get("fresh") === "1";
-    const data = await buildStats(db, site, days, now, { fresh, from, to });
+    const data = await buildStats(db, site, days, now, { fresh, from, to, cmpFrom, cmpTo });
     // 站点配置了异常提醒 Webhook 时顺带检查一次（内部有实例节流与当天去重，不会重复推送）
     if (site.hook && site.hook.url) await maybeNotify(db, site, data, now).catch(() => 0);
     return send({

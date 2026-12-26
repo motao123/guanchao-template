@@ -23,6 +23,8 @@
     embed: false,
     siteFrom: "",
     siteTo: "",
+    siteCmpFrom: "",
+    siteCmpTo: "",
     cmpOn: localStorage.getItem("gc_cmp") === "1",
     moreOpen: localStorage.getItem("gc_more") === "1",
     trendMetric: localStorage.getItem("gc_metric") || "pvuv",
@@ -55,6 +57,10 @@
   function shiftDayStr(dateStr, delta) {
     const [y, m, d] = String(dateStr).split("-").map(Number);
     return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+  }
+  /** 对比基准的称呼：指定了自定义对比区间时叫「对比区间」，否则叫「上期」 */
+  function cmpWordOf(data) {
+    return data && data.cmp ? "对比区间" : "上期";
   }
   function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
   function timeStr(ts) {

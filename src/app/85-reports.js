@@ -37,7 +37,7 @@
     const pv = Number(r.pv) || 0;
     if (!pv) return out;
     const pct = (n, d) => (d ? Math.round((n / d) * 100) : 0);
-    const cmpWord = days === 1 && data.to === data.today ? "较昨日" : "较上期";
+    const cmpWord = data.cmp ? "较对比区间" : days === 1 && data.to === data.today ? "较昨日" : "较上期";
     const push = (tone, label, text) => out.push({ tone, label, text });
 
     // 1. 流量趋势
@@ -49,7 +49,7 @@
       const desc = tone === "up" ? `增长 ${Math.abs(chg).toFixed(1)}%` : tone === "down" ? `下降 ${Math.abs(chg).toFixed(1)}%` : "基本持平";
       push(tone, "流量", `浏览量 ${fmt(pv)} 次，${cmpWord}${desc}${avgPv}`);
     } else {
-      push("flat", "流量", `浏览量 ${fmt(pv)} 次${avgPv}；上期没有访问，暂时无法对比`);
+      push("flat", "流量", `浏览量 ${fmt(pv)} 次${avgPv}；${data.cmp ? "对比区间" : "上期"}没有访问，暂时无法对比`);
     }
 
     // 2. 来源结构
