@@ -78,7 +78,7 @@ cloud-functions/api/
 selfhost/               独立运行入口 server.mjs 与文件系统 Blob 适配器 fs-db.mjs（Docker / VPS 自托管）
 Dockerfile              Docker 镜像（Node 22 Alpine + 生产依赖 + 静态资源，非 root 运行，/data 数据卷）
 docker-compose.yml      docker compose up -d --build 一键启动与 guanchao-data 数据卷
-docs/                   详细文档：功能详解 / 接口与接入 / 存储与隐私 / 已知边界 / Docker 自托管 / 部署与维护
+docs/                   详细文档：功能详解 / 接口与接入 / 存储与隐私 / 已知边界 / Docker 自托管 / 部署与维护（images/ 为 README 预览图）
 .cnb.yml               CNB 推送后通知 EdgeOne Makers 重新部署（GitHub / Gitee 部署不需要）
 ```
 

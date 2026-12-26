@@ -76,6 +76,13 @@ server {
 
 修改环境变量后 `docker compose up -d` 重建容器即可生效；数据卷不会受影响。
 
+忘记管理员密码：删除数据卷里的 `meta/auth.json` 并重启容器，重新打开站点即可重新设置管理员，已统计的数据不受影响：
+
+```bash
+docker run --rm -v guanchao-data:/data alpine rm -f /data/meta/auth.json
+docker compose restart guanchao
+```
+
 ## 数据与备份
 
 所有数据都在 `guanchao-data` 卷（容器内 `/data`），目录与 Makers Blob 的键一一对应：

@@ -6,12 +6,19 @@
 
 [![使用 EdgeOne Makers 部署](https://cdnstatic.tencentcs.com/edgeone/pages/deploy.svg)](https://edgeone.ai/makers/new?repository-url=https%3A%2F%2Fgithub.com%2Fmotao123%2Fguanchao-template)
 
-- 线上实例：https://chao.imotao.com/
-- 演示站：https://guanchao-demo.imotao.com/（只读账号 `demo` / `guanchao-demo`）
-- 公开模板：https://github.com/motao123/guanchao-template （点上方按钮或右上角 Use this template 一键部署）
-- 演示版仓库：https://github.com/motao123/guanchao-demo
-- 正式版源码（私有）：CNB `code_free/guanchao`（部署源）· GitHub `motao123/guanchao`（镜像）
-- Docker 自托管：`docker compose up -d --build`，见 [docs/docker.md](docs/docker.md)
+[线上实例](https://chao.imotao.com/) · [在线演示](https://guanchao-demo.imotao.com/)（只读账号 `demo` / `guanchao-demo`） · [部署](#部署) · [接入网站](#接入网站) · [常见问题](#常见问题) · [本地开发](#本地开发) · [文档](#文档)
+
+| 入口 | 地址 |
+| --- | --- |
+| 线上实例 | https://chao.imotao.com/ |
+| 在线演示 | https://guanchao-demo.imotao.com/（只读账号 `demo` / `guanchao-demo`，`#/deploy` 有界面版部署教程） |
+| 部署模板（公开，可一键部署 / 下载 ZIP） | https://github.com/motao123/guanchao-template |
+| 演示版仓库（公开） | https://github.com/motao123/guanchao-demo |
+| 正式版源码（私有） | CNB `code_free/guanchao`（部署源）· GitHub `motao123/guanchao`（镜像） |
+
+![观潮看板主界面：核心指标、数据解读与转化目标](docs/images/dashboard.png)
+
+![观潮看板：访问趋势、设备分布、热门页面与来源](docs/images/analytics.png)
 
 ## 特性
 
@@ -26,7 +33,16 @@
 - **多站点**：一个控制台管理多个站点；总览含跨站点趋势、站点排行与站点对比；每站可配允许域名、忽略路径、页面别名与分组、数据保留期等。
 - **隐私与安全**：访客侧无 Cookie、不写 localStorage、不保存原始 IP，访客标识为按月轮换的 HMAC 截断哈希；单管理员 + scrypt 密码 + 图形验证码 + 两步验证（TOTP 与 8 个一次性恢复码）；无需配置任何环境变量。
 
-## 快速部署
+## 部署
+
+两种方式任选其一，功能、接口与统计口径完全一致；模板仓库与正式版同步，不含示例数据。
+
+| 方式 | 适合 | 数据存储 | 详细说明 |
+| --- | --- | --- | --- |
+| **EdgeOne Makers**（推荐） | 不想自己管服务器、HTTPS 与 CDN | EdgeOne Pages Blob | 下方步骤 · [docs/deploy.md](docs/deploy.md) |
+| **Docker 自托管** | 有 VPS / NAS，数据想完整留在自己机器上 | 本地数据卷 `/data` | [docs/docker.md](docs/docker.md) |
+
+### 方式一：EdgeOne Makers 一键部署
 
 不用命令行，在控制台按下面步骤点完即可。需要腾讯云账号（开通 EdgeOne Makers）、CNB / GitHub / Gitee 任一账号和一个域名（建议；平台临时预览链接只有 3 小时有效，加速区域含中国大陆时域名需完成 ICP 备案）。
 
@@ -38,15 +54,15 @@
 
 更完整的步骤（含忘记密码、演示站界面版教程等）见 [docs/deploy.md](docs/deploy.md)。
 
-## Docker 自托管
+### 方式二：Docker 自托管
 
-不想用 EdgeOne Makers 时，可以用 Docker 跑在自己的服务器或 NAS 上：同一个 Node 进程提供看板静态文件、`t.js` 与全部 `/api/*` 接口，功能与云函数版一致，数据落在本地数据卷。
+需要 Docker 20.10+ 与 Docker Compose v2，不需要配置任何环境变量：
 
 ```bash
 docker compose up -d --build      # 构建并启动，默认 http://服务器IP:8080
 ```
 
-首次打开按页面提示设置管理员账号即可；HTTPS 反向代理、数据备份恢复、环境变量、升级与限制见 [docs/docker.md](docs/docker.md)。
+首次打开按页面提示设置管理员账号即可；反向代理 HTTPS（Caddy / Nginx 示例）、数据备份恢复、环境变量、升级与限制见 [docs/docker.md](docs/docker.md)。
 
 ## 接入网站
 
@@ -60,6 +76,37 @@ docker compose up -d --build      # 构建并启动，默认 http://服务器IP:
 - 其他可选属性：`data-host` 覆盖上报域名、`data-dnt="off"` 不遵守 Do Not Track、`data-release` / `data-environment` 标注脚本错误的版本与环境。
 
 完整参数与事件口径见 [docs/api.md](docs/api.md)。
+
+## 常见问题
+
+**统计数字和服务器访问日志为什么对不上？**
+广告拦截插件、Do Not Track、机器人过滤、访客在脚本加载前就离开等都会影响计数，两者口径本身也不同；完整的统计口径与已知边界见 [docs/limits.md](docs/limits.md)。
+
+**数据存在哪里？怎么备份和迁移？**
+EdgeOne Makers 版存在你自己的 Pages Blob（`meta/` 配置、`ev/` 当天明细、`agg/` 日聚合）；Docker 版存在 `guanchao-data` 数据卷（容器内 `/data`），备份与恢复命令见 [docs/docker.md](docs/docker.md#数据与备份)。站点配置可在「站点」页导出 / 导入备份，两种部署方式通用。
+
+**怎么升级？**
+EdgeOne Makers：模板仓库 push 到 `main` 后自动重新部署；Docker：`git pull && docker compose up -d --build`，数据卷不受影响。
+
+**忘记管理员密码怎么办？**
+EdgeOne Makers：在 Blob 存储里删除 `meta/auth.json` 后重新打开站点；Docker：删除数据目录里的 `meta/auth.json` 并重启容器（`docker compose restart guanchao`）。重新打开站点即可重新设置管理员，已统计的数据不受影响。
+
+**单页应用（React / Vue / Next.js 等）能统计吗？**
+可以。`t.js` 不依赖任何框架，自动监听 `history.pushState / replaceState / popstate`，路由变化会补发浏览量；混合渲染站点同样适用。
+
+**和 Plausible / Umami / Matomo 有什么区别？**
+观潮定位更轻：不依赖数据库与第三方服务——EdgeOne Makers 版直接用 Pages Blob，Docker 版单容器加本地数据卷，适合个人与小型站点；如果需要团队协作、超大数据量、会话回放或丰富生态集成，Plausible、Umami、Matomo 更合适。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [功能详解](docs/features.md) | 全部功能与交互说明 |
+| [接口与接入](docs/api.md) | 接入脚本属性、全部 API 参数与返回字段 |
+| [存储与隐私](docs/storage.md) | Blob 存储模型、统计口径、读取成本、隐私口径 |
+| [已知边界](docs/limits.md) | 抽样、近似值、旧数据兼容等边界 |
+| [Docker 自托管](docs/docker.md) | 镜像构建与启动、反向代理 HTTPS、备份恢复、环境变量、与 Makers 版的差别 |
+| [部署与维护](docs/deploy.md) | 三仓库说明、从零部署、维护者命令、完整目录结构 |
 
 ## 本地开发
 
@@ -88,22 +135,11 @@ selfhost/              独立运行服务器 server.mjs 与文件系统 Blob 适
 Dockerfile             Docker 镜像；docker-compose.yml 一键启动与数据卷；.dockerignore 构建排除
 scripts/               preview.mjs 本地预览 · build-app.mjs 前端合并 · bench.mjs 读取成本基准
 tests/                 自动化测试（node:test + 内存 Blob / 临时目录）与 e2e/smoke.py 浏览器冒烟
-docs/                  详细文档（见下）
+docs/                  详细文档与 README 预览图（docs/images）
 brand/                 图标与分享封面
 ```
 
 更完整的目录说明见 [docs/deploy.md](docs/deploy.md#完整目录结构)。
-
-## 文档
-
-| 文档 | 内容 |
-| --- | --- |
-| [功能详解](docs/features.md) | 全部功能与交互说明 |
-| [接口与接入](docs/api.md) | 接入脚本属性、全部 API 参数与返回字段 |
-| [存储与隐私](docs/storage.md) | Blob 存储模型、统计口径、读取成本、隐私口径 |
-| [已知边界](docs/limits.md) | 抽样、近似值、旧数据兼容等边界 |
-| [Docker 自托管](docs/docker.md) | 镜像构建与启动、反向代理 HTTPS、备份恢复、环境变量、与 Makers 版的差别 |
-| [部署与维护](docs/deploy.md) | 三仓库说明、从零部署、维护者命令、完整目录结构 |
 
 ## 正式版、模板与演示版
 
