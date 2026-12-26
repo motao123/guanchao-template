@@ -345,7 +345,7 @@
     return n ? out : null;
   }
 
-  // 声明式事件：给任意元素加 data-gc-event="事件名"，可带 data-gc-prop-键="值"（最多 5 个）、data-gc-revenue（金额）与 data-gc-currency（币种，默认 CNY）；点击时自动上报
+  // 声明式事件：给任意元素加 data-gc-event="事件名"，可带 data-gc-prop-键="值"（最多 5 个）；点击时自动上报
   d.addEventListener("click", function (ev) {
     try {
       if (ev && typeof ev.button === "number" && ev.button !== 0) return;
@@ -363,30 +363,14 @@
           if (pk && pv) { if (!props) props = {}; props[pk] = pv; pn++; }
         }
       }
-      var extra = null;
-      var rv = Number(el.getAttribute("data-gc-revenue"));
-      if (isFinite(rv) && rv > 0) {
-        var cur = String(el.getAttribute("data-gc-currency") || "CNY").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
-        extra = { rv: rv, rc: cur || "CNY" };
-      }
-      send("e", name, false, cleanProps(props), extra);
+      send("e", name, false, cleanProps(props));
     } catch (err) {}
   }, true);
 
   w.guanchao = {
-    track: function (name, props, opts) {
+    track: function (name, props) {
       name = String(name == null ? "" : name).trim().slice(0, 40);
-      if (!name) return;
-      var extra = null;
-      if (typeof opts === "number") opts = { revenue: opts };
-      if (opts && typeof opts === "object") {
-        var rv = Number(opts.revenue);
-        if (isFinite(rv) && rv > 0) {
-          var cur = String(opts.currency || "CNY").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 3);
-          extra = { rv: rv, rc: cur || "CNY" };
-        }
-      }
-      send("e", name, false, cleanProps(props), extra);
+      if (name) send("e", name, false, cleanProps(props));
     }
   };
 })();

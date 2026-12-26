@@ -66,8 +66,6 @@ const MAP_LIMITS = {
   errorPages: 40,
   rageEls: 40,
   ragePages: 40,
-  rev: 8,
-  revCnt: 8,
 };
 const MAP_NAMES = Object.keys(MAP_LIMITS);
 
@@ -144,12 +142,6 @@ export function emptyAgg(siteId, date, scope, hour) {
     segDev: {},
     segCh: {},
     segX: {},
-    // 转化价值（带金额的事件）：币种→分；事件 / 页面 / 来源 × 币种 → [笔数, 分]
-    rev: {},
-    revCnt: {},
-    revEv: {},
-    revPage: {},
-    revRef: {},
   };
   if (scope === "hour") agg.hour = hour;
   return agg;
@@ -259,9 +251,6 @@ function trimAgg(agg) {
   agg.segDev = trimPairMap(agg.segDev, 12, 4);
   agg.segCh = trimPairMap(agg.segCh, 12, 4);
   agg.segX = trimPairMap(agg.segX, 36, 4);
-  agg.revEv = trimPairMap(agg.revEv, 40, 2);
-  agg.revPage = trimPairMap(agg.revPage, 40, 2);
-  agg.revRef = trimPairMap(agg.revRef, 60, 2);
   return agg;
 }
 
@@ -415,30 +404,11 @@ export function aggregate(events, { siteId, date, scope = "day", hour = null }) 
           }
         }
         const s = open.get(ev.v || "anonymous");
-        const active = s && ev.t - s.last <= SESSION_GAP_MS;
-        if (active) {
+        if (s && ev.t - s.last <= SESSION_GAP_MS) {
           addStep(s, "e:" + ev.e);
           // 分群 × 事件：事件跟随所在会话的渠道与设备
           inc(agg.evCh, (s.ch || channelOf(s.ref, s.campaign)) + "\t" + ev.e);
           inc(agg.evDev, (s.d || "other") + "\t" + ev.e);
-        }
-        // 转化价值：带金额的事件（金额为整数分，币种默认 CNY）
-        const cents = Math.round(Number(ev.rv) || 0);
-        if (cents > 0) {
-          const cur = /^[A-Z]{3}$/.test(String(ev.rc || "")) ? ev.rc : "CNY";
-          inc(agg.rev, cur, cents);
-          inc(agg.revCnt, cur);
-          const addRev = (map, key) => {
-            const k = key + "\t" + cur;
-            let row = map[k];
-            if (!row) row = map[k] = [0, 0];
-            row[0] += 1;
-            row[1] += cents;
-          };
-          addRev(agg.revEv, String(ev.e).slice(0, 40));
-          addRev(agg.revPage, String(ev.p || "/").slice(0, 160));
-          const srcRef = active ? (s.ref || "direct") : (ev.r || "direct");
-          addRev(agg.revRef, String(srcRef).slice(0, 80));
         }
       }
       continue;
@@ -599,9 +569,6 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
     addArrMap(out.segDev, a.segDev, 4);
     addArrMap(out.segCh, a.segCh, 4);
     addArrMap(out.segX, a.segX, 4);
-    addArrMap(out.revEv, a.revEv, 2);
-    addArrMap(out.revPage, a.revPage, 2);
-    addArrMap(out.revRef, a.revRef, 2);
     for (const name of MAP_NAMES) {
       const src = a[name];
       if (!src || typeof src !== "object") continue;
@@ -1481,26 +1448,6 @@ function rangeShape(agg) {
     .filter((r) => r[2] > 0 || r[3] > 0)
     .sort((a, b) => b[3] - a[3] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])) || String(a[1]).localeCompare(String(b[1])))
     .slice(0, 12);
-  // 转化价值（带金额的事件）：按币种汇总、客单价，以及贡献最高的事件 / 页面 / 来源
-  const revCur = Object.entries(agg.rev || {})
-    .filter(([, c]) => Number(c) > 0)
-    .sort((a, b) => Number(b[1]) - Number(a[1]) || String(a[0]).localeCompare(String(b[0])));
-  const revPairs = (map, limit) => Object.entries(map || {})
-    .map(([k, v]) => {
-      const i = k.lastIndexOf("\t");
-      return [i >= 0 ? k.slice(0, i) : k, i >= 0 ? k.slice(i + 1) : "CNY", Math.round(v[0] || 0), Math.round(v[1] || 0)];
-    })
-    .filter((x) => x[3] > 0)
-    .sort((a, b) => b[3] - a[3] || b[2] - a[2] || String(a[0]).localeCompare(String(b[0])))
-    .slice(0, limit);
-  const revenue = revCur.length ? {
-    total: revCur.map(([cur, cents]) => [cur, Math.round(cents)]),
-    count: Object.values(agg.revCnt || {}).reduce((a, b) => a + (Number(b) || 0), 0),
-    aov: revCur.map(([cur, cents]) => [cur, agg.revCnt && agg.revCnt[cur] ? Math.round(cents / agg.revCnt[cur]) : 0]),
-    events: revPairs(agg.revEv, 8),
-    pages: revPairs(agg.revPage, 8),
-    sources: revPairs(agg.revRef, 8),
-  } : null;
   return {
     pv: agg.pv,
     uv: uvOf(agg),
@@ -1537,7 +1484,6 @@ function rangeShape(agg) {
       },
     },
     search: searchN ? { n: searchN, terms: searchTerms } : null,
-    revenue,
     errors: pairs(agg.errors, 20),
     errorPages: pairs(agg.errorPages, 12),
     frust: rageTotal ? { rage: rageTotal, els: rageEls, pages: pairs(agg.ragePages, 6) } : null,
@@ -1710,14 +1656,6 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       if (info.type === "prop") return (agg.props && agg.props[(info.name + " · " + info.key + "=" + info.value).slice(0, 80)]) || 0;
       return (agg.events && agg.events[name]) || 0;
     };
-    const revOfEvent = (name) => {
-      const out = [];
-      for (const [k, v] of Object.entries(range.revEv || {})) {
-        const i = k.lastIndexOf("\t");
-        if (i > 0 && k.slice(0, i) === name) out.push([k.slice(i + 1), Math.round(v[1] || 0)]);
-      }
-      return out.sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
-    };
     rangeOut.goals = goals.map((name) => {
       const info = goalInfo(name);
       const conversions = countGoal(range, name);
@@ -1732,8 +1670,6 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
         series: rangeAggs.map((a) => countGoal(a, name)),
         sources: src.refs,
         sourceTotal: src.total,
-        // 事件型目标对应的转化价值（按币种合计分）
-        revenue: info && info.type === "event" ? revOfEvent(info.name) : [],
       };
     });
     rangeOut.goal = rangeOut.goals[0];
@@ -1897,8 +1833,6 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
     .filter((n) => n && typeof n.d === "string" && n.d >= startDate && n.d <= endDate)
     .slice(0, 20);
 
-  const prevRevMap = {};
-  for (const [cur, c] of Object.entries(prevAgg.rev || {})) if (Number(c) > 0) prevRevMap[cur] = Math.round(c);
   const value = {
     today,
     days,
@@ -1913,7 +1847,6 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
       sessions: prevAgg.sessions,
       bounces: prevAgg.bounces,
       dur: Math.round(prevAgg.dur),
-      revenue: prevRevMap,
     },
     realtime: live.realtime,
     recent: live.recent || [],
