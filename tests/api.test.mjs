@@ -1388,3 +1388,147 @@ test("页面分组配置、分群接口与配置备份恢复", async () => {
   assert.equal(r.status, 200);
   await callAdmin({ action: "sites.delete", id: "v24-api" }, { token });
 });
+
+test("只读 API 密钥、弹性漏斗与带属性条件的目标接口联动（v27）", async () => {
+  dropLiveCache();
+  let r = await callAdmin({
+    action: "sites.create",
+    id: "v27-api",
+    name: "v27 接口",
+    domains: "v27.test",
+    funnel: "/\n/thanks\n注册",
+    funnelFlex: true,
+    goals: "注册 渠道=app\n注册\n/thanks",
+  }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual(r.data.site.goals, ["注册 渠道=app", "注册", "/thanks"]);
+  assert.equal(r.data.site.funnelFlex, true);
+  assert.equal(r.data.site.apiKeyOn, false);
+  assert.equal("apiKey" in r.data.site, false);
+
+  // 两个会话：v1 顺序完成；v2 的「注册」在 /thanks 之前（严格漏斗不完成，弹性漏斗完成）
+  await collect({ s: "v27-api", k: "p", p: "/", r: "https://www.baidu.com/s?wd=x", z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v27-api", k: "p", p: "/thanks", z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v27-api", k: "e", e: "注册", p: "/thanks", a: { 渠道: "app" }, z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.1" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v27-api", k: "p", p: "/", r: "https://www.zhihu.com/question/1", z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.2" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v27-api", k: "e", e: "注册", p: "/", a: { 渠道: "web" }, z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.2" });
+  await new Promise((res) => setTimeout(res, 6));
+  await collect({ s: "v27-api", k: "p", p: "/thanks", z: "Asia/Shanghai" }, { origin: "https://v27.test", ip: "9.9.1.2" });
+
+  let res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v27-api&days=1&fresh=1", { method: "GET", token }), env });
+  let data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  assert.equal(data.range.pv, 4);
+  assert.equal(data.range.funnel.flex, true);
+  assert.equal(data.range.funnel.entered, 2);
+  assert.equal(data.range.funnel.completed, 2);
+  assert.deepEqual(data.range.funnel.steps.map((x) => x.count), [2, 1, 2]);
+  assert.equal(data.range.goals[0].type, "prop");
+  assert.equal(data.range.goals[0].conversions, 1);
+  assert.deepEqual(data.range.goals[0].sources, []);
+  assert.equal(data.range.goals[1].type, "event");
+  assert.equal(data.range.goals[1].conversions, 2);
+  assert.equal(data.range.goals[1].sources.length, 2);
+  assert.equal(data.range.goals[2].type, "page");
+
+  // 只读 API 密钥：生成 → 无登录读取统计与会话 → 错误密钥 401 → 撤销后失效
+  r = await callAdmin({ action: "apikey.reset", site: "v27-api" }, { token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.match(r.data.apiKey, /^gck_[a-f0-9]{32}$/);
+  const apiKey = r.data.apiKey;
+  const keyUrl = "https://chao.test/api/stats?site=v27-api&days=1&fresh=1&key=" + apiKey;
+  res = await statsGet({ request: makeRequest(keyUrl, { method: "GET" }), env });
+  data = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(data));
+  assert.equal(data.range.pv, 4);
+  assert.equal("apiKey" in data.site, false);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v27-api&days=1&fresh=1&key=gck_" + "0".repeat(32), { method: "GET" }), env });
+  assert.equal(res.status, 401);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v27-api&days=1&fresh=1", { method: "GET", headers: { "x-api-key": apiKey } }), env });
+  assert.equal(res.status, 200);
+  const sess = await sessionsGet({ request: makeRequest("https://chao.test/api/sessions?site=v27-api&fresh=1", { method: "GET", headers: { "x-api-key": apiKey } }), env });
+  const sdata = await sess.json();
+  assert.equal(sess.status, 200, JSON.stringify(sdata));
+  assert.equal(sdata.sessions.length, 2);
+  r = await callAdmin({ action: "sites.list" }, { token });
+  assert.equal(r.data.sites.find((x) => x.id === "v27-api").apiKey, apiKey);
+  r = await callAdmin({ action: "apikey.revoke", site: "v27-api" }, { token });
+  assert.equal(r.status, 200);
+  res = await statsGet({ request: makeRequest(keyUrl, { method: "GET" }), env });
+  assert.equal(res.status, 401);
+
+  // 关闭弹性后按严格顺序统计
+  r = await callAdmin({ action: "sites.update", id: "v27-api", funnelFlex: false }, { token });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.site.funnelFlex, false);
+  res = await statsGet({ request: makeRequest("https://chao.test/api/stats?site=v27-api&days=1&fresh=1", { method: "GET", token }), env });
+  data = await res.json();
+  assert.equal(data.range.funnel.flex, false);
+  assert.equal(data.range.funnel.completed, 1);
+
+  await callAdmin({ action: "sites.delete", id: "v27-api", token });
+});
+
+test("两步验证备用恢复码：开启时生成、登录可用一次、可重新生成（v27）", async () => {
+  let r = await callAuth({ action: "totp-setup", token });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const secret = r.data.secret;
+  const code = totpCode(secret, Math.floor(Date.now() / 30000));
+  r = await callAuth({ action: "totp-enable", token, totpCode: code });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.totp, true);
+  assert.equal(r.data.recovery.length, 8);
+  assert.ok(r.data.recovery.every((c) => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c)), JSON.stringify(r.data.recovery));
+  let st = await callAuth({ action: "status" });
+  assert.equal(st.data.totp, true);
+  assert.equal(st.data.recoveryLeft, 8);
+
+  // 恢复码只能使用一次；乱码报恢复码错误
+  const rec = r.data.recovery;
+  let c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: rec[0] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.recoveryUsed, true);
+  assert.equal(r.data.recoveryLeft, 7);
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: "ABCD-EFGH" });
+  assert.equal(r.status, 401);
+  assert.match(r.data.error, /恢复码/);
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: rec[0] });
+  assert.equal(r.status, 401);
+  assert.match(r.data.error, /恢复码/);
+  assert.equal((await callAuth({ action: "status" })).data.recoveryLeft, 7);
+
+  // 重新生成：未登录 401、密码错误 400、正确后返回 8 个新码并作废旧码
+  r = await callAuth({ action: "totp-recovery", password: "NewPass-2026" });
+  assert.equal(r.status, 401);
+  r = await callAuth({ action: "totp-recovery", token, password: "wrong" });
+  assert.equal(r.status, 400);
+  r = await callAuth({ action: "totp-recovery", token, password: "NewPass-2026" });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.recovery.length, 8);
+  const next = r.data.recovery;
+  assert.equal((await callAuth({ action: "status" })).data.recoveryLeft, 8);
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: rec[1] });
+  assert.equal(r.status, 401);
+  c = await freshCaptcha();
+  r = await callAuth({ action: "login", username: "admin", password: "NewPass-2026", captchaId: c.id, captchaAnswer: c.answer, totpCode: next[0] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.recoveryUsed, true);
+  assert.equal(r.data.recoveryLeft, 7);
+
+  // 关闭两步验证后恢复码一并清除
+  r = await callAuth({ action: "totp-disable", token, password: "NewPass-2026" });
+  assert.equal(r.status, 200);
+  st = await callAuth({ action: "status" });
+  assert.equal(st.data.totp, false);
+  assert.equal(st.data.recoveryLeft, 0);
+  r = await callAuth({ action: "totp-recovery", token, password: "NewPass-2026" });
+  assert.equal(r.status, 409);
+});

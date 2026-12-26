@@ -274,6 +274,35 @@ export function totpUri(secret, label) {
   return `otpauth://totp/${encodeURIComponent(issuer + ":" + label)}?secret=${encodeURIComponent(secret)}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 }
 
+/* ---------- 两步验证备用恢复码：8 个一次性码（XXXX-XXXX），只保存 SHA-256 哈希 ---------- */
+const RECOVERY_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export function makeRecoveryCodes(n = 8) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const buf = randomBytes(8);
+    let str = "";
+    for (let j = 0; j < 8; j++) {
+      str += RECOVERY_CHARS[buf[j] % RECOVERY_CHARS.length];
+      if (j === 3) str += "-";
+    }
+    out.push(str);
+  }
+  return out;
+}
+
+/** 恢复码规范化：去掉空格与短横线并转大写 */
+export function normRecovery(code) {
+  return String(code == null ? "" : code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+/** 恢复码哈希：与账号记录里的 hashSalt 绑定，恢复码本身不落库 */
+export function hashRecovery(code, salt) {
+  const n = normRecovery(code);
+  if (n.length !== 8) return "";
+  return createHash("sha256").update("gc-recovery:" + String(salt || "") + ":" + n).digest("hex");
+}
+
 /* 用于日志/调试的短哈希，不暴露原值 */
 export function shortHash(value) {
   return createHash("sha256").update(String(value)).digest("hex").slice(0, 8);

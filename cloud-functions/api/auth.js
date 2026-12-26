@@ -14,6 +14,9 @@ import {
   verifyTotp,
   makeTotpSecret,
   totpUri,
+  makeRecoveryCodes,
+  hashRecovery,
+  normRecovery,
 } from "./_auth.js";
 
 /* 观潮 · 管理员账号与登录：POST /api/auth
@@ -61,7 +64,13 @@ export async function onRequestPost({ request, env }) {
   try {
     if (action === "status") {
       const auth = await readAuth(db, { refresh: true });
-      return json({ ok: true, initialized: !!auth, totp: !!(auth && auth.totp && auth.totp.enabled) });
+      const on = !!(auth && auth.totp && auth.totp.enabled);
+      return json({
+        ok: true,
+        initialized: !!auth,
+        totp: on,
+        recoveryLeft: on && Array.isArray(auth.totp.recovery) ? auth.totp.recovery.length : 0,
+      });
     }
 
     if (action === "setup") {
@@ -105,9 +114,26 @@ export async function onRequestPost({ request, env }) {
       const passOk = verifyPassword(password, auth.passSalt, auth.passHash);
       if (!userOk || !passOk) return bad("账号或密码不正确。", 401);
       if (auth.totp && auth.totp.enabled) {
-        const code = String(body.totpCode || "").replace(/\s+/g, "");
-        if (!code) return bad("请输入两步验证的动态验证码。", 401);
-        if (!verifyTotp(auth.totp.secret, code, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 401);
+        const rawCode = String(body.totpCode || "").trim();
+        if (!rawCode) return bad("请输入两步验证的动态验证码或恢复码。", 401);
+        const compact = rawCode.replace(/\s+/g, "");
+        if (/^\d{6}$/.test(compact)) {
+          if (!verifyTotp(auth.totp.secret, compact, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 401);
+        } else {
+          // 非 6 位数字按备用恢复码校验：每个恢复码只能使用一次，用后从列表移除
+          const h = hashRecovery(rawCode, auth.hashSalt);
+          const list = Array.isArray(auth.totp.recovery) ? auth.totp.recovery : [];
+          if (!h || !list.includes(h)) {
+            const looks = /[A-Za-z-]/.test(rawCode) || normRecovery(rawCode).length === 8;
+            return bad(looks ? "恢复码不正确或已经用过。" : "动态验证码不正确，请核对手机时间后重试。", 401);
+          }
+          const rest = list.filter((x) => x !== h);
+          const next = { ...auth, totp: { ...auth.totp, recovery: rest }, updatedAt: now };
+          await db.setJSON(AUTH_KEY, next);
+          dropAuthCache();
+          const token = makeSessionToken(next, env, now);
+          return json({ ok: true, token, username: next.username, recoveryUsed: true, recoveryLeft: rest.length });
+        }
       }
       const token = makeSessionToken(auth, env, now);
       return json({ ok: true, token, username: auth.username });
@@ -136,10 +162,28 @@ export async function onRequestPost({ request, env }) {
       if (auth.totp && auth.totp.enabled) return bad("两步验证已经开启。", 409);
       if (!auth.totp || !auth.totp.secret) return bad("请先获取两步验证密钥。", 409);
       if (!verifyTotp(auth.totp.secret, body.totpCode, now)) return bad("动态验证码不正确，请核对手机时间后重试。", 400);
-      const next = { ...auth, totp: { ...auth.totp, enabled: true, enabledAt: now }, updatedAt: now };
+      const codes = makeRecoveryCodes(8);
+      const recovery = codes.map((c) => hashRecovery(c, auth.hashSalt)).filter(Boolean);
+      const next = { ...auth, totp: { ...auth.totp, enabled: true, enabledAt: now, recovery }, updatedAt: now };
       await db.setJSON(AUTH_KEY, next);
       dropAuthCache();
-      return json({ ok: true, totp: true });
+      return json({ ok: true, totp: true, recovery: codes });
+    }
+
+    if (action === "totp-recovery") {
+      if (tooMany(ip, now)) return bad("尝试太频繁，请稍后再试。", 429);
+      const denied = await adminDenied(request, env, body.token);
+      if (denied) return bad(denied, 401);
+      const auth = await readAuth(db, { refresh: true });
+      if (!auth) return bad("管理员账号还没有设置。", 409);
+      if (!auth.totp || !auth.totp.enabled) return bad("两步验证还没有开启。", 409);
+      if (!verifyPassword(String(body.password || ""), auth.passSalt, auth.passHash)) return bad("当前密码不正确。", 400);
+      const codes = makeRecoveryCodes(8);
+      const recovery = codes.map((c) => hashRecovery(c, auth.hashSalt)).filter(Boolean);
+      const next = { ...auth, totp: { ...auth.totp, recovery }, updatedAt: now };
+      await db.setJSON(AUTH_KEY, next);
+      dropAuthCache();
+      return json({ ok: true, recovery: codes });
     }
 
     if (action === "totp-disable") {

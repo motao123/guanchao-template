@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { memoryDb } from "./helpers.mjs";
-import { utmOf, parseExclude, parseGoal, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
+import { utmOf, parseExclude, parseGoal, goalInfo, parseGoals, parseLabels, parseGroups, parseFunnel, parseRetention, normalizeOrigin, parseCors, corsAllowed, isExcluded, hourInTz, dateKeyInTz, shiftDate, parseNotes, parseHook, screenBucket, cleanLang, channelOf, isAiHost, searchTermOf } from "../cloud-functions/api/_core.js";
 import { aggregate, mergeAggs, buildStats, dropLiveCache, purgeExpired, funnelCounts, topJourneys, topFlows, buildRetention, funnelSources, goalSources, recentSessions } from "../cloud-functions/api/_agg.js";
 
 const TZ = "Asia/Shanghai";
@@ -204,6 +204,12 @@ test("parseGoal / parseLabels：目标与页面别名规范化", () => {
   assert.equal(parseGoal(null), "");
   assert.equal(parseGoal("x".repeat(60)).length, 40);
   assert.equal(parseGoal("/" + "p".repeat(200)).length, 160);
+  // 带属性条件的事件目标（v27）
+  assert.equal(parseGoal("下载 类型=PDF"), "下载 类型=PDF");
+  assert.deepEqual(goalInfo("下载 类型=PDF"), { type: "prop", name: "下载", key: "类型", value: "PDF" });
+  assert.deepEqual(goalInfo("/signup"), { type: "page", name: "/signup" });
+  assert.deepEqual(goalInfo("复制代码"), { type: "event", name: "复制代码" });
+  assert.equal(parseGoal("x".repeat(50) + " 类型=PDF").length, 40);
 
   assert.deepEqual(
     parseLabels("/pricing = 价格方案\n/tools/ = 工具页；\nno-eq\n\n = 空"),
@@ -1138,4 +1144,60 @@ test("页面分组规则、分群表现与今日对比昨日", async () => {
   assert.equal("prevHours" in st7, false);
   const noGroups = await buildStats(db, { ...site, groups: [] }, 1, now, { fresh: true });
   assert.deepEqual(noGroups.range.pageGroups, []);
+});
+
+test("弹性漏斗、漏斗上期对比与带属性条件的目标（v27）", async () => {
+  const t0 = Date.UTC(2026, 11, 25, 2, 0, 0);
+  const events = [
+    ev({ t: t0, p: "/", v: "v1", h: 10, r: "baidu.com" }),
+    ev({ t: t0 + 10000, p: "/thanks", v: "v1", h: 10 }),
+    { t: t0 + 20000, k: "e", e: "注册", p: "/thanks", v: "v1", h: 10, a: { 渠道: "app" } },
+    ev({ t: t0 + 40000, p: "/", v: "v2", h: 10, r: "zhihu.com" }),
+    { t: t0 + 50000, k: "e", e: "注册", p: "/", v: "v2", h: 10, a: { 渠道: "web" } },
+    ev({ t: t0 + 60000, p: "/thanks", v: "v2", h: 10 }),
+    ev({ t: t0 + 90000, p: "/", v: "v3", h: 10 }),
+  ];
+  const agg = aggregate(events, { siteId: "v27", date: "2026-12-25", scope: "day" });
+  // 严格顺序：访客 2 的「注册」出现在 /thanks 之前，不算完成
+  assert.deepEqual(funnelCounts(agg, ["/", "/thanks", "注册"]), [3, 2, 1]);
+  // 弹性漏斗：只要求首步与末步，中间 /thanks 可选（仍统计经过人数）
+  // 弹性：中间步骤只统计「到达末步之前经过」的会话，所以可以是 1（访客 2 在到达 /thanks 前已经完成末步）
+  assert.deepEqual(funnelCounts(agg, ["/", "/thanks", "注册"], true), [3, 1, 2]);
+  // 完成来源：严格 1 个、弹性 2 个
+  assert.equal(funnelSources(agg, ["/", "/thanks", "注册"], 6, false).total, 1);
+  assert.equal(funnelSources(agg, ["/", "/thanks", "注册"], 6, true).total, 2);
+  // 带属性条件的目标不统计来源，命中次数按属性值计数（聚合里的键为「事件 · 键=值」）
+  assert.deepEqual(goalSources(agg, "注册 渠道=app"), { total: 0, refs: [] });
+  assert.equal(agg.props["注册 · 渠道=app"], 1);
+  assert.equal(agg.props["注册 · 渠道=web"], 1);
+
+  // buildStats：弹性标记、每步上期对比与属性目标命中
+  const db = memoryDb();
+  for (let i = 0; i < events.length; i++) {
+    await db.setJSON("ev/v27/2026-12-25/10/" + String(i).padStart(4, "0") + ".json", events[i]);
+  }
+  const site = { id: "v27", tz: TZ, domains: ["v27.test"], funnel: ["/", "/thanks", "注册"], funnelFlex: true, goals: ["注册 渠道=app", "注册", "/thanks"] };
+  const now = Date.UTC(2026, 11, 25, 8, 0, 0);
+  const st = await buildStats(db, site, 1, now, { fresh: true });
+  assert.equal(st.range.funnel.flex, true);
+  assert.equal(st.range.funnel.entered, 3);
+  assert.equal(st.range.funnel.completed, 2);
+  assert.deepEqual(st.range.funnel.steps.map((x) => x.count), [3, 1, 2]);
+  assert.deepEqual(st.range.funnel.steps.map((x) => x.prevCount), [0, 0, 0]);
+  assert.equal(st.range.funnel.prevTracked, 0);
+  assert.equal(st.range.funnel.prevRate, 0);
+  assert.equal(st.range.goals[0].name, "注册 渠道=app");
+  assert.equal(st.range.goals[0].type, "prop");
+  assert.equal(st.range.goals[0].conversions, 1);
+  assert.deepEqual(st.range.goals[0].sources, []);
+  assert.equal(st.range.goals[1].name, "注册");
+  assert.equal(st.range.goals[1].type, "event");
+  assert.equal(st.range.goals[1].conversions, 2);
+  assert.deepEqual(st.range.goals[1].sources, [["baidu.com", 1], ["zhihu.com", 1]]);
+  assert.equal(st.range.goals[2].type, "page");
+  // 关闭弹性后按严格顺序：只有访客 1 完成
+  const strict = await buildStats(db, { ...site, funnelFlex: false }, 1, now, { fresh: true });
+  assert.equal(strict.range.funnel.flex, false);
+  assert.equal(strict.range.funnel.completed, 1);
+  assert.deepEqual(strict.range.funnel.steps.map((x) => x.count), [3, 2, 1]);
 });

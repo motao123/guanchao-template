@@ -1,4 +1,4 @@
-import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, isAiHost, DEFAULT_TZ } from "./_core.js";
+import { dateKeyInTz, hourInTz, shiftDate, isoDateOk, channelOf, isAiHost, DEFAULT_TZ, goalInfo } from "./_core.js";
 
 /* 观潮 · 聚合与读取：事件（ev/…）→ 小时/日聚合（hour/agg/…）→ 接口返回 */
 
@@ -662,8 +662,9 @@ export function mergeAggs(list, { siteId, date, scope = "range", journeys = true
   return trimAgg(out);
 }
 
-/** 单个聚合上的漏斗：返回每一步到达的会话数（按会话内步骤先后顺序贪心匹配） */
-export function funnelCounts(agg, steps) {
+/** 单个聚合上的漏斗：返回每一步到达的会话数（按会话内步骤先后顺序贪心匹配）
+    flex=true 为弹性漏斗：只要求完成第一步与最后一步，中间步骤可选（仍统计经过人数） */
+export function funnelCounts(agg, steps, flex = false) {
   const counts = new Array(steps.length).fill(0);
   if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length) return counts;
   const pageIndex = new Map();
@@ -672,6 +673,30 @@ export function funnelCounts(agg, steps) {
   (agg.jevents || []).forEach((e, i) => eventIndex.set(e, "e" + i));
   const want = steps.map((step) => (step[0] === "/" ? pageIndex.get(step) : eventIndex.get(step)) || null);
   if (want.some((w) => w === null)) return counts;
+  if (flex && steps.length >= 2) {
+    const first = want[0];
+    const last = want[want.length - 1];
+    for (const raw of agg.journeys) {
+      if (typeof raw !== "string") continue;
+      const tokens = raw.split(",");
+      const fi = tokens.indexOf(first);
+      if (fi < 0) continue;
+      counts[0] += 1;
+      let k = 1; // 中间步骤（可选）的贪心进度
+      for (let i = fi + 1; i < tokens.length; i++) {
+        const tk = tokens[i];
+        if (tk === last) {
+          counts[steps.length - 1] += 1;
+          break;
+        }
+        if (k < steps.length - 1 && tk === want[k]) {
+          counts[k] += 1;
+          k += 1;
+        }
+      }
+    }
+    return counts;
+  }
   for (const raw of agg.journeys) {
     if (typeof raw !== "string") continue;
     let k = 0;
@@ -713,11 +738,21 @@ function countRefsBySessions(agg, match, limit) {
   return { total, refs: arr.slice(0, limit) };
 }
 
-/** 完成整个漏斗的会话按入口来源计数（只统计带来源记录的会话） */
-export function funnelSources(agg, steps, limit = 6) {
+/** 完成整个漏斗的会话按入口来源计数（只统计带来源记录的会话）；flex=true 时按弹性漏斗判断完成 */
+export function funnelSources(agg, steps, limit = 6, flex = false) {
   if (!agg || !Array.isArray(agg.journeys) || !agg.journeys.length || !Array.isArray(steps) || steps.length < 2) return { total: 0, refs: [] };
   const want = funnelTokens(agg, steps);
   if (!want) return { total: 0, refs: [] };
+  if (flex) {
+    const first = want[0];
+    const last = want[want.length - 1];
+    return countRefsBySessions(agg, (tokens) => {
+      const fi = tokens.indexOf(first);
+      if (fi < 0) return false;
+      for (let i = fi + 1; i < tokens.length; i++) if (tokens[i] === last) return true;
+      return false;
+    }, limit);
+  }
   return countRefsBySessions(agg, (tokens) => {
     let k = 0;
     for (const token of tokens) if (k < want.length && token === want[k]) k += 1;
@@ -727,6 +762,9 @@ export function funnelSources(agg, steps, limit = 6) {
 
 /** 包含某个转化目标（页面或事件）的会话按入口来源计数 */
 export function goalSources(agg, goal, limit = 6) {
+  // 带属性条件的目标需要会话级属性记录，当前不统计来源
+  const gInfo = goalInfo(goal);
+  if (gInfo && gInfo.type === "prop") return { total: 0, refs: [] };
   if (!agg || !goal || !Array.isArray(agg.journeys) || !agg.journeys.length) return { total: 0, refs: [] };
   let token = null;
   if (goal[0] === "/") {
@@ -1558,14 +1596,20 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   if (goals.length) {
     const countGoal = (agg, name) => {
       if (!agg) return 0;
-      if (name[0] === "/") return (agg.pages && agg.pages[name]) || 0;
+      const info = goalInfo(name);
+      if (!info) return 0;
+      if (info.type === "page") return (agg.pages && agg.pages[name]) || 0;
+      // 带属性条件的事件目标：命中「事件 · 键=值」的属性计数（键与聚合时的截断规则一致）
+      if (info.type === "prop") return (agg.props && agg.props[(info.name + " · " + info.key + "=" + info.value).slice(0, 80)]) || 0;
       return (agg.events && agg.events[name]) || 0;
     };
     rangeOut.goals = goals.map((name) => {
+      const info = goalInfo(name);
       const conversions = countGoal(range, name);
       const src = goalSources(range, name, 6);
       return {
         name,
+        type: info ? info.type : "event",
         conversions,
         rate: range.sessions ? (conversions / range.sessions) * 100 : 0,
         prevConversions: countGoal(prevAgg, name),
@@ -1664,43 +1708,57 @@ export async function buildStats(db, site, days, now = Date.now(), { fresh = fal
   rangeOut.journeys = topJourneys(range, 8);
   const funnelSteps = Array.isArray(site.funnel) ? site.funnel : [];
   if (funnelSteps.length >= 2) {
+    const funnelFlex = !!site.funnelFlex;
     const total = new Array(funnelSteps.length).fill(0);
+    const prevTotal = new Array(funnelSteps.length).fill(0);
     let sampled = false;
     let tracked = 0; // 含会话步骤序列的访问次数（升级前的旧日聚合没有序列，不计入分母）
+    let prevTracked = 0;
     const completedSeries = [];
     for (const a of rangeAggs) {
       if (!a) {
         completedSeries.push(0);
         continue;
       }
-      const c = funnelCounts(a, funnelSteps);
+      const c = funnelCounts(a, funnelSteps, funnelFlex);
       for (let i = 0; i < total.length; i++) total[i] += c[i];
       completedSeries.push(c[c.length - 1]);
       if (Array.isArray(a.journeys)) tracked += a.sessions || 0;
       if (a.journeySkipped) sampled = true;
     }
-    let prevCompleted = 0;
-    for (const a of prevAggs) if (a) prevCompleted += funnelCounts(a, funnelSteps)[funnelSteps.length - 1];
+    for (const a of prevAggs) {
+      if (!a) continue;
+      const c = funnelCounts(a, funnelSteps, funnelFlex);
+      for (let i = 0; i < prevTotal.length; i++) prevTotal[i] += c[i];
+      if (Array.isArray(a.journeys)) prevTracked += a.sessions || 0;
+    }
     const entered = total[0];
     const completed = total[total.length - 1];
+    const prevEntered = prevTotal[0];
+    const prevCompleted = prevTotal[prevTotal.length - 1];
     rangeOut.funnel = {
+      flex: funnelFlex,
       steps: funnelSteps.map((step, i) => ({
         step,
         count: total[i],
         rate: entered ? (total[i] / entered) * 100 : 0,
         drop: i === 0 || !total[i - 1] ? 0 : (1 - total[i] / total[i - 1]) * 100,
+        prevCount: prevTotal[i],
+        prevRate: prevEntered ? (prevTotal[i] / prevEntered) * 100 : 0,
       })),
       entered,
       completed,
       tracked,
       rate: tracked ? (completed / tracked) * 100 : 0,
       prevCompleted,
+      prevTracked,
+      prevRate: prevTracked ? (prevCompleted / prevTracked) * 100 : 0,
       sampled,
       // 逐日完整完成次数（与 series 对齐），用于漏斗卡片的迷你趋势柱图
       series: completedSeries,
     };
     // 完成漏斗的会话按入口来源归因
-    const fs = funnelSources(range, funnelSteps, 6);
+    const fs = funnelSources(range, funnelSteps, 6, funnelFlex);
     rangeOut.funnel.sources = fs.refs;
     rangeOut.funnel.sourceTotal = fs.total;
   }

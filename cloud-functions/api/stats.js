@@ -1,4 +1,4 @@
-import { getDb, getSite, json, adminDenied, publicSite, SITE_RE, clientIp, corsAllowed } from "./_core.js";
+import { getDb, getSite, json, adminDenied, publicSite, SITE_RE, clientIp, corsAllowed, sameSecret } from "./_core.js";
 import { buildStats, RANGE_DAYS_MAX } from "./_agg.js";
 import { verifyShare } from "./_share.js";
 import { maybeNotify } from "./_notify.js";
@@ -46,7 +46,7 @@ export async function onRequestOptions({ request }) {
       headers: {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, OPTIONS",
-        "Access-Control-Allow-Headers": "Authorization, X-Share-Token, Content-Type",
+        "Access-Control-Allow-Headers": "Authorization, X-Share-Token, X-API-Key, Content-Type",
         "Access-Control-Max-Age": "600",
         "Vary": "Origin",
         "Cache-Control": "no-store",
@@ -75,12 +75,15 @@ export async function onRequestGet({ request, env }) {
 
     if (!site.public) {
       const share = String(url.searchParams.get("share") || request.headers.get("x-share-token") || "").trim();
-      let shared = false;
-      if (share) shared = await verifyShare(db, site.id, share, now);
-      if (!shared) {
+      // 只读 API 密钥：管理端在「分享与只读 API」里生成，只对所属站点有效
+      const apiKey = String(url.searchParams.get("key") || request.headers.get("x-api-key") || "").trim();
+      let allowed = false;
+      if (share) allowed = await verifyShare(db, site.id, share, now);
+      if (!allowed && apiKey && site.apiKey && sameSecret(apiKey, site.apiKey)) allowed = true;
+      if (!allowed) {
         const denied = await adminDenied(request, env);
         if (denied) {
-          const msg = share ? "分享链接无效或已过期。" : denied;
+          const msg = share ? "分享链接无效或已过期。" : apiKey ? "API 密钥无效或已撤销。" : denied;
           return send({ ok: false, error: msg }, 401);
         }
       }

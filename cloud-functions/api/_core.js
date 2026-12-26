@@ -160,11 +160,13 @@ export function publicSite(site) {
     goals,
     labels: site.labels && typeof site.labels === "object" ? site.labels : {},
     funnel: Array.isArray(site.funnel) ? site.funnel.slice(0, 6) : [],
+    funnelFlex: !!site.funnelFlex,
     groups: Array.isArray(site.groups) ? site.groups.slice(0, 20) : [],
     retention: Number(site.retention) || 0,
     cors: Array.isArray(site.cors) ? site.cors : [],
     notes: Array.isArray(site.notes) ? site.notes.slice(0, 20) : [],
     webhookOn: !!(site.hook && site.hook.url),
+    apiKeyOn: !!site.apiKey,
     createdAt: site.createdAt || 0,
     updatedAt: site.updatedAt || 0,
   };
@@ -205,11 +207,23 @@ export function isExcluded(site, path) {
   return false;
 }
 
-/** 轻量转化目标：事件名（如「复制代码」）或以 / 开头的页面路径；留空表示未设置 */
+/** 解析转化目标：页面（/ 开头）或事件；事件可带属性条件，写成「事件名 键=值」（如「下载 类型=PDF」） */
+export function goalInfo(goal) {
+  const s = String(goal == null ? "" : goal).replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!s) return null;
+  if (s[0] === "/") return { type: "page", name: s };
+  const m = /^(.+?)\s+([^\s=]{1,20})=([^=]{1,40})$/.exec(s);
+  if (m && m[1].trim()) return { type: "prop", name: m[1].trim(), key: m[2], value: m[3] };
+  return { type: "event", name: s };
+}
+
+/** 轻量转化目标：事件名（如「复制代码」）、带属性条件的事件（如「下载 类型=PDF」）或以 / 开头的页面路径；留空表示未设置 */
 export function parseGoal(input) {
   const s = String(input == null ? "" : input).replace(/[\u0000-\u001f\u007f]/g, "").trim();
   if (!s) return "";
   if (s[0] === "/") return normPath(s, 160) || "";
+  const m = /^(.+?)\s+([^\s=]{1,20})=([^=]{1,40})$/.exec(s);
+  if (m && m[1].trim() && m[1].trim().length <= 40) return (m[1].trim() + " " + m[2] + "=" + m[3]).slice(0, 80);
   return s.slice(0, 40);
 }
 

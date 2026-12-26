@@ -1056,3 +1056,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   .sess-head { flex-direction: column; align-items: stretch; }
   .sess-head .btn-sm { align-self: flex-start; }
 }
+
+/* v27：只读 API 密钥、两步验证恢复码、弹性漏斗 */
+.api-key-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.api-key-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.api-key-line code { flex: 1 1 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; padding: 5px 8px; border-radius: 6px; background: var(--surface-3); color: var(--ink); word-break: break-all; }
+.fn-tag.is-opt { background: var(--aqua-soft); color: var(--aqua); }
+.fn-tag.is-prop { background: var(--surface-3); color: var(--ink-2); }
+.fn-flex-check { margin-top: 10px; }
+.totp-codes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 12px; }
+.totp-codes code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; text-align: center; padding: 7px 4px; border-radius: 8px; background: var(--surface-3); color: var(--ink); letter-spacing: 0.5px; }
+@media (max-width: 560px) { .totp-codes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

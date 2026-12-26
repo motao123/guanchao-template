@@ -251,6 +251,19 @@
     }, true);
   }
 
+  // 表单提交：提交时自动记为事件「表单提交 · 标识」（标识取表单 name / id / action），可用 data-forms="off" 关闭；单个表单加 data-no-track 跳过
+  if (s.getAttribute("data-forms") !== "off") {
+    d.addEventListener("submit", function (ev) {
+      try {
+        var f = ev && ev.target;
+        if (!f || !f.tagName || f.tagName.toLowerCase() !== "form" || f.hasAttribute("data-no-track")) return;
+        var label = String(f.getAttribute("name") || f.id || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 24);
+        if (!label) label = String(f.getAttribute("action") || "").replace(/^https?:\/\/[^\/]+/i, "").split("?")[0].replace(/^\/+|\/+$/g, "").slice(0, 24) || "未命名表单";
+        send("e", ("表单提交 · " + label).slice(0, 40), false, { "表单": label });
+      } catch (err) {}
+    }, true);
+  }
+
   /* ---------- 体验信号：同一元素 1 秒内被连续点击 3 次及以上（连续点击 / 暴怒点击），每次加载每个元素只报一次 ---------- */
   var RAGE_MAP = { a: "链接", button: "按钮", input: "输入框", select: "下拉框", textarea: "输入框", label: "标签", summary: "折叠项", li: "列表项", img: "图片" };
   var rageEl = null, rageAt = 0, rageN = 0, rageSent = {};

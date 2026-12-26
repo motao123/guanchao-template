@@ -1,4 +1,4 @@
-import { getDb, getSite, json, adminDenied, SITE_RE, dateKeyInTz, DEFAULT_TZ } from "./_core.js";
+import { getDb, getSite, json, adminDenied, SITE_RE, dateKeyInTz, DEFAULT_TZ, sameSecret } from "./_core.js";
 import { recentSessions } from "./_agg.js";
 import { verifyShare } from "./_share.js";
 
@@ -16,11 +16,13 @@ export async function onRequestGet({ request, env }) {
     if (!site) return json({ ok: false, error: "没有找到这个站点。" }, 404);
     if (!site.public) {
       const share = String(url.searchParams.get("share") || request.headers.get("x-share-token") || "").trim();
-      let shared = false;
-      if (share) shared = await verifyShare(db, site.id, share, Date.now());
-      if (!shared) {
+      const apiKey = String(url.searchParams.get("key") || request.headers.get("x-api-key") || "").trim();
+      let allowed = false;
+      if (share) allowed = await verifyShare(db, site.id, share, Date.now());
+      if (!allowed && apiKey && site.apiKey && sameSecret(apiKey, site.apiKey)) allowed = true;
+      if (!allowed) {
         const denied = await adminDenied(request, env);
-        if (denied) return json({ ok: false, error: share ? "分享链接无效或已过期。" : denied }, 401);
+        if (denied) return json({ ok: false, error: share ? "分享链接无效或已过期。" : apiKey ? "API 密钥无效或已撤销。" : denied }, 401);
       }
     }
     const now = Date.now();

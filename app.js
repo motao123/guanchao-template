@@ -22,6 +22,8 @@
     trendMetric: localStorage.getItem("gc_metric") || "pvuv",
     totpRequired: false,
     totpSetup: null,
+    totpLeft: 0,
+    totpRecovery: null,
     siteId: "",
     siteReadOnly: false,
     shareToken: "",
@@ -416,7 +418,7 @@
         <p class="login-sub">输入账号、密码和验证码。</p>
         <label class="field" for="authUser"><span class="field-label">账号</span><input id="authUser" name="username" type="text" placeholder="请输入账号" autocomplete="username" spellcheck="false"></label>
         <label class="field" for="authPass"><span class="field-label">密码</span><input id="authPass" name="password" type="password" placeholder="请输入密码" autocomplete="current-password"></label>
-        ${state.totpRequired ? `<label class="field" for="authTotp"><span class="field-label">动态验证码</span><input id="authTotp" name="totp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="输入验证器里的 6 位数字"></label>` : ""}
+        ${state.totpRequired ? `<label class="field" for="authTotp"><span class="field-label">动态验证码</span><input id="authTotp" name="totp" type="text" maxlength="12" autocomplete="one-time-code" placeholder="6 位动态码，或 XXXX-XXXX 恢复码"></label>` : ""}
         ${authCaptchaField()}
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
@@ -515,7 +517,10 @@
       if (pass !== pass2) { fail("两次输入的密码不一致。", "#authPass2"); return; }
     } else {
       if (!pass) { fail("请输入密码。", "#authPass"); return; }
-      if (state.totpRequired && !/^\d{6}$/.test(totp)) { fail("请输入验证器里的 6 位动态码。", "#authTotp"); return; }
+      if (state.totpRequired) {
+        const tc = totp.replace(/[\s-]/g, "");
+        if (!/^\d{6}$/.test(tc) && !/^[A-Za-z0-9]{8}$/.test(tc)) { fail("请输入验证器里的 6 位动态码，或 8 位恢复码。", "#authTotp"); return; }
+      }
     }
     if (!/^\d{4}$/.test(captcha)) { fail("请输入验证码图片上的 4 位数字。", "#authCaptcha"); return; }
     if (!captchaId) { fail("验证码还没加载出来，点一下验证码图片重试。"); return; }
@@ -528,6 +533,7 @@
       saveSession(res.token, res.username || user);
       state.sites = null;
       setLoginLoading(false);
+      if (res.recoveryUsed) toast(`已使用恢复码登录，还剩 ${Number(res.recoveryLeft) || 0} 个`);
       const h = location.hash || "";
       if (!h || h === "#" || h === "#/") {
         try { history.replaceState(null, "", "#/"); } catch (e3) { location.hash = "#/"; }
@@ -542,7 +548,7 @@
       const ti = $("#authTotp");
       if (ti) ti.value = "";
       loadCaptcha();
-      if (ex.message && /动态验证码/.test(ex.message) && ti) ti.focus();
+      if (ex.message && /动态验证码|恢复码/.test(ex.message) && ti) ti.focus();
       else if (ex.message && /验证码/.test(ex.message) && ci) ci.focus();
     }
   }
@@ -1372,7 +1378,7 @@
       if (r.events && r.events.length) {
         const evTotal = r.events.reduce((a, b) => a + b[1], 0);
         row4.push(`<div class="card" id="eventsCard">
-            <div class="card-head"><div><h2 class="card-title">自定义事件</h2><p class="card-sub">由 guanchao.track 记录 · 点击查看明细</p></div></div>
+            <div class="card-head"><div><h2 class="card-title">自定义事件</h2><p class="card-sub">自动记录外链、下载、表单提交 · 也可用 guanchao.track 自定义</p></div></div>
             <div class="card-body">${rankList(r.events, { total: evTotal, limit: 6, nameFn: (k) => k, cls: "bars-coral", act: "event" }).replace(/<em>[^<]*<\/em>/g, "")}</div>
           </div>`);
       }
@@ -1440,16 +1446,18 @@
       if (goalsList.length) {
         goalBody = `<div class="goal-grid">${goalsList.map((g) => {
           const isPage = g.name[0] === "/";
+          const isProp = g.type === "prop";
           const src = Array.isArray(g.sources) ? g.sources.slice(0, 3) : [];
           const srcTxt = src.length ? `来源：${src.map(([ref, n]) => `${prettySource(ref)} ${fmt(n)}`).join(" · ")}` : "";
           const prevTxt = g.prevConversions ? `上期 ${fmt(g.prevConversions)} 次` : "上期无";
+          const metaTxt = isProp ? `${prevTxt} · 属性条件，不统计来源` : `${prevTxt}${srcTxt ? ` · ${srcTxt}` : ""}`;
           const gsv = Array.isArray(g.series) ? g.series.slice(-30) : [];
           const gmax = Math.max(1, ...gsv);
           const spark = gsv.length > 1 ? `<span class="goal-spark" title="近 ${gsv.length} 天每日转化次数" aria-hidden="true">${gsv.map((v) => `<i style="height:${v > 0 ? Math.max(16, Math.round((v / gmax) * 100)) : 6}%"></i>`).join("")}</span>` : "";
           return `<div class="goal-item">
-              <div class="goal-top"><em class="fn-tag${isPage ? "" : " is-event"}">${isPage ? "页面" : "事件"}</em><span class="goal-name" title="${esc(g.name)}">${esc(pageName(g.name))}</span></div>
+              <div class="goal-top"><em class="fn-tag${isPage ? "" : " is-event"}${isProp ? " is-prop" : ""}">${isPage ? "页面" : isProp ? "属性" : "事件"}</em><span class="goal-name" title="${esc(g.name)}">${esc(pageName(g.name))}</span></div>
               <div class="goal-num"><b>${fmt(g.conversions)}</b><i>次</i><em>转化率 ${(g.rate || 0).toFixed(1)}%</em></div>
-              <div class="goal-meta">${prevTxt}${srcTxt ? ` · ${esc(srcTxt)}` : ""}</div>
+              <div class="goal-meta">${esc(metaTxt)}</div>
               ${spark}
             </div>`;
         }).join("")}</div>`;
@@ -1460,7 +1468,7 @@
           </div>`;
       } else {
         goalBody = `<div class="fn-empty">
-            <p>设置最多 5 个转化目标（页面路径或自定义事件），看板会显示每个目标的转化次数、转化率与主要来源。</p>
+            <p>设置最多 5 个转化目标（页面路径、自定义事件或带属性条件的事件），看板会显示每个目标的转化次数、转化率与主要来源。</p>
             ${canEdit ? `<button class="btn btn-primary btn-sm" type="button" data-goal-edit>${icon("plus")}<span>设置转化目标</span></button>` : `<span class="fn-hint">站长还没有设置转化目标</span>`}
           </div>`;
       }
@@ -1526,15 +1534,20 @@
       let funnelBody = "";
       if (funnel && funnel.entered > 0) {
         const funnelBase = funnel.tracked != null ? funnel.tracked : r.sessions;
+        const lastStep = funnel.steps.length - 1;
         const rows = funnel.steps.map((st, i) => {
           const isEvent = st.step[0] !== "/";
+          const isOpt = !!funnel.flex && i > 0 && i < lastStep;
           const w = Math.max(3, Math.round(((st.count || 0) / funnel.entered) * 100));
-          const sub = i === 0
-            ? `进入漏斗的访问 · 占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%`
-            : `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%`;
+          const prevPart = funnel.prevTracked ? ` · 上期 ${fmt(st.prevCount || 0)} 次（${(st.prevRate || 0).toFixed(1)}%）` : "";
+          let sub;
+          if (i === 0) sub = `进入漏斗的访问 · 占${funnelBase !== r.sessions ? "可统计" : "全部"}访问 ${funnelBase ? ((st.count / funnelBase) * 100).toFixed(1) : "0.0"}%${prevPart}`;
+          else if (isOpt) sub = `可选步骤 · 经过人数占首步 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
+          else if (funnel.flex) sub = `从首步到达这一步的转化率 ${(st.rate || 0).toFixed(1)}%${prevPart}`;
+          else sub = `较上一步到达率 ${(100 - (st.drop || 0)).toFixed(1)}% · 流失 ${(st.drop || 0).toFixed(1)}%${prevPart}`;
           return `<div class="fn-step">
               <div class="fn-row">
-                <span class="fn-name" title="${esc(st.step)}"><i class="fn-idx">${i + 1}</i><em class="fn-tag${isEvent ? " is-event" : ""}">${isEvent ? "事件" : "页面"}</em><span class="fn-label">${esc(pageName(st.step))}</span></span>
+                <span class="fn-name" title="${esc(st.step)}"><i class="fn-idx">${i + 1}</i><em class="fn-tag${isEvent ? " is-event" : ""}">${isEvent ? "事件" : "页面"}</em>${isOpt ? `<em class="fn-tag is-opt">可选</em>` : ""}<span class="fn-label">${esc(pageName(st.step))}</span></span>
                 <span class="fn-val"><b>${fmt(st.count)}</b>${i > 0 ? `<em>${(st.rate || 0).toFixed(1)}%</em>` : ""}</span>
               </div>
               <div class="fn-bar"><i style="width:${w}%"></i></div>
@@ -1551,6 +1564,7 @@
             <span><small>完整完成</small><b>${fmt(funnel.completed)}</b></span>
             <span><small>整体转化率</small><b>${(funnel.rate || 0).toFixed(1)}<i>%</i></b></span>
             ${funnel.prevCompleted ? `<span><small>上期完成</small><b>${fmt(funnel.prevCompleted)}</b></span>` : ""}
+            ${funnel.prevTracked ? `<span><small>上期转化率</small><b>${(funnel.prevRate || 0).toFixed(1)}<i>%</i></b></span>` : ""}
           </div>
           ${fSpark}
           ${Array.isArray(funnel.sources) && funnel.sources.length ? `<div class="fn-sources" title="按完成会话的入口来源计数"><span class="fn-src-title">完成来源</span>${funnel.sources.map(([ref, n]) => `<em title="${esc(ref)}">${esc(prettySource(ref))}<b>${fmt(n)}</b></em>`).join("")}</div>` : (funnel.completed > 0 ? `<p class="fn-note">完成来源需要升级后产生的会话记录；旧数据只统计次数。</p>` : "")}
@@ -1568,7 +1582,7 @@
       }
       const funnelCard = `<div class="card funnel-card" id="funnelCard">
           <div class="card-head">
-            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序` : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
+            <div><h2 class="card-title">转化漏斗</h2><p class="card-sub">${funnel ? (funnel.flex ? `共 ${funnel.steps.length} 步 · 弹性模式：只要求首步与末步` : `共 ${funnel.steps.length} 步 · 按访问会话的先后顺序`) : "按访问会话的先后顺序，看每一步的到达与流失"}</p></div>
             ${canEdit && (funnel || configuredFunnel) ? `<button class="btn btn-ghost btn-sm" type="button" data-funnel-edit>${icon("edit")}<span>修改漏斗</span></button>` : ""}
           </div>
           <div class="card-body">${funnelBody}</div>
@@ -2893,6 +2907,21 @@
     const body = $("#shareBox");
     if (!body) return;
     const apiExample = `${location.origin}/api/stats?site=${site.id}&days=7&share=<令牌>`;
+    const apiKey = typeof site.apiKey === "string" ? site.apiKey : "";
+    const apiCmd = `curl -H "X-API-Key: ${apiKey || "<密钥>"}" "${location.origin}/api/stats?site=${site.id}&days=7"`;
+    const apiHtml = `<div class="badge-box api-box" id="apiBox">
+        <h4>只读 API 密钥</h4>
+        ${apiKey
+          ? `<div class="api-key-line"><code id="apiKeyText">${esc(apiKey)}</code></div>
+              <div class="api-key-acts">
+                <button class="btn btn-ghost btn-sm" type="button" data-copy="${esc(apiKey)}">复制密钥</button>
+                <button class="btn btn-ghost btn-sm" type="button" id="apiReset">重新生成</button>
+                <button class="btn btn-ghost btn-sm danger-text" type="button" id="apiRevoke">撤销</button>
+              </div>`
+          : `<div class="settings-actions"><button class="btn btn-soft btn-sm" type="button" id="apiCreate">生成 API 密钥</button></div>`}
+        <p class="modal-note" style="font-size:12.5px">给脚本或第三方工具只读读取这个站点的统计与会话（只对当前站点有效，不含站点配置、分享令牌与访客信息）。请求时带 <span class="ic">X-API-Key</span> 请求头或 <span class="ic">?key=</span> 参数，例如：</p>
+        <div class="code-block"><pre>${esc(apiCmd)}</pre><button class="code-copy" type="button" data-copy="${esc(apiCmd)}" title="复制命令" aria-label="复制命令">${icon("copy")}</button></div>
+      </div>`;
     const validShare = (shares || []).find((sh) => !sh.expired);
     const badgeToken = site.public ? "" : validShare ? "&share=" + encodeURIComponent(validShare.token) : "";
     const badgeUrl = `${location.origin}/api/badge?site=${encodeURIComponent(site.id)}&days=7&metric=uv${badgeToken}`;
@@ -2925,6 +2954,7 @@
         <div class="share-list" id="shareList">${shareRowsHtml(site, shares)}</div>
         <p class="modal-note" style="font-size:12.5px">分享链接只授予这个站点的只读看板与统计数据，不含站点管理权限，可随时撤销。只读 API 同样可用：<span class="ic">GET ${esc(apiExample)}</span>；或带请求头 <span class="ic">X-Share-Token</span>；站点设置可配置跨域来源白名单（CORS）。</p>
         ${badgeHtml}
+        ${apiHtml}
       </div>`;
     const errEl = $("#shareError");
     const fail = (msg) => { if (errEl) { errEl.textContent = msg; errEl.hidden = false; } };
@@ -2977,17 +3007,38 @@
         }
       });
     });
+    const apiDo = async (action, okMsg) => {
+      try {
+        const res = await api("/api/admin", { method: "POST", token: state.token, body: { action, site: site.id } });
+        site.apiKey = typeof res.apiKey === "string" ? res.apiKey : "";
+        renderShareBox(site, shares);
+        toast(okMsg);
+      } catch (err) {
+        fail(err.message || "操作失败，请稍后再试");
+      }
+    };
+    const apiCreate = $("#apiCreate");
+    if (apiCreate) apiCreate.addEventListener("click", () => { apiCreate.disabled = true; apiDo("apikey.reset", "API 密钥已生成"); });
+    const apiReset = $("#apiReset");
+    if (apiReset) apiReset.addEventListener("click", () => { apiReset.disabled = true; apiDo("apikey.reset", "API 密钥已重新生成"); });
+    const apiRevoke = $("#apiRevoke");
+    if (apiRevoke) apiRevoke.addEventListener("click", () => { apiRevoke.disabled = true; apiDo("apikey.revoke", "API 密钥已撤销"); });
   }
 
   async function loadShares(siteId) {
     const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "shares.list", site: siteId } });
-    return { shareList: Array.isArray(res.shares) ? res.shares : [] };
+    return {
+      shareList: Array.isArray(res.shares) ? res.shares : [],
+      apiKey: typeof res.apiKey === "string" ? res.apiKey : "",
+      apiKeyAt: Number(res.apiKeyAt) || 0,
+    };
   }
 
   async function openShareModal(site) {
     openModal("分享与只读 API", `<div id="shareBox"><div class="empty-mini">读取分享链接中…</div></div>`);
     try {
       const data = await loadShares(site.id);
+      site.apiKey = data.apiKey;
       renderShareBox(site, data.shareList);
     } catch (err) {
       const box = $("#shareBox");
@@ -3152,12 +3203,12 @@
     }).join("")}</datalist>`;
     const rowHtml = (val, i) => `<div class="fn-field" data-gl-row>
         <span class="fn-field-no">${i + 1}</span>
-        <input type="text" list="glList" maxlength="160" data-gl-input placeholder="${i === 0 ? "事件名或页面路径，例如 复制代码 或 /signup" : "再添加一个目标（可留空）"}" value="${esc(val || "")}" spellcheck="false" autocomplete="off">
+        <input type="text" list="glList" maxlength="160" data-gl-input placeholder="${i === 0 ? "事件名、页面路径或带属性条件，例如 下载 类型=PDF 或 /signup" : "再添加一个目标（可留空）"}" value="${esc(val || "")}" spellcheck="false" autocomplete="off">
         <button class="icon-btn fn-del" type="button" data-gl-del title="删除这个目标" aria-label="删除这个目标">${icon("close")}</button>
       </div>`;
     const rowsInit = current.length ? current : [""];
     openModal("设置转化目标", `<form class="modal-form fn-form" id="glForm" novalidate>
-        <p class="modal-note">最多 5 个目标：以 <span class="ic">/</span> 开头的是页面路径（按浏览量计数），其余按自定义事件名匹配（按事件次数计数）。转化率 = 转化次数 ÷ 访问次数；可手动输入，也可以从下拉建议里选。</p>
+        <p class="modal-note">最多 5 个目标：以 <span class="ic">/</span> 开头的是页面路径（按浏览量计数），其余按自定义事件名匹配（按事件次数计数）；事件后可加属性条件，写成「事件名 键=值」（例如 <span class="ic">下载 类型=PDF</span>，只按该属性值的次数计数，不统计来源）。转化率 = 转化次数 ÷ 访问次数。</p>
         <div class="fn-fields" id="glFields">${rowsInit.map(rowHtml).join("")}</div>
         <button class="btn btn-soft btn-sm fn-add" id="glAdd" type="button"${rowsInit.length >= 5 ? " disabled" : ""}>${icon("plus")}<span>添加目标</span></button>
         ${datalist}
@@ -3225,6 +3276,12 @@
         if (uniq.length > 5) return fail("最多设置 5 个转化目标。");
         if (uniq.some((v) => v[0] !== "/" && v.length > 40)) return fail("事件名最多 40 个字。");
         if (uniq.some((v) => v.length > 160)) return fail("页面路径太长了。");
+        if (uniq.some((v) => {
+          if (v[0] === "/") return false;
+          const m = /^(.+?)\s+[^\s=]{1,20}=[^=]{1,40}$/.exec(v);
+          const nm = m ? m[1].trim() : v;
+          return nm.length > 40 || v.length > 80;
+        })) return fail("事件名最多 40 个字；带属性条件写成「事件名 键=值」，键最多 20 字、值最多 40 字（如 下载 类型=PDF）。");
         const btn = $("#glSave");
         if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
         try {
@@ -3278,6 +3335,9 @@
         <p class="modal-note">按访客在一个会话里的先后顺序填写 2–6 步：以 <span class="ic">/</span> 开头的是页面路径，其余按自定义事件名匹配（例如 <span class="ic">复制代码</span>）。可手动输入，也可以从下拉建议里选。</p>
         <div class="fn-fields" id="fnFields">${current.map(rowHtml).join("")}</div>
         <button class="btn btn-soft btn-sm fn-add" id="fnAdd" type="button"${current.length >= 6 ? " disabled" : ""}>${icon("plus")}<span>添加一步</span></button>
+        <label class="check fn-flex-check"><input type="checkbox" id="fnFlex" ${site.funnelFlex ? "checked" : ""}>
+          <span><b>弹性漏斗</b><small>只要求访客完成第一步和最后一步，中间步骤可以跳过；仍会显示每步的经过人数。</small></span>
+        </label>
         ${datalist}
         <p class="form-error" id="fnError" hidden></p>
         <div class="modal-actions">
@@ -3319,10 +3379,13 @@
         if (last) last.focus();
       });
     }
-    const saveFunnel = async (list, okMsg) => {
-      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, funnel: list } });
+    const saveFunnel = async (list, okMsg, flex) => {
+      const res = await api("/api/admin", { method: "POST", token: state.token, body: { action: "sites.update", id: site.id, funnel: list, funnelFlex: !!flex } });
       state.sites = null;
-      if (res && res.site) site.funnel = Array.isArray(res.site.funnel) ? res.site.funnel : [];
+      if (res && res.site) {
+        site.funnel = Array.isArray(res.site.funnel) ? res.site.funnel : [];
+        site.funnelFlex = !!res.site.funnelFlex;
+      }
       closeModal();
       toast(okMsg);
       if (state.route.name === "site" && state.route.id === site.id) await refreshSite(site.id, state.siteReadOnly, { manual: true });
@@ -3338,7 +3401,8 @@
         const btn = $("#fnSave");
         if (btn) { btn.disabled = true; btn.textContent = "保存中…"; }
         try {
-          await saveFunnel(vals, "漏斗已保存");
+          const flexEl = $("#fnFlex");
+          await saveFunnel(vals, "漏斗已保存", !!(flexEl && flexEl.checked));
         } catch (err) {
           if (btn) { btn.disabled = false; btn.textContent = "保存漏斗"; }
           fail(err.message || "保存失败，请稍后再试。");
@@ -3350,7 +3414,7 @@
       clearBtn.addEventListener("click", async () => {
         clearBtn.disabled = true;
         try {
-          await saveFunnel([], "漏斗已清除");
+          await saveFunnel([], "漏斗已清除", false);
         } catch (err) {
           clearBtn.disabled = false;
           fail(err.message || "清除失败，请稍后再试。");
@@ -3697,7 +3761,7 @@
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 6.7 KB（terser 压缩后，gzip 传输约 3.0 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 7.2 KB（terser 压缩后，gzip 传输约 3.1 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
             <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
@@ -3877,12 +3941,16 @@
 
   async function loadTotpState() {
     let on = false;
+    let left = 0;
     try {
       const res = await api("/api/auth", { method: "POST", body: { action: "status" } });
       on = !!res.totp;
+      left = Number(res.recoveryLeft) || 0;
     } catch (err) {
       on = false;
     }
+    state.totpLeft = left;
+    if (!on) state.totpRecovery = null;
     renderTotpBox(on);
   }
 
@@ -3893,13 +3961,68 @@
       const m = $("#totpMsg");
       if (m) { m.textContent = text; m.hidden = false; }
     };
+    // 刚开启或重新生成后：一次性展示恢复码（离开本页后不再显示原文）
+    if (state.totpRecovery && state.totpRecovery.length) {
+      const codes = state.totpRecovery.slice();
+      box.innerHTML = `<p class="totp-state">${icon("check")} 恢复码已生成，请立即保存：每个恢复码只能使用一次，离开本页后不再显示。</p>
+        <div class="totp-codes" id="totpCodes">${codes.map((c) => `<code>${esc(c)}</code>`).join("")}</div>
+        <div class="settings-actions">
+          <button class="btn btn-soft btn-sm" type="button" id="totpRecoveryCopy">${icon("copy")}<span>复制全部</span></button>
+          <button class="btn btn-primary btn-sm" type="button" id="totpRecoveryDone">我已保存</button>
+        </div>
+        <p class="muted" style="font-size:12.5px">忘记带手机无法接收动态码时，在登录页「动态验证码」处输入其中一个恢复码即可登录。</p>`;
+      const cp = $("#totpRecoveryCopy");
+      if (cp) cp.addEventListener("click", async () => {
+        const ok = await copyText(codes.join("\n"));
+        toast(ok ? "恢复码已复制" : "复制失败，请手动选择复制");
+      });
+      const dn = $("#totpRecoveryDone");
+      if (dn) dn.addEventListener("click", () => {
+        state.totpRecovery = null;
+        renderTotpBox(on);
+      });
+      return;
+    }
     if (on) {
       box.innerHTML = `<p class="totp-state">${icon("check")} 两步验证已开启：登录时除账号密码外，还需输入手机验证器里的 6 位动态码。</p>
+        <p class="totp-state">${icon("check")} 备用恢复码：${state.totpLeft ? `剩余 ${state.totpLeft} 个` : "未生成或已用完"}（忘记带手机时可在登录页输入恢复码登录）。</p>
+        <div class="settings-actions"><button type="button" class="btn btn-soft btn-sm" id="totpRegenBtn">重新生成恢复码</button></div>
+        <form id="totpRecoveryForm" class="settings-form" novalidate hidden>
+          <label class="field" for="totpRecoverPwd"><span class="field-label">当前密码</span><input id="totpRecoverPwd" type="password" autocomplete="current-password" placeholder="输入当前密码后生成新的恢复码（旧的会全部作废）"></label>
+          <div class="settings-actions"><button type="submit" class="btn btn-primary btn-sm" id="totpRecoverBtn">生成新恢复码</button><button type="button" class="btn btn-soft btn-sm" id="totpRecoverCancel">取消</button></div>
+        </form>
         <form id="totpDisableForm" class="settings-form" novalidate>
           <label class="field" for="totpDisablePwd"><span class="field-label">当前密码</span><input id="totpDisablePwd" type="password" autocomplete="current-password" placeholder="输入当前密码后关闭两步验证"></label>
           <div class="settings-actions"><button type="submit" class="btn btn-soft" id="totpDisableBtn">关闭两步验证</button></div>
         </form>
         <p id="totpMsg" class="form-error" role="alert" hidden></p>`;
+      const regenBtn = $("#totpRegenBtn");
+      const recForm = $("#totpRecoveryForm");
+      if (regenBtn && recForm) regenBtn.addEventListener("click", () => {
+        recForm.hidden = !recForm.hidden;
+        if (!recForm.hidden) { const inp = $("#totpRecoverPwd"); if (inp) inp.focus(); }
+      });
+      const recCancel = $("#totpRecoverCancel");
+      if (recCancel && recForm) recCancel.addEventListener("click", () => { recForm.hidden = true; });
+      if (recForm) recForm.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const pwdEl = $("#totpRecoverPwd");
+        const pwd = pwdEl ? pwdEl.value : "";
+        if (!pwd) { showMsg("请输入当前密码。"); return; }
+        const rb = $("#totpRecoverBtn");
+        if (rb) { rb.disabled = true; rb.textContent = "生成中…"; }
+        try {
+          const res = await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-recovery", password: pwd } });
+          state.totpRecovery = Array.isArray(res.recovery) ? res.recovery : null;
+          state.totpLeft = state.totpRecovery ? state.totpRecovery.length : 0;
+          toast("恢复码已重新生成");
+          renderTotpBox(true);
+        } catch (ex) {
+          if (rb) { rb.disabled = false; rb.textContent = "生成新恢复码"; }
+          if (ex.status === 401) { clearToken(); showLogin("登录已过期，请重新登录。"); return; }
+          showMsg(ex.message || "生成失败，请稍后再试。");
+        }
+      });
       const f = $("#totpDisableForm");
       if (f) f.addEventListener("submit", async (ev) => {
         ev.preventDefault();
@@ -3911,6 +4034,8 @@
         try {
           await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-disable", password: pwd } });
           state.totpSetup = null;
+          state.totpRecovery = null;
+          state.totpLeft = 0;
           toast("两步验证已关闭");
           renderTotpBox(false);
         } catch (ex) {
@@ -3948,8 +4073,10 @@
         btn.disabled = true;
         btn.textContent = "正在开启…";
         try {
-          await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-enable", totpCode: code } });
+          const res = await api("/api/auth", { method: "POST", token: state.token, body: { action: "totp-enable", totpCode: code } });
           state.totpSetup = null;
+          state.totpRecovery = Array.isArray(res.recovery) ? res.recovery : null;
+          state.totpLeft = state.totpRecovery ? state.totpRecovery.length : 0;
           toast("两步验证已开启");
           renderTotpBox(true);
         } catch (ex) {
