@@ -138,5 +138,5 @@ GC_DATA_DIR=./data PORT=8080 npm start     # 等价于 node selfhost/server.mjs
 - **单实例**：数据是本地文件，请只运行一个容器副本，不要多个副本共用同一数据目录（文件写入已做临时文件 + 原子重命名，单进程并发安全）。
 - **无边缘加速**：静态资源由自己的服务器直接返回（内置 ETag / 304 与 gzip，缓存头与 Makers 版一致）；流量大时可以在前面加 CDN 缓存 `/app.js`、`/style.css`、`/t.js`、`/brand/*`，`/api/*` 不要缓存。
 - **无平台地理定位**：见上方「反向代理与 HTTPS」一节的说明。
-- **只暴露看板所需文件**：服务器采用白名单提供 `index.html`、`app.js`、`style.css`、`t.js`、`manifest.json`、`robots.txt`、`favicon.ico` 与 `brand/` 下的图标，不会把仓库里的 `.env`、`.secrets.json`、源码或文档暴露出去；`/healthz` 用于容器健康检查。
+- **只暴露看板所需文件**：服务器采用白名单提供 `index.html`、`privacy.html`、`app.js`、`style.css`、`t.js`、`manifest.json`、`robots.txt`、`favicon.ico` 与 `brand/` 下的图标，不会把仓库里的 `.env`、`.secrets.json`、源码或文档暴露出去；`/healthz` 用于容器健康检查。
 - **自身不终止 HTTPS**：由 Caddy / Nginx 等反向代理负责证书与 HTTPS。

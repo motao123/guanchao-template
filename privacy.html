@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>数据处理说明 · 观潮</title>
+  <meta name="description" content="观潮的数据处理说明：访客侧不写 Cookie、原始 IP 不落库、访客标识按年月作用域做 HMAC；说明采集字段、存储位置、保留期、导出与删除方式。">
+  <meta name="theme-color" content="#0E4C66">
+  <link rel="icon" href="./favicon.ico" sizes="any">
+  <link rel="icon" type="image/svg+xml" href="./brand/mark.svg">
+  <link rel="stylesheet" href="./style.css?v=39">
+  <style>
+    .policy-page { max-width: 980px; margin: 0 auto; padding: 34px 24px 72px; }
+    .policy-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 34px; }
+    .policy-brand { display: inline-flex; align-items: center; gap: 11px; color: var(--ink); }
+    .policy-brand img { width: 36px; height: 36px; border-radius: 10px; }
+    .policy-brand b { display: block; font-size: 18px; letter-spacing: 0.04em; }
+    .policy-brand small { display: block; font-size: 11.5px; color: var(--ink-3); letter-spacing: 0.06em; margin-top: 1px; }
+    .policy-top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .policy-hero { padding: 30px 32px; border-radius: 20px; background: linear-gradient(150deg, var(--sea) 0%, #0A3448 70%, #082736 100%); color: #F2FAFC; margin-bottom: 18px; position: relative; overflow: hidden; }
+    .policy-hero::after { content: ""; position: absolute; right: -60px; top: -90px; width: 300px; height: 300px; border-radius: 50%; background: radial-gradient(circle, rgba(76, 194, 210, 0.28), transparent 66%); pointer-events: none; }
+    .policy-hero small { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; letter-spacing: 0.14em; color: #8FD8E4; }
+    .policy-hero h1 { margin: 12px 0 10px; font-size: clamp(26px, 4vw, 36px); line-height: 1.25; color: #F5FBFC; }
+    .policy-hero p { max-width: 700px; font-size: 14px; line-height: 1.9; color: rgba(226, 240, 246, 0.86); }
+    .policy-meta { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: rgba(208, 228, 238, 0.78); }
+    .policy-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .policy-fact { padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .policy-fact b { display: block; font-size: 13px; color: var(--ink); }
+    .policy-fact span { display: block; margin-top: 3px; font-size: 12px; line-height: 1.65; color: var(--ink-3); }
+    .policy-card { padding: 26px 30px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); margin-top: 14px; box-shadow: var(--shadow-sm); }
+    .policy-card h2 { font-size: 18px; font-weight: 680; margin-bottom: 10px; color: var(--ink); }
+    .policy-card h3 { font-size: 14px; font-weight: 650; margin: 18px 0 6px; color: var(--ink); }
+    .policy-card p, .policy-card li { font-size: 13.5px; line-height: 1.9; color: var(--ink-2); }
+    .policy-card p + p { margin-top: 8px; }
+    .policy-card ul, .policy-card ol { margin: 6px 0 0; padding-left: 20px; list-style: disc; }
+    .policy-card ol { list-style: decimal; }
+    .policy-card li + li { margin-top: 3px; }
+    .policy-card strong { color: var(--ink); font-weight: 650; }
+    .policy-card code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 5px; background: var(--surface-3); color: var(--ink); }
+    .policy-formula { margin: 10px 0 4px; padding: 12px 14px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--line-2); font-family: var(--mono); font-size: 12px; line-height: 1.8; color: var(--ink); overflow-wrap: anywhere; }
+    .policy-table-wrap { margin-top: 10px; overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; }
+    .policy-table { width: 100%; border-collapse: collapse; min-width: 640px; }
+    .policy-table th { text-align: left; font-size: 12px; font-weight: 650; color: var(--ink-2); background: var(--surface-2); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    .policy-table td { vertical-align: top; padding: 10px 12px; border-bottom: 1px solid var(--line-2); font-size: 12.5px; line-height: 1.75; color: var(--ink-2); }
+    .policy-table tr:last-child td { border-bottom: 0; }
+    .policy-table td:first-child { white-space: nowrap; font-weight: 600; color: var(--ink); }
+    .policy-note { margin-top: 12px; padding: 11px 14px; border-radius: 10px; background: var(--surface-2); border-left: 3px solid var(--aqua); font-size: 12.5px; line-height: 1.8; color: var(--ink-2); }
+    .policy-footer { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--ink-3); }
+    .policy-footer a, .policy-card a { color: var(--aqua); text-decoration: underline; text-underline-offset: 2px; }
+    @media (max-width: 860px) {
+      .policy-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .policy-card { padding: 20px 18px; }
+      .policy-hero { padding: 24px 20px; }
+      .policy-page { padding: 20px 14px 52px; }
+    }
+    @media (max-width: 480px) {
+      .policy-facts { grid-template-columns: 1fr; }
+      .policy-top { align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <div class="policy-page">
+    <header class="policy-top">
+      <a class="policy-brand" href="./">
+        <img src="./brand/mark.svg" alt="">
+        <span><b>观潮</b><small>轻量网站流量统计</small></span>
+      </a>
+      <div class="policy-top-actions">
+        <button class="btn btn-soft btn-sm" id="policyTheme" type="button">深色模式</button>
+        <a class="btn btn-soft btn-sm" href="./">返回控制台</a>
+      </div>
+    </header>
+
+    <main>
+    <section class="policy-hero">
+      <small>DATA PROCESSING · 数据处理说明</small>
+      <h1>看见每一次到访，不打扰每一位访客</h1>
+      <p>这份说明如实列出观潮会采集什么、不采集什么、访客标识怎么生成、数据存在哪里、保留多久、如何导出与删除。没有夸大的“零数据”“完全匿名”承诺；如果你要把它写进自己站点的隐私声明，请以实际部署配置和本页为准。</p>
+      <div class="policy-meta">
+        <span>适用版本：观潮 v1.2.0</span>
+        <span>更新日期：2026-12-30</span>
+        <span>适用对象：观潮软件 · EdgeOne Makers 版 · Docker / 自托管版</span>
+      </div>
+    </section>
+
+    <div class="policy-facts" aria-label="四个要点">
+      <div class="policy-fact"><b>访客侧无 Cookie</b><span>统计脚本不写 Cookie、不读写 localStorage / sessionStorage。</span></div>
+      <div class="policy-fact"><b>原始 IP 不落库</b><span>IP 只参与访客哈希与内存限流，不写入事件、聚合或日志。</span></div>
+      <div class="policy-fact"><b>按月作用域去重</b><span>同月内可跨天去重与识别回访，次月自动换新，不跨月关联。</span></div>
+      <div class="policy-fact"><b>数据留在自己手里</b><span>存在部署者自己的 EdgeOne 项目或服务器数据卷里，可导出、可删除。</span></div>
+    </div>
+
+      <section class="policy-card" id="scope">
+        <h2>一、适用范围与角色</h2>
+        <p>观潮是一套可自托管、可部署到 EdgeOne Makers 的轻量网站流量统计软件。你正在访问的统计服务由该站点的<strong>部署者</strong>运营，数据存在部署者自己的账号或服务器里，不由观潮项目方统一收取。公开实例 <code>chao.imotao.com</code> 与演示站 <code>guanchao-demo.imotao.com</code> 都是相互独立的部署。</p>
+        <p>本页描述观潮软件本身的默认行为；部署者可以通过站点设置开启公开看板、分享链接、只读 API、异常提醒 Webhook 等，也可以设置数据保留期。若你是站长，可直接以本页为基础，按你实际启用的功能调整后放进自己网站的隐私声明。本页不构成法律意见。</p>
+      </section>
+
+      <section class="policy-card" id="collect">
+        <h2>二、采集哪些数据，用来做什么</h2>
+        <p>统计脚本 <code>t.js</code> 只在你的网站页面加载后上报；<strong>同一站点、同一自然月内</strong>的同一访客会被归并统计。各字段的用途和上限如下（超出部分会被截断或丢弃）：</p>
+        <div class="policy-table-wrap" role="region" aria-label="采集字段与用途表" tabindex="0">
+          <table class="policy-table">
+            <thead><tr><th>类别</th><th>具体内容</th><th>用途 / 边界</th></tr></thead>
+            <tbody>
+              <tr><td>页面浏览</td><td>规范化后的页面路径（去掉 hash 与 <code>utm_*</code>、<code>fbclid</code> 等跟踪参数，保留业务参数，最长 160 字）；浏览器页面标题（<code>document.title</code>，最长 80 字）；站内搜索词（从常见搜索参数 <code>q / wd / keyword / keywords / kw / query / search / s</code> 提取，最长 40 字）</td><td>页面排行、入口 / 退出、搜索词、页面标题显示；不保存完整目标地址与多余参数</td></tr>
+              <tr><td>来源与推广</td><td>来源域名（只取 host，去掉 <code>www.</code>，站内跳转记为直接访问）；<code>utm_source / utm_medium / utm_campaign</code> 拼成的归类标签（最长 96 字，每段最长 40 字）</td><td>来源、渠道归类、推广明细、转化归因</td></tr>
+              <tr><td>设备与浏览器</td><td>由 User-Agent 推断的设备类型、浏览器、操作系统；浏览器语言（最长 16 字，如 <code>zh-cn</code>）；屏幕宽度档位（<code>xs</code>–<code>xxl</code> 六档，不存分辨率）；国家 / 地区码（优先平台头，否则由浏览器时区推断；时区本身不落库）</td><td>设备、浏览器、系统、语言、屏幕、地区分布</td></tr>
+              <tr><td>访问会话</td><td>同一访客 30 分钟无新浏览即断开；会话内的页面与事件步骤（连续重复合并，最多 16 步）；入口来源；停留时长、页数、跳出</td><td>访问次数、跳出率、平均停留、页面流向、常见路径、转化漏斗</td></tr>
+              <tr><td>内容与性能</td><td>滚动深度百分比（0–100）；可见阅读时长（0–1800 秒）；LCP、FCP、TTFB、CLS、DOMContentLoaded 与完整加载耗时（仅数值）；加载性能每页每次加载上报一次</td><td>内容阅读、加载性能、较慢页面；不支持的性能项会跳过</td></tr>
+              <tr><td>错误与体验</td><td>脚本错误信息（最长 120 字，不含堆栈、行号、输入内容；可附站长在 script 标签设置的版本 / 环境，最长 20 / 16 字）；同一元素 1 秒内被连续点击 3 次及以上的元素描述（元素类型 + 最多 24 字可见文字 + 页面，每次加载每元素只报一次）；表单提交的标识（表单 <code>name / id / action</code>，最长 24 字，不含输入内容）</td><td>脚本错误、体验信号、表单提交自动事件；不计入浏览量</td></tr>
+              <tr><td>外链、下载与自定义事件</td><td>自动记录外链点击的目标域名、常见文件下载的文件名；自定义事件名（最长 40 字）与最多 5 个属性（键最长 20 字、值最长 40 字）；不记录完整外链地址、表单输入内容</td><td>事件排行、转化目标、漏斗、属性分布；数据由站长通过 <code>track()</code> 或 <code>data-gc-*</code> 主动提供</td></tr>
+              <tr><td>访客标识</td><td><code>HMAC-SHA256(站点盐, 年月|站点编号|原始IP|User-Agent)</code> 取前 14 位十六进制（详见下节）</td><td>访问去重、新老访客、回访与留存；原始 IP 不落库</td></tr>
+              <tr><td>服务端时间与访问记录</td><td>服务器接收时间；用于结算的站点时区配置；登录尝试记录（时间、成功 / 失败、验证方式、浏览器与系统，不含 IP，最多 20 条）</td><td>按自然日切分、小时分布、账号安全</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="policy-note">统计脚本支持通过 script 标签关闭部分自动采集：<code>data-clicks="off"</code> 关闭外链 / 下载自动事件，<code>data-forms="off"</code> 关闭表单提交自动事件，<code>data-dnt="off"</code> 不遵守 Do Not Track；单个元素或表单可加 <code>data-no-track</code> 跳过。站点设置中的「忽略路径」会在入库前丢弃命中页面的上报。</div>
+      </section>
+
+      <section class="policy-card" id="not-collect">
+        <h2>三、不采集什么</h2>
+        <ul>
+          <li><strong>访客侧不写 Cookie、不读写 localStorage / sessionStorage</strong>，不设置第三方标识，不做跨站追踪。管理控制台会使用浏览器本地存储保存管理员登录状态、主题与界面偏好；这与访客统计脚本无关。</li>
+          <li><strong>不保存访客原始 IP</strong>：原始 IP 只在请求处理时参与访客哈希计算与内存限流计数（通常 1–2 分钟内过期），不写入事件明细、日聚合、导出文件或观潮自身日志。<em>部署平台（如 EdgeOne Makers）或你自己的反向代理可能按其访问日志策略记录请求 IP，这不在观潮软件控制范围内，请以平台 / 服务器配置为准。</em></li>
+          <li><strong>不采集</strong>：完整 URL 与跟踪参数（路径只保留规范化后的业务参数）、原始 User-Agent、鼠标轨迹、录屏、会话回放、热力图、输入内容、键盘记录、跨设备身份、身份证件、支付信息，以及任何用于广告画像的数据。</li>
+          <li><strong>不向第三方出售或共享数据</strong>；不调用第三方统计、广告、字体或 CDN 脚本。唯一可能的外发是站长主动配置的异常提醒 / 报告 Webhook（见第六节）。</li>
+          <li><strong>不阻止页面正常使用</strong>：统计脚本异步加载，失败不影响页面；表单提交只旁路上报，不拦截提交。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card" id="visitor-id">
+        <h2>四、访客标识与「按月作用域」</h2>
+        <p>为了在没有 Cookie 的前提下区分“同一位访客”和“新访客”，服务端会为每次页面浏览计算一个 14 位十六进制标识：</p>
+        <div class="policy-formula">标识 = hex( HMAC-SHA256( 站点盐, "YYYY-MM|站点编号|原始IP|User-Agent" ) ).slice(0, 14)</div>
+        <ul>
+          <li><strong>站点盐</strong>：首次初始化管理员时随机生成 48 位十六进制随机值并保存在该站点的 <code>meta/auth.json</code> 中；也可由部署者通过环境变量 <code>HASH_SALT</code> 指定。盐按站点隔离，不同站点之间不通用。</li>
+          <li><strong>年月（YYYY-MM）按站点时区切分</strong>，并作为 HMAC 输入的一部分。效果上等同于每月轮换访客标识：同一访客在同一个自然月内、IP 与 User-Agent 不变的条件下会得到相同标识，因此可以做跨天去重、新老访客判断、留存与回访间隔；进入下一个自然月后标识自动变化，跨月不关联，会被算作新访客。实现上站点盐本身固定、不逐月改变，变化的是 HMAC 输入里的年月。</li>
+          <li><strong>边界</strong>：同一访客切换网络 / 设备 / 浏览器（IP 或 UA 变化）会被算作不同访客；单日超过 5,000 位访客时，日聚合只保留 5,000 个访客哈希，之后的 UV、新老访客与留存等为近似值；跨月后旧标识不会与新标识拼接。</li>
+          <li><strong>历史数据</strong>：日聚合 <code>agg/</code> 中保存当天访客哈希数组（最多 5,000 个/天），用于区间 UV 并集、新老访客、到访天数、回访间隔与留存计算；这些旧哈希会保留到站点数据保留期结束、站长清空统计或删除站点为止，不会因为进入下个月就自动擦除历史聚合中的旧哈希——它们只代表历史统计，不用于跨月关联新访客。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card" id="dnt">
+        <h2>五、Do Not Track、本地地址与机器人过滤</h2>
+        <ul>
+          <li>默认尊重浏览器的 <strong>Do Not Track</strong>：当浏览器发送 DNT 信号时，<code>t.js</code> 不上报任何数据。站长可在 script 标签加 <code>data-dnt="off"</code> 关闭这一行为（一般不建议）。</li>
+          <li>脚本在 <code>localhost</code>、<code>127.0.0.1</code>、<code>::1</code>、<code>*.local</code> 与 <code>file://</code> 等本地 / 非 HTTP(S) 地址不初始化、不上报；适合本地开发不被污染。</li>
+          <li>服务端会过滤常见机器人、预取（prefetch / prerender）请求；同一 IP 每分钟最多 120 次上报（实例内存限流），避免脚本刷量。限流在内存中按 IP 计数，不落库。</li>
+          <li>浏览器插件或广告拦截器可能拦截统计脚本，此时不会产生任何数据；这属于访问者主动选择，观潮不会绕过。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card" id="storage">
+        <h2>六、数据存在哪里、保留多久、如何导出与删除</h2>
+        <h3>存储位置</h3>
+        <ul>
+          <li><strong>EdgeOne Makers 版</strong>：数据存在部署者自己的 EdgeOne Pages Blob 中（项目与 Blob store 属于部署者账号）；<strong>Docker / 自托管版</strong>：存在部署者服务器 / NAS 的本地数据卷（默认 <code>/data</code>，键名与 Blob 一致）。两种方式都不经过观潮项目方的服务器。</li>
+          <li>键结构：<code>meta/</code>（管理员账号哈希、站点配置、分享令牌、提醒去重记录）、<code>ev/</code>（当天原始事件明细）、<code>hour/</code>（小时聚合缓存）、<code>agg/</code>（日聚合，最终统计）。</li>
+          <li><strong>当天明细</strong>在次日第一次读取或结算时聚合为日聚合，随后删除明细与小时缓存；实时视图 / 最近访问 / 最近会话只读当天明细，跨天后不再保留。</li>
+        </ul>
+        <h3>保留期</h3>
+        <ul>
+          <li>每个站点可设保留期：<strong>永久保留（默认）</strong>，或 90 / 180 / 365 / 730 / 1825 天。设为 N 天后，早于“今天往前 N-1 天”的日聚合、明细与小时缓存会在下次读取看板或保存站点设置时清理。</li>
+          <li>清理不是独立定时任务：长期无人访问的站点，过期数据会等到下一次读取或保存设置时才清理；需要立即清理可在「站点」页清空统计数据或删除站点。</li>
+          <li>站点配置、管理员账号哈希和分享令牌不随统计保留期清理；删除站点时一并删除该站点的明细、小时缓存、日聚合、分享令牌与提醒去重记录（不可恢复）。</li>
+        </ul>
+        <h3>导出、删除与备份</h3>
+        <ul>
+          <li><strong>导出</strong>：看板可导出当前区间的 CSV；最近会话弹窗可导出当天会话 CSV；站点页可导出配置备份 JSON（只含站点配置与分享令牌，不含统计原始数据、管理员账号）。</li>
+          <li><strong>清空 / 删除</strong>：「站点」页可清空某站点的统计数据（保留站点配置与分享令牌），或删除整个站点（数据不可恢复）；Docker 版还可以直接备份 / 删除数据卷文件。</li>
+          <li><strong>不保存原始事件导出</strong>：观潮只提供聚合后的看板 CSV 与会话 CSV，不导出每位访客的原始事件明细；这减少了数据被二次识别的风险，也意味着无法从观潮还原单个访客的完整浏览历史。</li>
+        </ul>
+        <div class="policy-note">演示站的示例数据是合成数据，由管理员手动生成；演示站不采集真实访客上报（对 demo 站点的上报会被丢弃）。</div>
+      </section>
+
+      <section class="policy-card" id="third-party">
+        <h2>七、第三方与可选外发</h2>
+        <ul>
+          <li>观潮控制台不加载第三方字体、统计 SDK、广告或 CDN 脚本；统计脚本 <code>t.js</code> 由部署者自己的域名提供。托管平台（EdgeOne Makers、你的服务器 / 反向代理、DNS 服务商）会按其服务条款处理网络请求与访问日志，这是部署基础设施的一部分。</li>
+          <li><strong>可选 Webhook</strong>：站长可在站点设置里填写企业微信 / 飞书 / 钉钉群机器人或自建 HTTPS 地址，用于接收异常提醒或手动推送周报 / 月报文字。启用后，相关摘要会发送到站长指定的地址；未配置时不产生任何外部请求。Webhook 地址保存在站点配置中，只对管理接口可见。</li>
+          <li>公开看板 / 分享链接 / 只读 API / 公开数据徽标由站长主动开启；开启后，知道链接或令牌的人可以读取该站点的统计（不含原始 IP、访客哈希与管理员凭据）。分享令牌与只读 API 密钥可随时在控制台修改或撤销。</li>
+        </ul>
+      </section>
+
+      <section class="policy-card" id="changes">
+        <h2>八、更新与联系</h2>
+        <p>本说明随功能变化更新；更新日期会标在页面顶部。若你发现文案与代码行为不一致，请以代码（<code>cloud-functions/api/collect.js</code>、<code>_auth.js</code>、<code>docs/storage.md</code>）为准并欢迎反馈。</p>
+        <p>公开模板与演示源码：<a href="https://github.com/motao123/guanchao-template" target="_blank" rel="noopener">motao123/guanchao-template</a> · <a href="https://github.com/motao123/guanchao-demo" target="_blank" rel="noopener">motao123/guanchao-demo</a>。如果你访问的站点由第三方站长部署，请联系该站长处理与该站点有关的数据请求。</p>
+      </section>
+    </main>
+
+    <footer class="policy-footer">
+      <span>观潮 · 轻量网站流量统计 · 数据处理说明（v1.2.0，2026-12-30）</span>
+      <span><a href="./">返回控制台</a></span>
+    </footer>
+  </div>
+
+  <script>
+    (function () {
+      var btn = document.getElementById("policyTheme");
+      function apply(theme) {
+        document.documentElement.setAttribute("data-theme", theme);
+        if (btn) btn.textContent = theme === "dark" ? "浅色模式" : "深色模式";
+      }
+      try {
+        var saved = localStorage.getItem("gc_theme");
+        if (!saved) saved = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        apply(saved);
+      } catch (e) { apply("light"); }
+      if (btn) btn.addEventListener("click", function () {
+        var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        apply(next);
+        try { localStorage.setItem("gc_theme", next); } catch (e) {}
+      });
+    })();
+  </script>
+</body>
+</html>

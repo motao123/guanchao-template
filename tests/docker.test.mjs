@@ -95,6 +95,16 @@ test("独立服务器：静态资源白名单、缓存、ETag 与 gzip", async (
     assert.equal(r.headers["cache-control"], "no-cache");
     assert.match(r.body.toString(), /观潮/);
 
+    // 公开数据处理说明：Docker 静态白名单可访问，且为 no-cache；Dockerfile 同步 COPY
+    r = await rawRequest(base + "/privacy.html");
+    assert.equal(r.status, 200);
+    assert.match(r.headers["content-type"], /text\/html/);
+    assert.equal(r.headers["cache-control"], "no-cache");
+    assert.match(r.body.toString(), /数据处理说明/);
+    assert.match(r.body.toString(), /HMAC-SHA256/);
+    const dockerfile = await fs.readFile(path.join(ROOT, "Dockerfile"), "utf8");
+    assert.match(dockerfile, /COPY[^\n]*privacy\.html/);
+
     r = await rawRequest(base + "/app.js");
     assert.equal(r.status, 200);
     assert.match(r.headers["cache-control"], /immutable/);
@@ -119,7 +129,7 @@ test("独立服务器：静态资源白名单、缓存、ETag 与 gzip", async (
     assert.equal(r.status, 200);
     assert.match(r.headers["content-type"], /image\/svg\+xml/);
 
-    for (const p of ["/.secrets.json", "/package.json", "/selfhost/server.mjs", "/cloud-functions/api/_core.js", "/docs/limits.md", "/brand/../package.json", "/brand/x.js", "/.env"]) {
+    for (const p of ["/.secrets.json", "/package.json", "/selfhost/server.mjs", "/cloud-functions/api/_core.js", "/docs/limits.md", "/CHANGELOG.md", "/LICENSE", "/brand/../package.json", "/brand/x.js", "/.env"]) {
       r = await rawRequest(base + p);
       assert.equal(r.status, 404, p);
     }

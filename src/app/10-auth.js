@@ -64,7 +64,7 @@
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
         <p class="login-tip">登录状态保存在这台设备的浏览器里，7 天内免登录。</p>
-        <p class="login-tip">忘记密码？在 Makers 控制台删除 Blob 存储里的 <span class="ic">meta/auth.json</span>，刷新页面后重新设置。</p>`;
+        <p class="login-tip">忘记密码？EdgeOne Makers：在控制台删除 Blob 存储里的 <span class="ic">meta/auth.json</span> 后刷新页面；Docker / 自托管：删除数据卷里的 <span class="ic">meta/auth.json</span> 并重启容器。已统计的数据不受影响，重新打开站点即可重设管理员。</p>`;
     }
     box.innerHTML = html;
     const img = $("#authCaptchaImg");

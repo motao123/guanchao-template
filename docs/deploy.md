@@ -22,7 +22,7 @@
 
 修改密码：控制台「设置」页输入当前密码、新密码和验证码；改完后其他设备上的登录状态立即失效。
 
-忘记密码：在 Makers 控制台删除 Blob 存储里的 `meta/auth.json`，重新打开站点即可重新设置管理员账号；已统计的数据不受影响。
+忘记密码：EdgeOne Makers 在控制台删除 Blob 存储里的 `meta/auth.json`，重新打开站点即可重新设置管理员账号；Docker / 自托管删除数据卷里的 `meta/auth.json` 并重启容器（见 [docker.md](docker.md)）。已统计的数据不受影响。
 
 ## 维护者命令
 
@@ -41,7 +41,9 @@ edgeone makers env set HASH_SALT "<随机盐>" -e production
 
 > 本项目 Provider 为 Cnb，部署源是 CNB 仓库 `code_free/guanchao`（GitHub 镜像 `motao123/guanchao` 仅同步代码，不参与部署），由 `main` 分支 push 触发的 webhook 自动部署到 EdgeOne Makers；`edgeone makers deploy` 只适用于 Upload 型项目，不要对本项目使用。
 
-发布前检查：改 `src/app/*.js` 后先 `npm run build:app`，再 `npm test`；改了 `index.html` / `app.js` / `style.css` 要把 `index.html` 里的 `?v=` 数字加一；改了 `selfhost/` 或 Docker 文件也跑一次 `npm test`（含 Docker 运行时测试，不需要本机安装 Docker，若改了静态资源清单同步更新 `selfhost/server.mjs` 的白名单与 `Dockerfile` 的 COPY）。演示版仓库单独提交推送，`git push origin main` 同推 CNB 与 GitHub 镜像。
+同步模板 / 演示仓库时，记得一并同步 `privacy.html`、`LICENSE`、`CHANGELOG.md` 与 `?v=39`（模板仓库当前由维护者手工同步）。
+
+发布前检查：改 `src/app/*.js` 后先 `npm run build:app`，再 `npm test`；改了 `index.html` / `app.js` / `style.css` 要把 `index.html` 里的 `?v=` 数字加一（当前为 `?v=39`）；改了 `selfhost/` 或 Docker 文件也跑一次 `npm test`（含 Docker 运行时测试，不需要本机安装 Docker，若改了静态资源清单同步更新 `selfhost/server.mjs` 的白名单与 `Dockerfile` 的 COPY，包括 `privacy.html`）。演示版仓库单独提交推送，`git push origin main` 同推 CNB 与 GitHub 镜像。
 
 ## 完整目录结构
 
@@ -55,6 +57,8 @@ scripts/
   build-app.mjs         前端合并脚本（src/app/*.js → app.js，npm run build:app）
 src/app/                前端源码（15 个按功能拆分的源文件，按文件名顺序拼接为 app.js）
 index.html              控制台单页（登录 / 总览 / 看板 / 站点 / 接入指南 / 设置）
+privacy.html            公开《数据处理说明》（Docker 静态白名单可访问）
+LICENSE / CHANGELOG.md  MIT 许可证与版本变更记录
 app.js                  前端产物（由 src/app/*.js 拼接生成，不要直接改；手写 SVG 图表）
 style.css               样式（浅色 + 深色主题变量）
 t.js                    统计脚本（terser 压缩后约 8.3 KB、gzip 后约 3.4 KB，无依赖）

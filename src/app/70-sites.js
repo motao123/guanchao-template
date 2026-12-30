@@ -119,6 +119,19 @@
     };
   }
 
+  function randomSiteSlug() {
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let s = "site-";
+    try {
+      const arr = new Uint32Array(6);
+      crypto.getRandomValues(arr);
+      for (let i = 0; i < 6; i++) s += chars[arr[i] % chars.length];
+    } catch (err) {
+      for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return s;
+  }
+
   function openSiteForm(site) {
     const editing = !!site;
     const labelsText = Object.entries(site && site.labels && typeof site.labels === "object" ? site.labels : {}).map(([k, v]) => `${k} = ${v}`).join("\n");
@@ -131,18 +144,29 @@
     const notesText = site && Array.isArray(site.notes) ? site.notes.map((n) => `${n.d} = ${n.t}`).join("\n") : "";
     const hook = site && site.webhook ? site.webhook : null;
     const hookTypes = [["auto", "自动识别（按域名）"], ["wecom", "企业微信机器人"], ["feishu", "飞书机器人"], ["dingtalk", "钉钉机器人"], ["json", "通用 JSON Webhook"]];
+    const hasAdvanced = !!(site && (
+      (site.exclude && site.exclude.length) || (site.goals && site.goals.length) || site.goal ||
+      Object.keys(site.labels || {}).length || (site.groups || []).length || Number(site.retention) ||
+      (site.cors || []).length || (site.notes || []).length || site.webhook || site.public
+    ));
+    const generatedId = editing ? site.id : randomSiteSlug();
     openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
         <label class="field"><span class="field-label">站点名称</span>
           <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
         </label>
         <label class="field"><span class="field-label">站点编号</span>
-          <input id="sfId" type="text" maxlength="24" placeholder="小写字母、数字或短横线，例如 tools" value="${esc(site ? site.id : "")}" ${editing ? "disabled" : ""} spellcheck="false">
-          <span class="field-hint">脚本里的 data-site 用它；创建后不能修改。</span>
+          <div class="field-row">
+            <input id="sfId" type="text" maxlength="24" placeholder="小写字母、数字或短横线，例如 tools" value="${esc(generatedId)}" ${editing ? "disabled" : ""} spellcheck="false" autocomplete="off">
+            ${editing ? "" : `<button type="button" class="field-inline-btn" id="sfIdRegen" title="重新生成站点编号">换一个</button>`}
+          </div>
+          <span class="field-hint">${editing ? "站点编号创建后不能修改，脚本里的 data-site 用它。" : "已自动生成，可直接使用，也可以改成好记的编号（2–24 位小写字母、数字或短横线）；创建后不能修改。"}</span>
         </label>
         <label class="field"><span class="field-label">允许的域名</span>
           <textarea id="sfDomains" placeholder="tools.imotao.com&#10;*.imotao.com" spellcheck="false">${esc((site && site.domains ? site.domains : []).join("\n"))}</textarea>
-          <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。</span>
+          <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。如果同时用 example.com 和 www.example.com，建议两个都填，或写成 *.example.com。</span>
         </label>
+        <details class="advanced-fields" id="siteAdvanced"${hasAdvanced ? " open" : ""}>
+        <summary>高级设置（可选）</summary>
         <label class="field"><span class="field-label">忽略路径（可选）</span>
           <textarea id="sfExclude" placeholder="/admin&#10;/preview/*" spellcheck="false">${esc((site && site.exclude ? site.exclude : []).join("\n"))}</textarea>
           <span class="field-hint">每行一条，也可以用逗号分隔；<span class="ic">/admin</span> 会忽略 /admin 及其下的页面，支持 <span class="ic">*</span> 通配符。命中的访问不会记入统计。</span>
@@ -188,6 +212,7 @@
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
         </label>
+        </details>
         <p class="form-error" id="sfError" hidden></p>
         <div class="modal-actions">
           <button type="button" class="btn btn-soft" data-close="1">取消</button>
@@ -198,6 +223,14 @@
     const form = $("#siteForm");
     const errEl = $("#sfError");
     const fail = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
+    const regenBtn = $("#sfIdRegen");
+    if (regenBtn) regenBtn.addEventListener("click", () => {
+      const input = $("#sfId");
+      if (!input) return;
+      input.value = randomSiteSlug();
+      input.focus();
+      input.select();
+    });
     const hookTest = $("#sfHookTest");
     const hookMsg = $("#sfHookMsg");
     if (hookTest) {
@@ -263,8 +296,15 @@
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
-        toast(editing ? "站点已保存" : "站点已创建");
-        await onRoute();
+        if (editing) {
+          toast("站点已保存");
+          await onRoute();
+        } else {
+          toast("站点已创建，接下来把接入代码放到你的网站上");
+          const target = `#/site/${encodeURIComponent(id)}`;
+          if (location.hash === target) await onRoute();
+          else location.hash = target;
+        }
       } catch (err) {
         btn.disabled = false;
         btn.textContent = label;

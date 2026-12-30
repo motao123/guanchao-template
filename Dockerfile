@@ -16,7 +16,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 
 COPY cloud-functions ./cloud-functions
 COPY selfhost ./selfhost
-COPY index.html app.js style.css t.js manifest.json robots.txt favicon.ico ./
+COPY index.html privacy.html app.js style.css t.js manifest.json robots.txt favicon.ico ./
 COPY brand ./brand
 
 RUN mkdir -p /data && chown -R node:node /data

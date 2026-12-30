@@ -17,20 +17,20 @@
       <div class="guide-wrap">
         <div class="guide-steps">
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">1</span><h3>新建站点，拿到站点编号</h3></div>
+            <div class="step-head"><span class="step-no">1</span><h2>新建站点，拿到站点编号</h2></div>
             <p>到「站点」页新建站点，填写站点名称和允许的域名（例如 <span class="ic">tools.imotao.com</span>）。每个站点有一个短编号（例如 <span class="ic">tools</span>），统计脚本靠它区分数据；不想统计的页面（如 <span class="ic">/admin</span>）可以填进「忽略路径」。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">2</span><h3>把统计脚本放进网页</h3>${selector}</div>
+            <div class="step-head"><span class="step-no">2</span><h2>把统计脚本放进网页</h2>${selector}</div>
             <p>把下面这段代码放到网页的 <span class="ic">&lt;/head&gt;</span> 前或 <span class="ic">&lt;/body&gt;</span> 前。<span class="ic">defer</span> 会让它异步加载，不阻塞首屏。</p>
             <div class="code-block">
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 7.9 KB（terser 压缩后，gzip 传输约 3.3 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 8.3 KB（terser 压缩后，gzip 传输约 3.4 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
+            <div class="step-head"><span class="step-no">3</span><h2>记录自定义事件（可选）</h2></div>
             <p>外链点击与常见文件下载（pdf、zip、docx 等）会由脚本自动记为事件，例如 <span class="ic">外链 · github.com</span>、<span class="ic">下载 · report.pdf</span>，不需要额外代码；给 script 标签加 <span class="ic">data-clicks="off"</span> 可关闭，给单个链接加 <span class="ic">data-no-track</span> 可跳过。</p>
             <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内；还可以传第二个参数附上最多 5 个属性，例如 <span class="ic">guanchao.track(&quot;复制代码&quot;, { lang: &quot;zh&quot; })</span>：</p>
             <div class="code-block">
@@ -45,13 +45,14 @@
             <p class="muted" style="font-size:12.5px">单页应用里路由切换会自动补发浏览量，无需额外代码；最近会话弹窗里也能看到每次会话中发生的自定义事件。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">4</span><h3>打开看板确认</h3></div>
-            <p>进入该站点的看板，切到「今日」，能看到浏览量、最近 5 分钟动态就说明接好了。第一次访问通常一两秒内出现，若刚建好站点请等半分钟再试。</p>
+            <div class="step-head"><span class="step-no">4</span><h2>打开看板确认</h2></div>
+            <p>新建站点后会自动进入该站点的接入页：空数据时看板会显示接入代码与「等待首条数据」自检，每 4 秒自动检测一次，也可以点「立即检测」。收到第一条访问后会自动切换到看板。</p>
+            <p>如果一直提示还没有数据，先看接入页里的排查清单：脚本是否被广告拦截插件挡住、允许域名是否与实际访问域名一致（<span class="ic">www.</span> 前缀最容易漏）、浏览器是否开启 Do Not Track、页面是否被「忽略路径」排除。服务端会拒绝不在白名单里的域名，而浏览器端不会弹出报错。</p>
           </div>
         </div>
         <aside class="guide-side">
           <div class="card">
-            <h4>${icon("check")}采集了什么</h4>
+            <h2>${icon("check")}采集了什么</h2>
             <ul>
               <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）与页面标题（最多 80 字，用于页面排行显示）</span></li>
               <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
@@ -62,18 +63,19 @@
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
               <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、首次内容绘制 FCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
             </ul>
+            <p class="privacy-note">完整采集字段、访客标识 HMAC 公式、按月作用域边界、存储位置与保留期见 <a class="privacy-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a>。</p>
           </div>
           <div class="card">
-            <h4>${icon("shield")}不采集什么</h4>
+            <h2>${icon("shield")}不采集什么</h2>
             <ul>
               <li class="off">${icon("shield")}<span>不用 Cookie，不写浏览器本地存储</span></li>
-              <li class="off">${icon("shield")}<span>不保存访客原始 IP（按月加盐哈希后只用于去重）</span></li>
+              <li class="off">${icon("shield")}<span>不保存访客原始 IP（原始 IP 只参与按年月作用域的 HMAC 与内存限流，随后丢弃）</span></li>
               <li class="off">${icon("shield")}<span>不记录鼠标轨迹、不录屏、不跨站追踪</span></li>
-              <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报</span></li>
+              <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报；同月内可跨天去重，次月自动换新，旧哈希保留至保留期结束</span></li>
             </ul>
           </div>
           <div class="card">
-            <h4>${icon("wave")}小提示</h4>
+            <h2>${icon("wave")}小提示</h2>
             <ul>
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
@@ -112,12 +114,12 @@
       <div class="guide-wrap">
         <div class="guide-steps">
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">1</span><h3>登录账号</h3></div>
+            <div class="step-head"><span class="step-no">1</span><h2>登录账号</h2></div>
             <p>当前账号：<span class="ic">${esc(user)}</span></p>
             <p class="muted" style="font-size:12.5px">登录有效期为 7 天；修改密码后，其他设备上的登录状态会立即失效。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">2</span><h3>修改密码</h3></div>
+            <div class="step-head"><span class="step-no">2</span><h2>修改密码</h2></div>
             <form id="pwdForm" class="settings-form" novalidate>
               <label class="field" for="pwdOld"><span class="field-label">当前密码</span><input id="pwdOld" type="password" autocomplete="current-password" placeholder="请输入当前密码"></label>
               <label class="field" for="pwdNew"><span class="field-label">新密码</span><input id="pwdNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></label>
@@ -130,26 +132,34 @@
             </form>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">3</span><h3>两步验证</h3></div>
+            <div class="step-head"><span class="step-no">3</span><h2>两步验证</h2></div>
             <div id="totpBox"><p class="muted" style="font-size:12.5px">读取两步验证状态…</p></div>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">4</span><h3>最近登录</h3></div>
+            <div class="step-head"><span class="step-no">4</span><h2>最近登录</h2></div>
             <div id="loginLogBox"><p class="muted" style="font-size:12.5px">读取登录记录…</p></div>
           </div>
         </div>
         <aside class="guide-side">
           <div class="card">
-            <h4>${icon("shield")}安全提示</h4>
+            <h2>${icon("shield")}安全提示</h2>
             <ul>
               <li>${icon("check")}<span>密码只保存为加盐哈希，任何页面和接口都读不回原文</span></li>
               <li>${icon("check")}<span>登录状态 7 天有效，修改密码后其他设备立即失效</span></li>
-              <li>${icon("check")}<span>忘记密码：在 Makers 控制台删除 Blob 中的 meta/auth.json 后重新设置</span></li>
+              <li>${icon("check")}<span>忘记密码：EdgeOne Makers 在 Blob 存储删除 <span class="ic">meta/auth.json</span>；Docker / 自托管删除数据卷里的 <span class="ic">meta/auth.json</span> 并重启容器，然后重新设置。已统计的数据不受影响</span></li>
               <li>${icon("check")}<span>可开启两步验证（TOTP），用手机验证器生成 6 位动态码</span></li>
             </ul>
           </div>
           <div class="card">
-            <h4>${icon("logout")}退出登录</h4>
+            <h2>${icon("shield")}数据与隐私</h2>
+            <ul>
+              <li>${icon("check")}<span>访客侧无 Cookie、原始 IP 不落库；访客标识按年月作用域做 HMAC，同月内可跨天去重，次月换新</span></li>
+              <li>${icon("check")}<span>数据保留期在站点设置里配置（默认永久保留）；过期数据在读取看板或保存设置时清理</span></li>
+            </ul>
+            <p class="privacy-note">采集字段、HMAC 公式、跨天关联边界、存储与删除方式见 <a class="privacy-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a>。</p>
+          </div>
+          <div class="card">
+            <h2>${icon("logout")}退出登录</h2>
             <ul><li>${icon("check")}<span>在公共设备上用完建议退出，并考虑修改密码</span></li></ul>
             <button class="btn btn-soft btn-block" id="settingsLogout" type="button" style="margin-top:12px">退出登录</button>
           </div>

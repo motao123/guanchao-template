@@ -15,12 +15,18 @@
   }
 
   function markNav(name) {
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-nav") === name));
+    $$("#nav a").forEach((a) => {
+      const on = a.getAttribute("data-nav") === name;
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
   }
 
   async function onRoute() {
     clearInterval(state.timer);
     state.timer = null;
+    stopInstallWatch();
     closeDrawer();
     const route = parseRoute();
     state.route = route;
@@ -141,6 +147,34 @@
     }, 30000);
   }
 
+  /* 空数据站点的接入自检：每 4 秒轮询一次，最多 3 分钟；收到首条数据后由 paintSite 停止 */
+  function stopInstallWatch() {
+    if (state.installTimer) {
+      clearInterval(state.installTimer);
+      state.installTimer = null;
+    }
+    state.installStartedAt = 0;
+  }
+
+  function startInstallWatch(id, readOnly) {
+    if (readOnly || !state.token || state.installTimer) return;
+    const startedAt = Date.now();
+    state.installStartedAt = startedAt;
+    state.installTimer = setInterval(async () => {
+      if (state.route.name !== "site" || state.route.id !== id) { stopInstallWatch(); return; }
+      if (document.hidden) return;
+      const st = $("#installPollTxt");
+      if (Date.now() - startedAt > 180000) {
+        stopInstallWatch();
+        if (st) st.textContent = "已等待 3 分钟仍未收到数据，请按下方清单排查，或点「立即检测」重试。";
+        return;
+      }
+      const elapsed = Math.round((Date.now() - startedAt) / 1000);
+      if (st) st.textContent = `正在等待你的网站上报数据… 已等待 ${elapsed} 秒（每 4 秒自动检测一次）`;
+      await refreshSite(id, readOnly, { install: true });
+    }, 4000);
+  }
+
   async function refreshSite(id, readOnly, opts) {
     if (state.refreshing) return;
     state.refreshing = true;
@@ -156,10 +190,17 @@
       );
       const sameRange = (from && to ? data.from === from && data.to === to : data.days === state.siteDays) &&
         (data.cmpFrom || "") === (cmpFrom || "") && (data.cmpTo || "") === (cmpTo || "");
+      const emptyNow = data && data.range && data.range.pv === 0 && (!data.range.events || data.range.events.length === 0);
+      // 空站点轮询时保持当前接入引导 DOM 不动，避免每 4 秒重绘 / 重置滚动位置
+      if (opts && opts.install && emptyNow) {
+        state.lastStats = data;
+        return;
+      }
       if (state.route.name === "site" && state.route.id === id && sameRange) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;
         paintSite(data, readOnly, opts || {});
+        if (opts && opts.install) toast("已收到第一条访问，看板已更新");
       }
     } catch (err) {
       if (opts && opts.manual) toast(err.message || "刷新失败，请稍后再试");

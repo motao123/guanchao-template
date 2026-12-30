@@ -218,7 +218,7 @@
       if (!list.length) return { html: "", lines: [] };
       const rows = list.map(([k, v], i) => `<div class="weekly-row"><span>${i + 1}. ${esc(nameFn ? nameFn(k) : k)}</span><b>${fmt(v)}</b></div>`).join("");
       const lines = list.map(([k, v], i) => `  ${i + 1}. ${nameFn ? nameFn(k) : k}  ${v}`);
-      return { html: `<div class="weekly-block"><h4>${title}</h4>${rows}</div>`, lines: [title + "：", ...lines] };
+      return { html: `<div class="weekly-block"><h3>${title}</h3>${rows}</div>`, lines: [title + "：", ...lines] };
     };
     const pagePerf = (() => {
       const list = Array.isArray(r.pageStats) ? r.pageStats.slice(0, 5) : [];
@@ -229,7 +229,7 @@
         return `<div class="weekly-row"><span>${i + 1}. ${esc(labelOf(p))}</span><b>${fmt(pv)} · 跳出 ${br} · ${stay}</b></div>`;
       }).join("");
       const lines = list.map(([p, pv, sess, bounces, avgSec], i) => `  ${i + 1}. ${labelOf(p)}  浏览 ${pv} · 跳出 ${sess ? ((bounces / sess) * 100).toFixed(0) + "%" : "—"} · 停留 ${avgSec ? plainDur(avgSec) : "—"}`);
-      return { html: `<div class="weekly-block"><h4>页面表现</h4>${rows}</div>`, lines: ["页面表现：", ...lines] };
+      return { html: `<div class="weekly-block"><h3>页面表现</h3>${rows}</div>`, lines: ["页面表现：", ...lines] };
     })();
     const digest = computeDigest(data);
     const blocks = [
@@ -253,7 +253,7 @@
     const html = `<div class="weekly">
       <p class="weekly-sub">${esc(s.name || s.id || "")} · ${reportLabel} · 统计区间 ${esc(period)}（对比${cmpLabel}）</p>
       <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
-      ${digest.length ? `<div class="weekly-digest"><h4>数据解读</h4><ul>${digest.map((x) => `<li><span class="weekly-dg-tag ${x.tone}">${esc(x.label)}</span><span>${esc(x.text)}</span></li>`).join("")}</ul></div>` : ""}
+      ${digest.length ? `<div class="weekly-digest"><h3>数据解读</h3><ul>${digest.map((x) => `<li><span class="weekly-dg-tag ${x.tone}">${esc(x.label)}</span><span>${esc(x.text)}</span></li>`).join("")}</ul></div>` : ""}
       ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
       <div class="modal-actions weekly-actions">
         ${state.token && s.webhookOn ? `<button class="btn btn-soft" type="button" id="reportPush">推送到 Webhook</button>` : ""}

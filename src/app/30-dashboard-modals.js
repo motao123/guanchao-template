@@ -266,16 +266,16 @@
           <div><small>日均次数</small><b>${avg}</b></div>
           <div><small>占访问次数</small><b>${rate}</b></div>
         </div>
-        <h4 class="md-title">每日次数</h4>
+        <h3 class="md-title">每日次数</h3>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
-        ${devs.length || chans.length || pgs.length ? `<h4 class="md-title">分群与页面 <small>按事件发生时的会话 / 页面</small></h4>
+        ${devs.length || chans.length || pgs.length ? `<h3 class="md-title">分群与页面 <small>按事件发生时的会话 / 页面</small></h3>
         <div class="pd-split">
-          <div><h4 class="md-title">设备</h4>${mdRank(devs, (k) => DEVICE_NAMES[k] || k)}</div>
-          <div><h4 class="md-title">渠道</h4>${mdRank(chans, channelName)}</div>
+          <div><h3 class="md-title">设备</h3>${mdRank(devs, (k) => DEVICE_NAMES[k] || k)}</div>
+          <div><h3 class="md-title">渠道</h3>${mdRank(chans, channelName)}</div>
         </div>
-        <h4 class="md-title">常见页面</h4>
+        <h3 class="md-title">常见页面</h3>
         ${mdRank(pgs, nameOf)}` : ""}
-        <h4 class="md-title">属性分布 <small>Top ${props.length}</small></h4>
+        <h3 class="md-title">属性分布 <small>Top ${props.length}</small></h3>
         ${propRows}
         ${quickActionsHtml(site, data, name, canEdit)}
       </div>`);
@@ -327,8 +327,8 @@
         <p class="md-meta">页/次 <b>${depth}</b> · 该分群按访问会话归类</p>
         ${pages.length || events.length
           ? `<div class="pd-split">
-              <div><h4 class="md-title">热门页面 <small>按浏览量</small></h4>${mdRank(pages, nameOf, pv)}</div>
-              <div><h4 class="md-title">自定义事件 <small>按次数</small></h4>${events.length ? mdRank(events, null, evTotal) : `<div class="empty-mini">这个分群没有自定义事件</div>`}</div>
+              <div><h3 class="md-title">热门页面 <small>按浏览量</small></h3>${mdRank(pages, nameOf, pv)}</div>
+              <div><h3 class="md-title">自定义事件 <small>按次数</small></h3>${events.length ? mdRank(events, null, evTotal) : `<div class="empty-mini">这个分群没有自定义事件</div>`}</div>
             </div>`
           : `<div class="empty-mini">升级前的旧聚合没有分群明细；升级后新产生的访问会显示这里的页面与事件。</div>`}
         <p class="ps-note">分群按每次访问的入口来源 / 设备归类，站内后续页面与事件跟随会话归入同一分群；页面和事件为对应的浏览次数 / 事件次数。</p>

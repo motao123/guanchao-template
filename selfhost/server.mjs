@@ -39,6 +39,7 @@ function staticFileOf(pathname) {
   if (pathname === "/style.css") return "style.css";
   if (pathname === "/t.js") return "t.js";
   if (pathname === "/manifest.json") return "manifest.json";
+  if (pathname === "/privacy.html") return "privacy.html";
   if (pathname === "/robots.txt") return "robots.txt";
   if (pathname === "/favicon.ico") return "favicon.ico";
   if (pathname.startsWith("/brand/")) {
@@ -51,7 +52,7 @@ function staticFileOf(pathname) {
 function cacheControlOf(rel) {
   if (rel === "app.js" || rel === "style.css") return "public, max-age=31536000, immutable";
   if (rel === "t.js") return "public, max-age=300, stale-while-revalidate=60";
-  if (rel === "index.html") return "no-cache";
+  if (rel === "index.html" || rel === "privacy.html") return "no-cache";
   return "public, max-age=86400";
 }
 

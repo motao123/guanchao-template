@@ -12,6 +12,26 @@
       if (ev.key === "Escape") {
         if (!$("#modal").hidden) closeModal();
         closeDrawer();
+        return;
+      }
+      if (ev.key === "Tab" && !$("#modal").hidden) {
+        const list = modalFocusables();
+        if (!list.length) { ev.preventDefault(); return; }
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement;
+        if (!active || !$("#modal").contains(active)) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+          return;
+        }
+        if (ev.shiftKey && active === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && active === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     });
     document.addEventListener("click", async (ev) => {
@@ -42,6 +62,7 @@
   }
 
   function boot() {
+    applyRuntimeMeta();
     applyTheme(currentTheme());
     bindGlobal();
     if (!location.hash) {

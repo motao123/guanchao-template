@@ -4,18 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>观潮 · 轻量网站流量统计</title>
-  <meta name="description" content="观潮：给独立站点用的轻量流量统计。不用 Cookie、不存原始 IP，脚本轻量、无外部依赖，数据存在自己的 EdgeOne 账号里。">
+  <meta name="description" content="观潮：给独立站点用的轻量流量统计。不用 Cookie、不存原始 IP，脚本轻量、无外部依赖，数据存在自己的账号或服务器里。">
   <meta name="keywords" content="网站流量统计,访问统计,无Cookie统计,轻量统计,自托管统计,观潮">
   <meta name="theme-color" content="#0E4C66">
   <meta name="robots" content="noindex,nofollow">
-  <link rel="canonical" href="https://chao.imotao.com/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="观潮">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="观潮 · 轻量网站流量统计">
   <meta property="og:description" content="看见每一次到访，不打扰每一位访客。无 Cookie、不存原始 IP 的轻量流量统计。">
-  <meta property="og:url" content="https://chao.imotao.com/">
-  <meta property="og:image" content="https://chao.imotao.com/brand/og-cover.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
@@ -33,7 +30,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./style.css?v=37">
+  <link rel="stylesheet" href="./style.css?v=39">
 </head>
 <body>
   <!-- 图标库 -->
@@ -71,7 +68,7 @@
   </svg>
 
   <!-- 登录 -->
-  <section id="loginView" class="login" hidden>
+  <main id="loginView" class="login" hidden>
     <div class="login-art">
       <div class="login-art-in">
         <div class="login-brand">
@@ -81,14 +78,14 @@
         <div class="login-copy">
           <p class="login-eyebrow">给独立站点的流量统计</p>
           <h1>看见每一次到访<br><em>不打扰每一位访客</em></h1>
-          <p class="login-lead">不用 Cookie，不存访客原始 IP，数据留在自己的 EdgeOne 账号里。脚本 gzip 后约 3.4 KB，接上就能用。</p>
+          <p class="login-lead">不用 Cookie，不存访客原始 IP，数据留在自己的账号或服务器里。脚本 gzip 后约 3.4 KB，接上就能用。</p>
         </div>
         <ul class="login-points">
-          <li><i><svg><use href="#i-shield"/></svg></i><div><b>无 Cookie 统计</b><p>访客标识按月加盐哈希，次月自动换新。</p></div></li>
-          <li><i><svg><use href="#i-download"/></svg></i><div><b>脚本 gzip 后约 3.4 KB</b><p>异步加载不阻塞页面，不拖慢打开速度。</p></div></li>
-          <li><i><svg><use href="#i-layers"/></svg></i><div><b>数据自己拿着</b><p>存储、统计都在自己的 EdgeOne 项目里，随时可迁走。</p></div></li>
+          <li><i><svg aria-hidden="true"><use href="#i-shield"/></svg></i><div><b>无 Cookie 统计</b><p>访客标识按年月作用域做 HMAC（站点盐固定）：同月内可跨天去重，次月自动换新。</p></div></li>
+          <li><i><svg aria-hidden="true"><use href="#i-download"/></svg></i><div><b>脚本 gzip 后约 3.4 KB</b><p>异步加载不阻塞页面，不拖慢打开速度。</p></div></li>
+          <li><i><svg aria-hidden="true"><use href="#i-layers"/></svg></i><div><b>数据自己拿着</b><p>存储、统计都在自己的 EdgeOne 项目或服务器数据卷里，随时可迁走。</p></div></li>
         </ul>
-        <p class="login-art-foot">观潮 · 自托管流量统计</p>
+        <p class="login-art-foot">观潮 · 自托管流量统计 · <a href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a></p>
       </div>
       <svg class="login-waves" viewBox="0 0 600 220" preserveAspectRatio="none" aria-hidden="true">
         <path d="M0 130 C90 70 170 70 260 130 S430 190 520 130 S600 90 600 90" fill="none" stroke="#F4FAFC" stroke-opacity="0.08" stroke-width="44" stroke-linecap="round"/>
@@ -99,9 +96,10 @@
       <form id="loginForm" class="login-card" novalidate>
         <div class="login-card-brand"><img src="./brand/icon-192.png" width="40" height="40" alt=""><span>观潮控制台</span></div>
         <div id="authBox"></div>
+        <p class="login-legal"><a href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a><span>·</span><span>无 Cookie</span><span>·</span><span>原始 IP 不入库</span></p>
       </form>
     </div>
-  </section>
+  </main>
 
   <!-- 主界面 -->
   <div id="shell" class="shell" hidden>
@@ -124,6 +122,7 @@
       </nav>
       <div class="sidebar-foot">
         <div class="side-note"><span>无 Cookie</span><i></i><span>原始 IP 不入库</span></div>
+        <a class="side-link" href="./privacy.html" target="_blank" rel="noopener"><svg aria-hidden="true"><use href="#i-shield"/></svg><span>数据处理说明</span></a>
         <button class="side-btn" id="themeBtn" type="button"><svg><use href="#i-moon"/></svg><span>深色模式</span></button>
         <button class="side-btn" id="logoutBtn" type="button"><svg><use href="#i-logout"/></svg><span>退出登录</span></button>
       </div>
@@ -137,11 +136,11 @@
   <div id="modal" class="modal" hidden>
     <div class="modal-scrim" data-close="1"></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
-      <div class="modal-head"><h3 id="modalTitle"></h3><button class="icon-btn" type="button" data-close="1" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+      <div class="modal-head"><h2 id="modalTitle"></h2><button class="icon-btn" type="button" data-close="1" aria-label="关闭"><svg aria-hidden="true"><use href="#i-close"/></svg></button></div>
       <div class="modal-body" id="modalBody"></div>
     </div>
   </div>
 
-  <script src="./app.js?v=37"></script>
+  <script src="./app.js?v=39"></script>
 </body>
 </html>

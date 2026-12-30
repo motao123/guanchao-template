@@ -51,16 +51,40 @@
     let canQuick = false;
     if (empty) {
       const snip = `<script defer src="${BASE}/t.js" data-site="${esc(s.id)}"><\/script>`;
-      body = `<div class="card empty-board">
-        <div class="eb-icon">${icon("wave")}</div>
-        <h3>还没有收到访问</h3>
-        <p>把下面这段代码放到站点页面里，等第一位访客打开页面，这里就会出现数据。</p>
-        <div class="code-block" style="max-width:640px;margin:18px auto 0;text-align:left">
-          <pre>${esc(snip)}</pre>
-          <button class="code-copy" type="button" id="ebCopy" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
-        </div>
-        <div class="eb-actions"><a class="btn btn-soft" href="#/guide">查看接入指南</a></div>
-      </div>`;
+      const canEdit = !!state.token && !readOnly;
+      const domainTxt = (s.domains || []).map(esc).join("、") || "未设置";
+      if (!canEdit) {
+        body = `<div class="card empty-board">
+          <div class="eb-icon">${icon("wave")}</div>
+          <h2>还没有收到访问</h2>
+          <p>这个站点还没有可展示的访问数据，请稍后再来看看。</p>
+        </div>`;
+      } else {
+        body = `<div class="card empty-board install-board">
+          <div class="eb-icon">${icon("wave")}</div>
+          <h2>把观潮接入你的网站，等待第一条访问</h2>
+          <p class="install-lead">复制下面一行代码，放到你网站所有页面的 <span class="ic">&lt;/head&gt;</span> 或 <span class="ic">&lt;/body&gt;</span> 前。保存后刷新你的网站页面，这里会自动检测并切换到看板。</p>
+          <div class="install-steps">
+            <div class="install-step">
+              <div class="install-step-head"><span class="install-no">1</span>复制接入代码（站点编号：<span class="ic">${esc(s.id)}</span>）</div>
+              <div class="code-block"><pre tabindex="0">${esc(snip)}</pre></div>
+              <div class="install-copy-row"><button class="btn btn-primary btn-copy-code" type="button" id="ebCopy" data-copy="${esc(snip)}">${icon("copy")}<span>复制接入代码</span></button><a class="install-inline-link" href="#/guide">查看接入指南</a><a class="install-inline-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a></div>
+              <p class="install-domains">当前允许的域名：<code>${domainTxt}</code>。脚本只接收来自这些域名的上报；<code>example.com</code> 与 <code>www.example.com</code> 视为不同域名，可分别填写，或写成 <code>*.example.com</code>。</p>
+            </div>
+            <div class="install-step">
+              <div class="install-step-head"><span class="install-no">2</span>等待首条数据</div>
+              <div class="install-status" id="installStatus"><span class="install-status-dot"></span><span class="install-poll" id="installPollTxt">正在等待你的网站上报数据…（每 4 秒自动检测一次）</span></div>
+              <ul class="install-tips">
+                <li><strong>脚本是否加载：</strong>打开你的网站页面，在浏览器开发者工具 Network 里看有没有请求 <code>t.js</code> 与 <code>/api/collect</code>；广告拦截插件可能拦截统计脚本。</li>
+                <li><strong>域名为准：</strong>服务端会拒绝不在白名单的域名，浏览器端不会显示报错；<code>www.</code> 前缀不一致是最常见原因。本地测试请使用正式域名，<code>localhost / 127.0.0.1 / *.local / file://</code> 不会上报。</li>
+                <li><strong>DNT 与忽略路径：</strong>浏览器开启「请勿追踪」时默认不上报（可在 script 上加 <code>data-dnt="off"</code> 临时排查）；确认页面没有被站点设置里的「忽略路径」排除。</li>
+                <li><strong>刚改完代码：</strong>请刷新你的网站页面，而不是只刷新本看板；同一 IP 每分钟最多 120 次上报。</li>
+              </ul>
+              <div class="install-actions"><button class="btn btn-soft" type="button" id="installCheckBtn">${icon("refresh")}<span>立即检测</span></button><a class="btn btn-soft" href="#/sites">编辑站点 / 允许域名</a></div>
+            </div>
+          </div>
+        </div>`;
+      }
     } else {
       const kpis = `
         <section class="kpis" aria-label="核心指标">
@@ -82,6 +106,7 @@
             ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["depth", "页次"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
           </div>`}
           <div class="chart-wrap" id="trendChart"></div>
+          <div id="trendTable"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
         </div>`;
       const deviceCard = `<div class="card device-card">
@@ -296,7 +321,7 @@
                   <div class="live-bars" role="img" aria-label="近 30 分钟每分钟浏览量">${bars}</div>
                   <div class="live-axis"><span>${hm(liveMins[0].t)}</span><span>每分钟浏览量</span><span>${hm(liveMins[liveMins.length - 1].t)}</span></div>
                 </div>
-                <div class="live-pages"><h4>正在浏览的页面</h4>${pageHtml}</div>
+                <div class="live-pages"><h3>正在浏览的页面</h3>${pageHtml}</div>
               </div>
             </div>
           </div>`;
@@ -423,7 +448,7 @@
           const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
           const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
           const depth = sess ? (pv / sess).toFixed(1) : "0";
-          return `<tr class="ps-row" data-seg-kind="${kind}" data-seg-key="${esc(k)}" title="点击查看该分群的页面与事件明细"><td class="ps-page" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
+          return `<tr class="ps-row" data-seg-kind="${kind}" data-seg-key="${esc(k)}" title="点击查看该分群的页面与事件明细"><td class="ps-page"><button type="button" class="row-link" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</button></td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
         }).join("");
         return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>
           <p class="ps-note">点击任意一行可查看该分群的热门页面与自定义事件；分群按每次访问的入口来源 / 设备归类。</p>`;
@@ -479,7 +504,7 @@
         const heatRows = heat.map((row, d) => `<span class="hm-day">${WK[d]}</span>` + (row || []).map((v, h) => {
           const n = Number(v) || 0;
           const tip = `${WK[d]} ${pad2(h)}:00–${pad2((h + 1) % 24)}:00 · ${fmt(n)} 次浏览${totalHeat ? ` · 占 ${((n / totalHeat) * 100).toFixed(1)}%` : ""}`;
-          return `<span class="hm-cell l${heatLevel(n)}" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+          return `<span class="hm-cell l${heatLevel(n)}" title="${esc(tip)}"></span>`;
         }).join("")).join("");
         heatCard = `<div class="card heat-card" id="heatCard">
             <div class="card-head">
@@ -487,7 +512,7 @@
               <div class="hm-legend" aria-hidden="true"><span>少</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l5"></i><span>多</span></div>
             </div>
             <div class="card-body">
-              <div class="hm-grid" role="img" aria-label="周一至周日各时段浏览量热力图">${hourHead}${heatRows}</div>
+              <div class="hm-grid" role="img" aria-label="周一至周日各时段浏览量热力图${peak.v ? `：最活跃 ${WK[peak.d]} ${peak.h} 时，${fmt(peak.v)} 次浏览` : ""}">${hourHead}${heatRows}</div>
               ${totalHeat ? "" : `<div class="empty-mini" style="margin-top:8px">这个周期还没有时段数据</div>`}
             </div>
           </div>`;
@@ -522,7 +547,7 @@
                  ${distBlock("滚动深度", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], read.sdHist, "次浏览")}
                  ${distBlock("阅读时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], read.edHist, "次浏览")}
                </div>
-               ${Array.isArray(read.pages) && read.pages.length ? `<div class="rp-block"><h4>页面阅读</h4><div class="rp-list">${read.pages.slice(0, 6).map(([p, n, sec, depth]) => `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">平均 ${plainDur(sec)} · 读完 ${depth}% · ${fmt(n)} 次</span></div>`).join("")}</div></div>` : ""}`
+               ${Array.isArray(read.pages) && read.pages.length ? `<div class="rp-block"><h3>页面阅读</h3><div class="rp-list">${read.pages.slice(0, 6).map(([p, n, sec, depth]) => `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">平均 ${plainDur(sec)} · 读完 ${depth}% · ${fmt(n)} 次</span></div>`).join("")}</div></div>` : ""}`
             : `<div class="empty-mini">升级后新产生的页面浏览才会统计滚动深度与阅读时长。</div>`}</div>
         </div>`;
 
@@ -540,7 +565,7 @@
                  <div class="perf-tile is-wide"><small>完整加载</small><b>${msText(perf.load)}</b></div>
                </div>
                <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}${Array.isArray(perf.fcpHist) && perf.fcpHist.some((v) => Number(v) > 0) ? distBlock("首次内容绘制 FCP 分布", ["1.8 秒内", "1.8–3 秒", "3–4 秒", "4 秒以上"], perf.fcpHist, "次加载") : ""}</div>
-               ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h4>较慢页面</h4><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
+               ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h3>较慢页面</h3><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
                  const rate = lcp ? perfRating("lcp", lcp) : null;
                  return `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">LCP ${lcp ? msText(lcp) : "—"} · TTFB ${msText(ttfb)} · ${fmt(n)} 次</span>${rate ? `<em class="rate-badge ${rate[0]}">${rate[1]}</em>` : ""}</div>`;
                }).join("")}</div></div>` : ""}`
@@ -568,7 +593,7 @@
           return `<tr><td class="rt-cohort">${esc(row.start.slice(5))} ~ ${esc(row.end.slice(5))}</td><td class="rt-size">${fmt(row.size)}</td>${cells}</tr>`;
         }).join("");
         retentionBody = `<div class="rt-wrap"><table class="rt-table"><thead>${head}</thead><tbody>${bodyRows}</tbody></table></div>
-          <p class="fn-note">队列 = 窗口内首次出现的访客；第 0 周为当周，之后各周看回访占比。访客标识按月轮换，跨月不延续。</p>`;
+          <p class="fn-note">队列 = 窗口内首次出现的访客；第 0 周为当周，之后各周看回访占比。访客标识按年月作用域生成，跨月换新、不延续。</p>`;
       }
       const retentionCard = `<div class="card retention-card" id="retentionCard">
           <div class="card-head"><div><h2 class="card-title">回访留存</h2><p class="card-sub">按 7 天滚动队列 · 最近 ${ret && ret.weeks ? ret.weeks : 8} 周 · 同一自然月内跨天识别回访</p></div></div>
@@ -591,8 +616,9 @@
           </summary>
           <div class="more-body">${moreBody}</div>
         </details>`;
-      body = `${alertHtml}${kpis}${insight}${digestCard}${goalCard}${liveCard}
+      body = `${alertHtml}${kpis}${insight}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
+        ${goalCard}${liveCard}${digestCard}
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
         ${moreHtml}`;
@@ -738,6 +764,21 @@
         if (!row) return;
         openEventModal(s, row.getAttribute("data-key"), data, canQuick);
       });
+      pagesCardEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const row = ev.target.closest(".rank[data-rank-act='page']");
+        if (!row) return;
+        ev.preventDefault();
+        const page = row.getAttribute("data-key");
+        if (page) openPageModal(s, page, data, canQuick);
+      });
+      eventsCardEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const row = ev.target.closest(".rank[data-rank-act='event']");
+        if (!row) return;
+        ev.preventDefault();
+        openEventModal(s, row.getAttribute("data-key"), data, canQuick);
+      });
     }
     const sessionsBtnEl = $("#sessionsBtn");
     if (sessionsBtnEl) sessionsBtnEl.addEventListener("click", () => openSessionsModal(s));
@@ -829,15 +870,31 @@
       const jb = $("#journeysBody");
       if (jb) jb.innerHTML = t.html;
     });
-    const ebCopy = $("#ebCopy");
-    if (ebCopy) {
-      ebCopy.addEventListener("click", async () => {
-        const ok = await copyText(`<script defer src="${BASE}/t.js" data-site="${s.id}"><\/script>`);
-        toast(ok ? "接入代码已复制" : "复制失败，请手动选择复制");
-      });
-    }
-
-    if (!empty) {
+    if (empty) {
+      if (state.token && !readOnly) {
+        const checkBtn = $("#installCheckBtn");
+        if (checkBtn) checkBtn.addEventListener("click", async () => {
+          checkBtn.disabled = true;
+          const lbl = checkBtn.querySelector("span");
+          if (lbl) lbl.textContent = "检测中…";
+          stopInstallWatch();
+          state.installStartedAt = Date.now();
+          await refreshSite(s.id, readOnly, { manual: true, install: true });
+          if (!$("#installPollTxt")) return;
+          const again = $("#installCheckBtn");
+          if (again) {
+            again.disabled = false;
+            const l2 = again.querySelector("span");
+            if (l2) l2.textContent = "立即检测";
+          }
+          const st = $("#installPollTxt");
+          if (st && $("#installStatus")) st.textContent = "还没有收到数据，请按下方清单排查后重试。";
+          startInstallWatch(s.id, readOnly);
+        });
+        startInstallWatch(s.id, readOnly);
+      }
+    } else {
+      stopInstallWatch();
       requestAnimationFrame(() => {
         const trendEl = $("#trendChart");
         if (trendEl) renderTrend(trendEl, data);

@@ -68,14 +68,14 @@
           <div><small>重复转化</small><b>${sess ? repeat.toFixed(2) + " 次" : "—"}</b></div>
         </div>
         <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `${cmpWordOf(data)} ${fmt(g.prevConversions)} 次` : `${cmpWordOf(data)}无`}</p>
-        <h4 class="md-title">每日转化次数</h4>
+        <h3 class="md-title">每日转化次数</h3>
         <div class="md-bars-wrap">${detailBarsHtml(g.series || [], dates)}</div>
         ${isProp
           ? `<div class="empty-mini" style="margin-top:14px">带属性条件的目标只统计命中次数，不支持按会话分群拆解；可以改用事件名本身作为目标查看分群。</div>`
-          : `<h4 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h4>
+          : `<h3 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h3>
              ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="bdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}`}
-        ${!isProp && Array.isArray(g.pages) && g.pages.length ? `<h4 class="md-title">完成会话常经过的页面 <small>按包含该页的完成会话数</small></h4>${mdRank(g.pages, nameOf, sess || 0)}` : ""}
-        ${!isProp && src.length ? `<h4 class="md-title">主要来源 <small>按完成会话数</small></h4>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
+        ${!isProp && Array.isArray(g.pages) && g.pages.length ? `<h3 class="md-title">完成会话常经过的页面 <small>按包含该页的完成会话数</small></h3>${mdRank(g.pages, nameOf, sess || 0)}` : ""}
+        ${!isProp && src.length ? `<h3 class="md-title">主要来源 <small>按完成会话数</small></h3>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
       </div>`;
     openModal(`目标 · ${nameOf(g.name)}`, html);
     if (bd && !isProp) {
@@ -136,9 +136,9 @@
           <div><small>${cmpWordOf(data)}完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
         </div>
         <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · ${cmpWordOf(data)}转化率 ${(f.prevRate || 0).toFixed(1)}%` : ` · ${cmpWordOf(data)}没有可对比的访问记录`}</p>
-        <h4 class="md-title">各步人数</h4>
+        <h3 class="md-title">各步人数</h3>
         <div class="md-rank">${steps.map((st, i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(st.step)}">${esc(nameOf(st.step))}</span><b>${fmt(st.count || 0)}</b><em class="md-pct">${f.entered ? (((st.count || 0) / f.entered) * 100).toFixed(1) + "%" : "—"}</em></div>`).join("")}</div>
-        <h4 class="md-title">分群拆解 <small>各步到达人数</small></h4>
+        <h3 class="md-title">分群拆解 <small>各步到达人数</small></h3>
         ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="fbdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}
       </div>`;
     openModal("漏斗 · 分群拆解", html);
@@ -169,14 +169,14 @@
         </div>
         <p class="md-meta">入口页面 <b>${fmt(d.entries)}</b> 次 · 退出页面 <b>${fmt(d.exits)}</b> 次</p>
         ${(Array.isArray(d.channels) && d.channels.length) || (Array.isArray(d.devices) && d.devices.length) ? `<div class="pd-split">
-            <div><h4 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h4>${mdRank(d.channels || [], channelName, d.pv)}</div>
-            <div><h4 class="md-title">设备</h4>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
+            <div><h3 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h3>${mdRank(d.channels || [], channelName, d.pv)}</div>
+            <div><h3 class="md-title">设备</h3>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
           </div>` : ""}
         ${(Array.isArray(d.prev) && d.prev.length) || (Array.isArray(d.next) && d.next.length) ? `<div class="pd-split">
-            <div><h4 class="md-title">上一页 <small>进入本页前所在页面</small></h4>${mdRank(d.prev || [], nameOf)}</div>
-            <div><h4 class="md-title">下一页 <small>离开本页后前往页面</small></h4>${mdRank(d.next || [], nameOf)}</div>
+            <div><h3 class="md-title">上一页 <small>进入本页前所在页面</small></h3>${mdRank(d.prev || [], nameOf)}</div>
+            <div><h3 class="md-title">下一页 <small>离开本页后前往页面</small></h3>${mdRank(d.next || [], nameOf)}</div>
           </div>` : ""}
-        <h4 class="md-title">每日浏览量</h4>
+        <h3 class="md-title">每日浏览量</h3>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
         ${quickActionsHtml(site, data, page, canEdit)}
@@ -202,7 +202,7 @@
     const body = rows.map(([p, pv, sess, bounces, avgSec]) => {
       const br = sess ? (bounces / sess) * 100 : 0;
       const label = nameFn ? nameFn(p) : p;
-      return `<tr class="ps-row" data-page="${esc(p)}" title="点击查看页面明细"><td class="ps-page">${esc(label)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
+      return `<tr class="ps-row" data-page="${esc(p)}" title="点击查看页面明细"><td class="ps-page"><button type="button" class="row-link">${esc(label)}</button></td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
     }).join("");
     return `<div class="ps-wrap"><table class="ps-table">
         <thead><tr><th>页面</th><th>浏览</th><th>访问</th><th>跳出率</th><th>平均停留</th></tr></thead>
@@ -225,7 +225,7 @@
       const pct = opt.pctFn ? opt.pctFn(k, v) : (total > 0 ? (v / total) * 100 : 0);
       const pctTxt = pct == null ? "" : pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
       const actAttr = opt.act ? ` data-rank-act="${esc(opt.act)}" data-key="${esc(k)}"` : "";
-      rows.push(`<div class="rank${i >= limit ? " extra" : ""}${opt.act ? " is-clickable" : ""}"${actAttr}>
+      rows.push(`<div class="rank${i >= limit ? " extra" : ""}${opt.act ? " is-clickable" : ""}"${actAttr}${opt.act ? ' role="button" tabindex="0"' : ""}>
         <div class="rank-line">
           <span class="rank-name" title="${esc(label)}"><span class="rank-idx">${i + 1}</span>${esc(label)}</span>
           <span class="rank-num">${fmt(v)}<em>${pctTxt}</em></span>

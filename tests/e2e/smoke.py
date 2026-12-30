@@ -9,6 +9,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import tempfile
 
@@ -61,6 +62,17 @@ with sync_playwright() as p:
     pg.goto(f"{BASE}/#/site/{SITE}?days=7", wait_until="networkidle")
     wait_ready(pg)
 
+    # 0. 首屏与公开数据处理说明
+    step("看板有数据处理说明入口", pg.locator('a[href="./privacy.html"]').count() >= 1 and pg.locator(".side-link").is_visible())
+    tops = pg.evaluate("() => ({ trend: Math.round(document.querySelector('.trend-card').getBoundingClientRect().top + scrollY), digest: Math.round(document.querySelector('#digestCard').getBoundingClientRect().top + scrollY) })")
+    step("首屏趋势图在数据解读之前", tops["trend"] < tops["digest"], tops)
+    step("趋势图提供可展开数据表", pg.locator("#trendTable details").count() == 1 and pg.locator("#trendTable tbody tr").count() >= 1)
+    pg.locator("#trendTable summary").click()
+    pg.wait_for_timeout(250)
+    step("展开趋势数据表可见日期行", pg.locator("#trendTable table").is_visible() and pg.locator("#trendTable tbody tr").count() >= 1)
+    pg.locator("#trendTable summary").click()
+    pg.wait_for_timeout(150)
+
     # 1. 默认收口：核心卡片直接可见，更多分析折叠
     step("核心卡片直接可见", pg.locator("#goalCard").is_visible() and pg.locator("#pagesCard").is_visible() and pg.locator("#sourcesCard").is_visible() and pg.locator("#funnelCard").is_visible())
     panel = pg.locator("#morePanel")
@@ -87,7 +99,15 @@ with sync_playwright() as p:
     pg.wait_for_selector("#modal:not([hidden])", timeout=8000)
     pg.wait_for_timeout(300)
     step("目标详情弹窗正常", "完成会话" in pg.locator("#modalBody").inner_text() and "分群转化拆解" in pg.locator("#modalBody").inner_text())
+    trapped = True
+    for _ in range(40):
+        pg.keyboard.press("Tab")
+        if not pg.evaluate("() => !!document.activeElement.closest('#modal')"):
+            trapped = False
+            break
+    step("弹窗内连续 Tab 不逃逸（40 次）", trapped)
     close_modal(pg)
+    step("关闭弹窗后焦点回到触发元素", pg.evaluate("() => !!(document.activeElement && document.activeElement.classList.contains('goal-item'))"))
 
     pg.locator("#funnelDetailBtn").scroll_into_view_if_needed()
     pg.wait_for_timeout(200)
@@ -101,6 +121,14 @@ with sync_playwright() as p:
     pg.wait_for_selector("#modal:not([hidden])", timeout=8000)
     pg.wait_for_timeout(300)
     step("页面详情弹窗（含上一页 / 下一页）", "上一页" in pg.locator("#modalBody").inner_text() and "下一页" in pg.locator("#modalBody").inner_text())
+    close_modal(pg)
+
+    # 页面行支持键盘 Enter 打开
+    pg.locator("#pagesCard .rank[data-rank-act='page']").first.focus()
+    pg.keyboard.press("Enter")
+    pg.wait_for_selector("#modal:not([hidden])", timeout=8000)
+    pg.wait_for_timeout(300)
+    step("页面排行行支持键盘 Enter 打开", "页面 ·" in pg.locator("#modalTitle").inner_text() and "上一页" in pg.locator("#modalBody").inner_text())
     close_modal(pg)
 
     # 展开更多分析后点击事件
@@ -190,6 +218,88 @@ with sync_playwright() as p:
     close_modal(pg2)
     step("移动端无控制台报错", len(errs2) == 0, errs2)
     ctx2.close()
+
+    # 5. 首次接入闭环（新建 → 直达接入页 → 复制代码 → 模拟首条上报 → 自检切到看板）
+    ctx3, pg3, errs3 = new_page(b, 1440, 900, "light")
+    pg3.goto(f"{BASE}/#/", wait_until="networkidle")
+    pg3.wait_for_selector("#ovBody .ov-summary, #ovBody .empty-board", timeout=15000)
+    pg3.wait_for_timeout(400)
+    pg3.locator("#ovNew").click()
+    pg3.wait_for_selector("#modal:not([hidden])", timeout=8000)
+    pg3.wait_for_timeout(300)
+    auto_id = pg3.input_value("#sfId")
+    adv_open = pg3.locator("#siteAdvanced").evaluate("el => el.open")
+    step("新建站点自动生成合法站点编号且高级设置默认折叠", bool(re.match(r"^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$", auto_id)) and not adv_open, auto_id)
+    pg3.fill("#sfName", "E2E 接入站")
+    pg3.fill("#sfDomains", "127.0.0.1")
+    pg3.locator("#sfSubmit").click()
+    pg3.wait_for_function("() => location.hash.startsWith('#/site/')", timeout=10000)
+    new_id = pg3.evaluate("() => decodeURIComponent(location.hash.split('?')[0].replace('#/site/', ''))")
+    pg3.wait_for_selector(".install-board", timeout=10000)
+    pg3.wait_for_timeout(450)
+    step("创建后直达接入页并显示复制按钮与自检", pg3.locator("#ebCopy").is_visible() and pg3.locator("#installPollTxt").count() == 1 and pg3.locator(".install-tips li").count() >= 3, new_id)
+    step("空数据接入页标题为 h2（h1→h2）", pg3.locator(".install-board h2").count() == 1 and pg3.locator(".install-board h3").count() == 0, pg3.locator(".install-board h2").all_inner_texts())
+    data_copy = pg3.locator("#ebCopy").get_attribute("data-copy") or ""
+    step("接入代码含站点编号与统计脚本", f'data-site="{new_id}"' in data_copy and "/t.js" in data_copy, data_copy[:100])
+
+    # 只读分享的空状态分支：h2、无接入代码 / 自检
+    share_resp = pg3.request.post(
+        BASE + "/api/admin",
+        headers={"Authorization": "Bearer " + TOKEN, "Content-Type": "application/json"},
+        data=json.dumps({"action": "shares.create", "site": new_id, "days": 7, "label": "e2e-empty"}),
+    )
+    share_token = ""
+    try:
+        share_token = ((share_resp.json() or {}).get("share") or {}).get("token", "")
+    except Exception:
+        share_token = ""
+    ctx5 = b.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", user_agent=UA)
+    pg5 = ctx5.new_page()
+    if share_token:
+        pg5.goto(f"{BASE}/#/site/{new_id}?days=7&share={share_token}", wait_until="networkidle")
+        pg5.wait_for_selector(".empty-board", timeout=10000)
+        pg5.wait_for_timeout(350)
+        empty_txt = pg5.locator(".empty-board").inner_text()
+        step("只读空状态标题为 h2 且不展示接入代码", pg5.locator(".empty-board h2").count() == 1 and pg5.locator(".empty-board h3").count() == 0 and "还没有收到访问" in empty_txt and pg5.locator("#ebCopy").count() == 0, empty_txt[:80])
+    else:
+        step("创建空站点只读分享令牌", False, share_resp.status)
+    ctx5.close()
+
+    resp = pg3.request.post(
+        BASE + "/api/collect",
+        headers={"Origin": BASE, "User-Agent": UA, "Content-Type": "text/plain"},
+        data=json.dumps({"s": new_id, "k": "p", "p": "/welcome", "r": "", "z": "Asia/Shanghai"}),
+    )
+    step("模拟首条上报返回 204", resp.status == 204, resp.status)
+    detected = True
+    try:
+        pg3.wait_for_selector(".kpis", timeout=15000)
+    except Exception:
+        detected = False
+    step("接入自检收到首条数据后切换到看板", detected and pg3.locator(".kpi-value").first.inner_text().strip() == "1", pg3.locator("#installPollTxt").inner_text() if pg3.locator("#installPollTxt").count() else "已切换")
+    step("首次接入流程无控制台报错", len(errs3) == 0, errs3)
+    ctx3.close()
+
+    # 6. 演示站：一键只读演示（仅 demo 仓库）
+    if SITE == "demo":
+        ctx4 = b.new_context(viewport={"width": 1440, "height": 900}, locale="zh-CN", user_agent=UA)
+        pg4 = ctx4.new_page()
+        errs4 = []
+        pg4.on("pageerror", lambda e: errs4.append("pageerror:" + str(e)[:300]))
+        pg4.on("console", lambda m: errs4.append("console:" + m.text[:200]) if m.type == "error" else None)
+        pg4.goto(BASE + "/", wait_until="networkidle")
+        pg4.wait_for_selector("#demoDirect", timeout=10000)
+        pg4.wait_for_timeout(400)
+        href = pg4.locator("#demoDirect").get_attribute("href") or ""
+        step("演示站登录页有一键只读演示入口", pg4.locator("#demoDirect").is_visible() and "share=st_" in href, href[:90])
+        pg4.locator("#demoDirect").click()
+        pg4.wait_for_selector(".kpis", timeout=15000)
+        pg4.wait_for_timeout(500)
+        banner = pg4.locator(".demo-banner").inner_text() if pg4.locator(".demo-banner").count() else ""
+        step("一键演示无需登录直接看到只读看板", pg4.locator(".kpis").is_visible() and "只读" in banner and pg4.locator("#utmBtn, #shareBtn").count() == 0, banner[:90])
+        step("一键演示无控制台报错", len(errs4) == 0, errs4)
+        ctx4.close()
+
     b.close()
 
 fails = [r for r in results if not r[1]]

@@ -165,7 +165,7 @@ export async function onRequestPost({ request, env }) {
     if (kind === "f" && (body.ft !== "rage" || !rageEl)) return noContent();
 
     // 访客哈希盐：环境变量 HASH_SALT 优先，否则用初始化时生成的随机盐；
-    // 标识按月轮换（同月内可跨天去重 / 识别回访，次月自动换新），原始 IP 不入库。
+    // 标识按年月作用域（同月内可跨天去重 / 识别回访，次月自动换新），原始 IP 不入库。
     const authRec = await readAuth(db);
     const salt = baseSecret(env, authRec);
     const ev = {

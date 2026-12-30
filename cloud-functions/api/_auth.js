@@ -123,7 +123,7 @@ export function verifySessionToken(auth, env, token, now = Date.now()) {
 }
 
 /* ---------- 访客哈希（与站点数据绑定；salt 来自环境变量或初始化盐）
-   scope 传入「年-月」（按月加盐轮换）：同月内可做跨天去重与回访识别，次月自动换新。 */
+   scope 传入「年-月」（按年月作用域）：同月内可做跨天去重与回访识别，次月自动换新；盐本身固定。 */
 
 export function visitorHashWithSalt(salt, siteId, scope, ip, ua) {
   return createHmac("sha256", String(salt || ""))

@@ -44,6 +44,64 @@
     return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}${name}</span>` : "");
   }
 
+  function trendDayCell(day) {
+    const ymd = String(day || "").slice(5);
+    if (!state.siteId || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return esc(ymd);
+    const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+    const embed = state.embed ? "&embed=1" : "";
+    const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+    return `<a href="#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${cmpQ}${share}${embed}">${esc(ymd)}</a>`;
+  }
+  function trendTableHtml(data, series, prevSeries, metric, cmp, cWord) {
+    const dualNew = metric === "newret";
+    const dual = metric === "pvuv" || dualNew;
+    const head = ["日期"];
+    if (dualNew) head.push("新访客", "回访访客", "访客合计");
+    else if (metric === "pvuv") head.push("浏览量", "访客");
+    else if (metric === "sessions") head.push("访问次数", "浏览量", "访客");
+    else if (metric === "depth") head.push("页次", "浏览量", "访问次数");
+    else if (metric === "bounce") head.push("跳出率", "访问次数");
+    else head.push("平均停留", "访问次数");
+    if (cmp) {
+      if (dual) head.push(`${cWord}浏览量`, `${cWord}访客`);
+      else if (!dualNew) head.push(`${cWord}${TREND_METRICS[metric].label}`);
+    }
+    const rows = series.map((d, i) => {
+      const cells = [trendDayCell(d.d)];
+      if (dualNew) {
+        cells.push(fmt(d.newUv || 0), fmt(d.returningUv || 0), fmt(d.uv || 0));
+      } else if (metric === "pvuv") {
+        cells.push(fmt(d.pv || 0), fmt(d.uv || 0));
+      } else if (metric === "sessions") {
+        cells.push(fmt(d.sessions || 0), fmt(d.pv || 0), fmt(d.uv || 0));
+      } else if (metric === "depth") {
+        cells.push(trendFmt("depth", trendVal(d, "depth")), fmt(d.pv || 0), fmt(d.sessions || 0));
+      } else if (metric === "bounce") {
+        cells.push(trendFmt("bounce", trendVal(d, "bounce")), fmt(d.sessions || 0));
+      } else if (metric === "stay") {
+        cells.push(trendFmt("stay", trendVal(d, "stay")), fmt(d.sessions || 0));
+      }
+      if (cmp && prevSeries && prevSeries[i]) {
+        if (dual) cells.push(fmt(prevSeries[i].pv || 0), fmt(prevSeries[i].uv || 0));
+        else if (!dualNew) cells.push(trendFmt(metric, trendVal(prevSeries[i], metric)));
+      }
+      return `<tr>${cells.map((c, idx) => idx === 0 ? `<th scope="row">${c}</th>` : `<td>${esc(c)}</td>`).join("")}</tr>`;
+    }).join("");
+    return `<details class="chart-data"><summary>查看数据表（无障碍 / 键盘可用）</summary><div class="chart-data-wrap"><table class="chart-table"><caption>访问趋势 · ${esc(TREND_METRICS[metric].label)}${cmp ? `（含${esc(cWord)}）` : ""}</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  }
+  function hoursTableHtml(hours, prevRaw, cmp, isToday, prevLabel) {
+    const head = ["时段", "浏览量"];
+    if (cmp) head.push(prevLabel);
+    const rows = hours.map((v, h) => {
+      const cells = [`${pad2(h)}:00–${pad2((h + 1) % 24)}:00`, fmt(v || 0)];
+      if (cmp) cells.push(fmt(prevRaw[h] || 0));
+      return `<tr>${cells.map((c, idx) => idx === 0 ? `<th scope="row">${esc(c)}</th>` : `<td>${esc(c)}</td>`).join("")}</tr>`;
+    }).join("");
+    const total = hours.reduce((a, b) => a + (Number(b) || 0), 0);
+    const prevTotal = cmp ? prevRaw.reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+    return `<details class="chart-data"><summary>查看数据表（无障碍 / 键盘可用）</summary><div class="chart-data-wrap"><table class="chart-table"><caption>${isToday ? "今日" : "当日"}时段分布 · 浏览量</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}<tr><th scope="row">合计</th><td>${esc(fmt(total))}</td>${cmp ? `<td>${esc(fmt(prevTotal))}</td>` : ""}</tr></tbody></table></div></details>`;
+  }
+
   function renderTrend(el, data) {
     const days = data.days;
     if (days === 1) {
@@ -59,6 +117,8 @@
     const dual = metric === "pvuv" || dualNew;
     const cmp = !!(state.cmpOn && prevSeries && !dualNew);
     const cWord = data.cmp ? "对比区间" : "上期";
+    const tableEl = $("#trendTable");
+    if (tableEl) tableEl.innerHTML = trendTableHtml(data, series, prevSeries, metric, cmp, cWord);
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
@@ -147,7 +207,7 @@
       }
     }
 
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图">
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图：${esc(TREND_METRICS[metric].label)}；可展开下方数据表查看每一天的具体数值">
         <defs>
           <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="${cAqua}" stop-opacity="0.26"/>
@@ -241,7 +301,6 @@
     // 点击趋势图某一天：跳到该日单日视图（保留分享令牌与嵌入模式）
     if (state.siteId) {
       zone.style.cursor = "pointer";
-      zone.setAttribute("aria-label", "点击某天查看当天");
       zone.addEventListener("click", (ev) => {
         const rect = svg.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
@@ -267,6 +326,8 @@
     const isToday = data.to === data.today;
     const todayLabel = isToday ? "今日浏览" : "当日浏览";
     const prevLabel = data.cmp ? (data.prevDays > 1 ? "对比日均" : "对比区间") : isToday ? "昨日" : "前一日";
+    const tableEl = $("#trendTable");
+    if (tableEl) tableEl.innerHTML = hoursTableHtml(hours, prevHoursRaw || [], cmp, isToday, prevLabel);
     const legendEl = $("#trendLegend");
     if (legendEl) {
       legendEl.innerHTML = `<span><i class="pv"></i>${todayLabel}</span>${cmp ? `<span><i class="uv prev"></i>${prevLabel}浏览</span>` : ""}`;
@@ -319,7 +380,7 @@
         pts.filter((_, h) => prevHoursRaw[h] > 0).map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${cSurface}" stroke="${cCoral}" stroke-width="1.8"/>`).join("");
     }
 
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="时段分布">
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${isToday ? "今日" : "当日"}时段分布：按小时浏览量；可展开下方数据表查看每小时数值">
         ${grid}${bars}${prevLine}${hits}${labels}
       </svg>
       <div class="chart-tip" id="chartTip"></div>`;

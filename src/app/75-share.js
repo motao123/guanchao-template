@@ -37,7 +37,7 @@
     const apiKey = typeof site.apiKey === "string" ? site.apiKey : "";
     const apiCmd = `curl -H "X-API-Key: ${apiKey || "<密钥>"}" "${location.origin}/api/stats?site=${site.id}&days=7"`;
     const apiHtml = `<div class="badge-box api-box" id="apiBox">
-        <h4>只读 API 密钥</h4>
+        <h3>只读 API 密钥</h3>
         ${apiKey
           ? `<div class="api-key-line"><code id="apiKeyText">${esc(apiKey)}</code></div>
               <div class="api-key-acts">
@@ -57,19 +57,19 @@
     const embedBase = `${location.origin}${location.pathname}#/site/${encodeURIComponent(site.id)}?days=7&embed=1`;
     const embedUrl = site.public ? embedBase : validShare ? `${embedBase}&share=${encodeURIComponent(validShare.token)}` : "";
     const embedSnip = `<iframe src="${embedUrl}" title="${esc(site.name || site.id)} · 观潮看板" loading="lazy" style="width:100%;height:720px;border:1px solid #e2e8ee;border-radius:12px"></iframe>`;
-    const embedHtml = `<div class="badge-box embed-box"><h4>嵌入看板</h4>
+    const embedHtml = `<div class="badge-box embed-box"><h3>嵌入看板</h3>
         ${embedUrl
           ? `<div class="code-block"><pre>${esc(embedSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(embedSnip)}" title="复制嵌入代码" aria-label="复制嵌入代码">${icon("copy")}</button></div>
              <p class="modal-note" style="font-size:12.5px">把这段 iframe 放到其他页面即可嵌入精简看板（隐藏侧边导航与只读横幅），高度可按需要调整。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后失效。"}</p>`
           : `<p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入其他页面的 iframe 代码（嵌入模式会隐藏侧边导航）。</p>`}
       </div>`;
     const badgeHtml = site.public || validShare
-      ? `<div class="badge-box"><h4>公开数据徽标</h4>
+      ? `<div class="badge-box"><h3>公开数据徽标</h3>
           <div class="badge-preview"><span>预览</span><img src="${esc(badgeUrl)}" alt="观潮访客" height="20" loading="lazy"></div>
           <div class="code-block"><pre>${esc(badgeSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(badgeSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button></div>
           <p class="modal-note" style="font-size:12.5px">放到网站页脚即可显示近 7 天访客数（每分钟更新）。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后徽标随之失效。"}</p>
         </div>`
-      : `<div class="badge-box"><h4>公开数据徽标</h4><p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入网站的访客数徽标。</p></div>`;
+      : `<div class="badge-box"><h3>公开数据徽标</h3><p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入网站的访客数徽标。</p></div>`;
     body.innerHTML = `<div class="share-box">
         <div class="share-create">
           <label class="field"><span class="field-label">备注（可选）</span>

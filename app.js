@@ -37,6 +37,8 @@
     shareToken: "",
     lastStats: null,
     timer: null,
+    installTimer: null,
+    installStartedAt: 0,
     viewSeq: 0,
     refreshing: false,
   };
@@ -62,7 +64,7 @@
   function cmpWordOf(data) {
     return data && data.cmp ? "对比区间" : "上期";
   }
-  function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
+  function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""} aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`; }
   function timeStr(ts) {
     const d = new Date(ts || Date.now());
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
@@ -249,6 +251,32 @@
     if (state.route.name === "site" && state.lastStats) repaintCharts();
   }
 
+  /** canonical / og:url / og:image 按当前部署的 origin 生成，避免 Docker / 自托管实例指向作者的线上站 */
+  function applyRuntimeMeta() {
+    try {
+      const origin = location.origin;
+      const pageUrl = origin + location.pathname;
+      let canonical = document.head.querySelector('link[rel="canonical"]');
+      if (!canonical) {
+        canonical = document.createElement("link");
+        canonical.rel = "canonical";
+        document.head.appendChild(canonical);
+      }
+      canonical.href = pageUrl;
+      const setMeta = (property, content) => {
+        let el = document.head.querySelector(`meta[property="${property}"]`);
+        if (!el) {
+          el = document.createElement("meta");
+          el.setAttribute("property", property);
+          document.head.appendChild(el);
+        }
+        el.setAttribute("content", content);
+      };
+      setMeta("og:url", pageUrl);
+      setMeta("og:image", origin + "/brand/og-cover.png");
+    } catch (err) { /* ignore */ }
+  }
+
   /* ================= 请求 ================= */
 
   async function api(path, opts) {
@@ -320,6 +348,10 @@
   }
 
   let modalTrigger = null;
+  function modalFocusables() {
+    return $$('#modal button:not([disabled]):not([tabindex="-1"]), #modal a[href]:not([tabindex="-1"]), #modal input:not([disabled]):not([tabindex="-1"]), #modal select:not([disabled]):not([tabindex="-1"]), #modal textarea:not([disabled]):not([tabindex="-1"]), #modal [tabindex]:not([tabindex="-1"])')
+      .filter((el) => el.getClientRects().length > 0);
+  }
   function openModal(title, html) {
     if ($("#modal").hidden) {
       const active = document.activeElement;
@@ -330,8 +362,11 @@
     $("#modal").hidden = false;
     document.body.style.overflow = "hidden";
     setTimeout(() => {
-      const first = $("#modalBody input:not([disabled]), #modalBody textarea:not([disabled]), #modalBody select");
-      if (first) first.focus();
+      const first = $("#modalBody input:not([disabled]), #modalBody textarea:not([disabled]), #modalBody select:not([disabled])");
+      const target = first || $("#modal .modal-head [data-close]") || modalFocusables()[0];
+      if (target && typeof target.focus === "function") {
+        try { target.focus(); } catch (err) {}
+      }
     }, 30);
   }
   function closeModal() {
@@ -435,7 +470,7 @@
         <p id="loginError" class="form-error" role="alert" hidden></p>
         <button type="submit" class="btn btn-primary btn-block" id="loginBtn"><span>进入控制台</span></button>
         <p class="login-tip">登录状态保存在这台设备的浏览器里，7 天内免登录。</p>
-        <p class="login-tip">忘记密码？在 Makers 控制台删除 Blob 存储里的 <span class="ic">meta/auth.json</span>，刷新页面后重新设置。</p>`;
+        <p class="login-tip">忘记密码？EdgeOne Makers：在控制台删除 Blob 存储里的 <span class="ic">meta/auth.json</span> 后刷新页面；Docker / 自托管：删除数据卷里的 <span class="ic">meta/auth.json</span> 并重启容器。已统计的数据不受影响，重新打开站点即可重设管理员。</p>`;
     }
     box.innerHTML = html;
     const img = $("#authCaptchaImg");
@@ -597,12 +632,18 @@
   }
 
   function markNav(name) {
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("data-nav") === name));
+    $$("#nav a").forEach((a) => {
+      const on = a.getAttribute("data-nav") === name;
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
   }
 
   async function onRoute() {
     clearInterval(state.timer);
     state.timer = null;
+    stopInstallWatch();
     closeDrawer();
     const route = parseRoute();
     state.route = route;
@@ -723,6 +764,34 @@
     }, 30000);
   }
 
+  /* 空数据站点的接入自检：每 4 秒轮询一次，最多 3 分钟；收到首条数据后由 paintSite 停止 */
+  function stopInstallWatch() {
+    if (state.installTimer) {
+      clearInterval(state.installTimer);
+      state.installTimer = null;
+    }
+    state.installStartedAt = 0;
+  }
+
+  function startInstallWatch(id, readOnly) {
+    if (readOnly || !state.token || state.installTimer) return;
+    const startedAt = Date.now();
+    state.installStartedAt = startedAt;
+    state.installTimer = setInterval(async () => {
+      if (state.route.name !== "site" || state.route.id !== id) { stopInstallWatch(); return; }
+      if (document.hidden) return;
+      const st = $("#installPollTxt");
+      if (Date.now() - startedAt > 180000) {
+        stopInstallWatch();
+        if (st) st.textContent = "已等待 3 分钟仍未收到数据，请按下方清单排查，或点「立即检测」重试。";
+        return;
+      }
+      const elapsed = Math.round((Date.now() - startedAt) / 1000);
+      if (st) st.textContent = `正在等待你的网站上报数据… 已等待 ${elapsed} 秒（每 4 秒自动检测一次）`;
+      await refreshSite(id, readOnly, { install: true });
+    }, 4000);
+  }
+
   async function refreshSite(id, readOnly, opts) {
     if (state.refreshing) return;
     state.refreshing = true;
@@ -738,10 +807,17 @@
       );
       const sameRange = (from && to ? data.from === from && data.to === to : data.days === state.siteDays) &&
         (data.cmpFrom || "") === (cmpFrom || "") && (data.cmpTo || "") === (cmpTo || "");
+      const emptyNow = data && data.range && data.range.pv === 0 && (!data.range.events || data.range.events.length === 0);
+      // 空站点轮询时保持当前接入引导 DOM 不动，避免每 4 秒重绘 / 重置滚动位置
+      if (opts && opts.install && emptyNow) {
+        state.lastStats = data;
+        return;
+      }
       if (state.route.name === "site" && state.route.id === id && sameRange) {
         state.lastStats = data;
         state.siteReadOnly = readOnly;
         paintSite(data, readOnly, opts || {});
+        if (opts && opts.install) toast("已收到第一条访问，看板已更新");
       }
     } catch (err) {
       if (opts && opts.manual) toast(err.message || "刷新失败，请稍后再试");
@@ -1058,16 +1134,16 @@
           <div><small>日均次数</small><b>${avg}</b></div>
           <div><small>占访问次数</small><b>${rate}</b></div>
         </div>
-        <h4 class="md-title">每日次数</h4>
+        <h3 class="md-title">每日次数</h3>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
-        ${devs.length || chans.length || pgs.length ? `<h4 class="md-title">分群与页面 <small>按事件发生时的会话 / 页面</small></h4>
+        ${devs.length || chans.length || pgs.length ? `<h3 class="md-title">分群与页面 <small>按事件发生时的会话 / 页面</small></h3>
         <div class="pd-split">
-          <div><h4 class="md-title">设备</h4>${mdRank(devs, (k) => DEVICE_NAMES[k] || k)}</div>
-          <div><h4 class="md-title">渠道</h4>${mdRank(chans, channelName)}</div>
+          <div><h3 class="md-title">设备</h3>${mdRank(devs, (k) => DEVICE_NAMES[k] || k)}</div>
+          <div><h3 class="md-title">渠道</h3>${mdRank(chans, channelName)}</div>
         </div>
-        <h4 class="md-title">常见页面</h4>
+        <h3 class="md-title">常见页面</h3>
         ${mdRank(pgs, nameOf)}` : ""}
-        <h4 class="md-title">属性分布 <small>Top ${props.length}</small></h4>
+        <h3 class="md-title">属性分布 <small>Top ${props.length}</small></h3>
         ${propRows}
         ${quickActionsHtml(site, data, name, canEdit)}
       </div>`);
@@ -1119,8 +1195,8 @@
         <p class="md-meta">页/次 <b>${depth}</b> · 该分群按访问会话归类</p>
         ${pages.length || events.length
           ? `<div class="pd-split">
-              <div><h4 class="md-title">热门页面 <small>按浏览量</small></h4>${mdRank(pages, nameOf, pv)}</div>
-              <div><h4 class="md-title">自定义事件 <small>按次数</small></h4>${events.length ? mdRank(events, null, evTotal) : `<div class="empty-mini">这个分群没有自定义事件</div>`}</div>
+              <div><h3 class="md-title">热门页面 <small>按浏览量</small></h3>${mdRank(pages, nameOf, pv)}</div>
+              <div><h3 class="md-title">自定义事件 <small>按次数</small></h3>${events.length ? mdRank(events, null, evTotal) : `<div class="empty-mini">这个分群没有自定义事件</div>`}</div>
             </div>`
           : `<div class="empty-mini">升级前的旧聚合没有分群明细；升级后新产生的访问会显示这里的页面与事件。</div>`}
         <p class="ps-note">分群按每次访问的入口来源 / 设备归类，站内后续页面与事件跟随会话归入同一分群；页面和事件为对应的浏览次数 / 事件次数。</p>
@@ -1197,14 +1273,14 @@
           <div><small>重复转化</small><b>${sess ? repeat.toFixed(2) + " 次" : "—"}</b></div>
         </div>
         <p class="md-meta">转化率 = 转化次数 ÷ 访问次数 · 重复转化 = 转化次数 ÷ 完成会话 · ${g.prevConversions ? `${cmpWordOf(data)} ${fmt(g.prevConversions)} 次` : `${cmpWordOf(data)}无`}</p>
-        <h4 class="md-title">每日转化次数</h4>
+        <h3 class="md-title">每日转化次数</h3>
         <div class="md-bars-wrap">${detailBarsHtml(g.series || [], dates)}</div>
         ${isProp
           ? `<div class="empty-mini" style="margin-top:14px">带属性条件的目标只统计命中次数，不支持按会话分群拆解；可以改用事件名本身作为目标查看分群。</div>`
-          : `<h4 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h4>
+          : `<h3 class="md-title">分群转化拆解 <small>完成会话 / 分群会话</small></h3>
              ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="bdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}`}
-        ${!isProp && Array.isArray(g.pages) && g.pages.length ? `<h4 class="md-title">完成会话常经过的页面 <small>按包含该页的完成会话数</small></h4>${mdRank(g.pages, nameOf, sess || 0)}` : ""}
-        ${!isProp && src.length ? `<h4 class="md-title">主要来源 <small>按完成会话数</small></h4>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
+        ${!isProp && Array.isArray(g.pages) && g.pages.length ? `<h3 class="md-title">完成会话常经过的页面 <small>按包含该页的完成会话数</small></h3>${mdRank(g.pages, nameOf, sess || 0)}` : ""}
+        ${!isProp && src.length ? `<h3 class="md-title">主要来源 <small>按完成会话数</small></h3>${mdRank(src, prettySource, g.sourceTotal || src.reduce((a, b) => a + (Number(b[1]) || 0), 0))}` : ""}
       </div>`;
     openModal(`目标 · ${nameOf(g.name)}`, html);
     if (bd && !isProp) {
@@ -1265,9 +1341,9 @@
           <div><small>${cmpWordOf(data)}完成</small><b>${f.prevTracked ? fmt(f.prevCompleted || 0) : "—"}</b></div>
         </div>
         <p class="md-meta">整体转化率 = 完整完成 ÷ 进入漏斗${f.prevTracked ? ` · ${cmpWordOf(data)}转化率 ${(f.prevRate || 0).toFixed(1)}%` : ` · ${cmpWordOf(data)}没有可对比的访问记录`}</p>
-        <h4 class="md-title">各步人数</h4>
+        <h3 class="md-title">各步人数</h3>
         <div class="md-rank">${steps.map((st, i) => `<div class="md-row"><span class="md-idx">${i + 1}</span><span class="md-name" title="${esc(st.step)}">${esc(nameOf(st.step))}</span><b>${fmt(st.count || 0)}</b><em class="md-pct">${f.entered ? (((st.count || 0) / f.entered) * 100).toFixed(1) + "%" : "—"}</em></div>`).join("")}</div>
-        <h4 class="md-title">分群拆解 <small>各步到达人数</small></h4>
+        <h3 class="md-title">分群拆解 <small>各步到达人数</small></h3>
         ${bd ? `<div class="bd-head">${bdTabsHtml()}</div><div id="fbdBody"></div>` : `<div class="empty-mini">当前周期没有会话路径记录（旧聚合数据或区间内没有会话），无法按分群拆解。</div>`}
       </div>`;
     openModal("漏斗 · 分群拆解", html);
@@ -1298,14 +1374,14 @@
         </div>
         <p class="md-meta">入口页面 <b>${fmt(d.entries)}</b> 次 · 退出页面 <b>${fmt(d.exits)}</b> 次</p>
         ${(Array.isArray(d.channels) && d.channels.length) || (Array.isArray(d.devices) && d.devices.length) ? `<div class="pd-split">
-            <div><h4 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h4>${mdRank(d.channels || [], channelName, d.pv)}</div>
-            <div><h4 class="md-title">设备</h4>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
+            <div><h3 class="md-title">访问渠道 <small>按该页访问的会话入口来源</small></h3>${mdRank(d.channels || [], channelName, d.pv)}</div>
+            <div><h3 class="md-title">设备</h3>${mdRank(d.devices || [], (k) => DEVICE_NAMES[k] || k, d.pv)}</div>
           </div>` : ""}
         ${(Array.isArray(d.prev) && d.prev.length) || (Array.isArray(d.next) && d.next.length) ? `<div class="pd-split">
-            <div><h4 class="md-title">上一页 <small>进入本页前所在页面</small></h4>${mdRank(d.prev || [], nameOf)}</div>
-            <div><h4 class="md-title">下一页 <small>离开本页后前往页面</small></h4>${mdRank(d.next || [], nameOf)}</div>
+            <div><h3 class="md-title">上一页 <small>进入本页前所在页面</small></h3>${mdRank(d.prev || [], nameOf)}</div>
+            <div><h3 class="md-title">下一页 <small>离开本页后前往页面</small></h3>${mdRank(d.next || [], nameOf)}</div>
           </div>` : ""}
-        <h4 class="md-title">每日浏览量</h4>
+        <h3 class="md-title">每日浏览量</h3>
         <div class="md-bars-wrap">${detailBarsHtml(d.series, dates)}</div>
         <p class="ps-note">平均停留为页面到下一次浏览的间隔（每次访问的最后一页与单页访问不计入）；跳出率 = 只浏览这一页的访问 ÷ 含该页的访问。</p>
         ${quickActionsHtml(site, data, page, canEdit)}
@@ -1331,7 +1407,7 @@
     const body = rows.map(([p, pv, sess, bounces, avgSec]) => {
       const br = sess ? (bounces / sess) * 100 : 0;
       const label = nameFn ? nameFn(p) : p;
-      return `<tr class="ps-row" data-page="${esc(p)}" title="点击查看页面明细"><td class="ps-page">${esc(label)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
+      return `<tr class="ps-row" data-page="${esc(p)}" title="点击查看页面明细"><td class="ps-page"><button type="button" class="row-link">${esc(label)}</button></td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${sess ? br.toFixed(1) + "%" : "—"}</td><td>${avgSec ? esc(plainDur(avgSec)) : "—"}</td></tr>`;
     }).join("");
     return `<div class="ps-wrap"><table class="ps-table">
         <thead><tr><th>页面</th><th>浏览</th><th>访问</th><th>跳出率</th><th>平均停留</th></tr></thead>
@@ -1354,7 +1430,7 @@
       const pct = opt.pctFn ? opt.pctFn(k, v) : (total > 0 ? (v / total) * 100 : 0);
       const pctTxt = pct == null ? "" : pct >= 10 ? Math.round(pct) + "%" : pct.toFixed(1) + "%";
       const actAttr = opt.act ? ` data-rank-act="${esc(opt.act)}" data-key="${esc(k)}"` : "";
-      rows.push(`<div class="rank${i >= limit ? " extra" : ""}${opt.act ? " is-clickable" : ""}"${actAttr}>
+      rows.push(`<div class="rank${i >= limit ? " extra" : ""}${opt.act ? " is-clickable" : ""}"${actAttr}${opt.act ? ' role="button" tabindex="0"' : ""}>
         <div class="rank-line">
           <span class="rank-name" title="${esc(label)}"><span class="rank-idx">${i + 1}</span>${esc(label)}</span>
           <span class="rank-num">${fmt(v)}<em>${pctTxt}</em></span>
@@ -1490,16 +1566,40 @@
     let canQuick = false;
     if (empty) {
       const snip = `<script defer src="${BASE}/t.js" data-site="${esc(s.id)}"><\/script>`;
-      body = `<div class="card empty-board">
-        <div class="eb-icon">${icon("wave")}</div>
-        <h3>还没有收到访问</h3>
-        <p>把下面这段代码放到站点页面里，等第一位访客打开页面，这里就会出现数据。</p>
-        <div class="code-block" style="max-width:640px;margin:18px auto 0;text-align:left">
-          <pre>${esc(snip)}</pre>
-          <button class="code-copy" type="button" id="ebCopy" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
-        </div>
-        <div class="eb-actions"><a class="btn btn-soft" href="#/guide">查看接入指南</a></div>
-      </div>`;
+      const canEdit = !!state.token && !readOnly;
+      const domainTxt = (s.domains || []).map(esc).join("、") || "未设置";
+      if (!canEdit) {
+        body = `<div class="card empty-board">
+          <div class="eb-icon">${icon("wave")}</div>
+          <h2>还没有收到访问</h2>
+          <p>这个站点还没有可展示的访问数据，请稍后再来看看。</p>
+        </div>`;
+      } else {
+        body = `<div class="card empty-board install-board">
+          <div class="eb-icon">${icon("wave")}</div>
+          <h2>把观潮接入你的网站，等待第一条访问</h2>
+          <p class="install-lead">复制下面一行代码，放到你网站所有页面的 <span class="ic">&lt;/head&gt;</span> 或 <span class="ic">&lt;/body&gt;</span> 前。保存后刷新你的网站页面，这里会自动检测并切换到看板。</p>
+          <div class="install-steps">
+            <div class="install-step">
+              <div class="install-step-head"><span class="install-no">1</span>复制接入代码（站点编号：<span class="ic">${esc(s.id)}</span>）</div>
+              <div class="code-block"><pre tabindex="0">${esc(snip)}</pre></div>
+              <div class="install-copy-row"><button class="btn btn-primary btn-copy-code" type="button" id="ebCopy" data-copy="${esc(snip)}">${icon("copy")}<span>复制接入代码</span></button><a class="install-inline-link" href="#/guide">查看接入指南</a><a class="install-inline-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a></div>
+              <p class="install-domains">当前允许的域名：<code>${domainTxt}</code>。脚本只接收来自这些域名的上报；<code>example.com</code> 与 <code>www.example.com</code> 视为不同域名，可分别填写，或写成 <code>*.example.com</code>。</p>
+            </div>
+            <div class="install-step">
+              <div class="install-step-head"><span class="install-no">2</span>等待首条数据</div>
+              <div class="install-status" id="installStatus"><span class="install-status-dot"></span><span class="install-poll" id="installPollTxt">正在等待你的网站上报数据…（每 4 秒自动检测一次）</span></div>
+              <ul class="install-tips">
+                <li><strong>脚本是否加载：</strong>打开你的网站页面，在浏览器开发者工具 Network 里看有没有请求 <code>t.js</code> 与 <code>/api/collect</code>；广告拦截插件可能拦截统计脚本。</li>
+                <li><strong>域名为准：</strong>服务端会拒绝不在白名单的域名，浏览器端不会显示报错；<code>www.</code> 前缀不一致是最常见原因。本地测试请使用正式域名，<code>localhost / 127.0.0.1 / *.local / file://</code> 不会上报。</li>
+                <li><strong>DNT 与忽略路径：</strong>浏览器开启「请勿追踪」时默认不上报（可在 script 上加 <code>data-dnt="off"</code> 临时排查）；确认页面没有被站点设置里的「忽略路径」排除。</li>
+                <li><strong>刚改完代码：</strong>请刷新你的网站页面，而不是只刷新本看板；同一 IP 每分钟最多 120 次上报。</li>
+              </ul>
+              <div class="install-actions"><button class="btn btn-soft" type="button" id="installCheckBtn">${icon("refresh")}<span>立即检测</span></button><a class="btn btn-soft" href="#/sites">编辑站点 / 允许域名</a></div>
+            </div>
+          </div>
+        </div>`;
+      }
     } else {
       const kpis = `
         <section class="kpis" aria-label="核心指标">
@@ -1521,6 +1621,7 @@
             ${[["pvuv", "浏览与访客"], ["newret", "新老访客"], ["sessions", "访问次数"], ["depth", "页次"], ["bounce", "跳出率"], ["stay", "平均停留"]].map(([k, t]) => `<button type="button" role="tab" data-metric="${k}" aria-selected="${trendMetricNow === k}" tabindex="${trendMetricNow === k ? 0 : -1}" class="${trendMetricNow === k ? "active" : ""}">${t}</button>`).join("")}
           </div>`}
           <div class="chart-wrap" id="trendChart"></div>
+          <div id="trendTable"></div>
           ${trendNotes.length ? `<div class="trend-notes" aria-label="事件标注">${trendNotes.map((n) => `<span title="${esc(n.t)}"><b>${esc(String(n.d).slice(5))}</b>${esc(n.t)}</span>`).join("")}</div>` : ""}
         </div>`;
       const deviceCard = `<div class="card device-card">
@@ -1735,7 +1836,7 @@
                   <div class="live-bars" role="img" aria-label="近 30 分钟每分钟浏览量">${bars}</div>
                   <div class="live-axis"><span>${hm(liveMins[0].t)}</span><span>每分钟浏览量</span><span>${hm(liveMins[liveMins.length - 1].t)}</span></div>
                 </div>
-                <div class="live-pages"><h4>正在浏览的页面</h4>${pageHtml}</div>
+                <div class="live-pages"><h3>正在浏览的页面</h3>${pageHtml}</div>
               </div>
             </div>
           </div>`;
@@ -1862,7 +1963,7 @@
           const br = sess ? ((bounces / sess) * 100).toFixed(1) + "%" : "—";
           const stay = sess && dur ? plainDur(Math.round(dur / sess)) : "—";
           const depth = sess ? (pv / sess).toFixed(1) : "0";
-          return `<tr class="ps-row" data-seg-kind="${kind}" data-seg-key="${esc(k)}" title="点击查看该分群的页面与事件明细"><td class="ps-page" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
+          return `<tr class="ps-row" data-seg-kind="${kind}" data-seg-key="${esc(k)}" title="点击查看该分群的页面与事件明细"><td class="ps-page"><button type="button" class="row-link" title="${esc(nameFn ? nameFn(k) : k)}">${esc(nameFn ? nameFn(k) : k)}</button></td><td>${fmt(pv)}</td><td>${fmt(sess)}</td><td>${br}</td><td>${esc(stay)}</td><td>${depth}</td></tr>`;
         }).join("");
         return `<div class="ps-wrap"><table class="ps-table"><thead><tr><th>分组</th><th>浏览</th><th>访问次数</th><th>跳出率</th><th>平均停留</th><th>页/次</th></tr></thead><tbody>${body}</tbody></table></div>
           <p class="ps-note">点击任意一行可查看该分群的热门页面与自定义事件；分群按每次访问的入口来源 / 设备归类。</p>`;
@@ -1918,7 +2019,7 @@
         const heatRows = heat.map((row, d) => `<span class="hm-day">${WK[d]}</span>` + (row || []).map((v, h) => {
           const n = Number(v) || 0;
           const tip = `${WK[d]} ${pad2(h)}:00–${pad2((h + 1) % 24)}:00 · ${fmt(n)} 次浏览${totalHeat ? ` · 占 ${((n / totalHeat) * 100).toFixed(1)}%` : ""}`;
-          return `<span class="hm-cell l${heatLevel(n)}" title="${esc(tip)}" aria-label="${esc(tip)}"></span>`;
+          return `<span class="hm-cell l${heatLevel(n)}" title="${esc(tip)}"></span>`;
         }).join("")).join("");
         heatCard = `<div class="card heat-card" id="heatCard">
             <div class="card-head">
@@ -1926,7 +2027,7 @@
               <div class="hm-legend" aria-hidden="true"><span>少</span><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><i class="l5"></i><span>多</span></div>
             </div>
             <div class="card-body">
-              <div class="hm-grid" role="img" aria-label="周一至周日各时段浏览量热力图">${hourHead}${heatRows}</div>
+              <div class="hm-grid" role="img" aria-label="周一至周日各时段浏览量热力图${peak.v ? `：最活跃 ${WK[peak.d]} ${peak.h} 时，${fmt(peak.v)} 次浏览` : ""}">${hourHead}${heatRows}</div>
               ${totalHeat ? "" : `<div class="empty-mini" style="margin-top:8px">这个周期还没有时段数据</div>`}
             </div>
           </div>`;
@@ -1961,7 +2062,7 @@
                  ${distBlock("滚动深度", ["25% 以下", "25–50%", "50–75%", "75–99%", "读完 100%"], read.sdHist, "次浏览")}
                  ${distBlock("阅读时长", ["10 秒内", "10–30 秒", "30–60 秒", "1–3 分钟", "3 分钟以上"], read.edHist, "次浏览")}
                </div>
-               ${Array.isArray(read.pages) && read.pages.length ? `<div class="rp-block"><h4>页面阅读</h4><div class="rp-list">${read.pages.slice(0, 6).map(([p, n, sec, depth]) => `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">平均 ${plainDur(sec)} · 读完 ${depth}% · ${fmt(n)} 次</span></div>`).join("")}</div></div>` : ""}`
+               ${Array.isArray(read.pages) && read.pages.length ? `<div class="rp-block"><h3>页面阅读</h3><div class="rp-list">${read.pages.slice(0, 6).map(([p, n, sec, depth]) => `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">平均 ${plainDur(sec)} · 读完 ${depth}% · ${fmt(n)} 次</span></div>`).join("")}</div></div>` : ""}`
             : `<div class="empty-mini">升级后新产生的页面浏览才会统计滚动深度与阅读时长。</div>`}</div>
         </div>`;
 
@@ -1979,7 +2080,7 @@
                  <div class="perf-tile is-wide"><small>完整加载</small><b>${msText(perf.load)}</b></div>
                </div>
                <div class="dq-grid">${distBlock("首屏 LCP 分布", ["1.5 秒内", "1.5–2.5 秒", "2.5–4 秒", "4–6 秒", "6 秒以上"], perf.lcpHist, "次加载")}${Array.isArray(perf.fcpHist) && perf.fcpHist.some((v) => Number(v) > 0) ? distBlock("首次内容绘制 FCP 分布", ["1.8 秒内", "1.8–3 秒", "3–4 秒", "4 秒以上"], perf.fcpHist, "次加载") : ""}</div>
-               ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h4>较慢页面</h4><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
+               ${Array.isArray(perf.pages) && perf.pages.length ? `<div class="rp-block perf-pages"><h3>较慢页面</h3><div class="rp-list">${perf.pages.slice(0, 5).map(([p, n, lcp, ttfb]) => {
                  const rate = lcp ? perfRating("lcp", lcp) : null;
                  return `<div class="rp-row"><span class="rp-name" title="${esc(p)}">${esc(pageName(p))}</span><span class="rp-meta">LCP ${lcp ? msText(lcp) : "—"} · TTFB ${msText(ttfb)} · ${fmt(n)} 次</span>${rate ? `<em class="rate-badge ${rate[0]}">${rate[1]}</em>` : ""}</div>`;
                }).join("")}</div></div>` : ""}`
@@ -2007,7 +2108,7 @@
           return `<tr><td class="rt-cohort">${esc(row.start.slice(5))} ~ ${esc(row.end.slice(5))}</td><td class="rt-size">${fmt(row.size)}</td>${cells}</tr>`;
         }).join("");
         retentionBody = `<div class="rt-wrap"><table class="rt-table"><thead>${head}</thead><tbody>${bodyRows}</tbody></table></div>
-          <p class="fn-note">队列 = 窗口内首次出现的访客；第 0 周为当周，之后各周看回访占比。访客标识按月轮换，跨月不延续。</p>`;
+          <p class="fn-note">队列 = 窗口内首次出现的访客；第 0 周为当周，之后各周看回访占比。访客标识按年月作用域生成，跨月换新、不延续。</p>`;
       }
       const retentionCard = `<div class="card retention-card" id="retentionCard">
           <div class="card-head"><div><h2 class="card-title">回访留存</h2><p class="card-sub">按 7 天滚动队列 · 最近 ${ret && ret.weeks ? ret.weeks : 8} 周 · 同一自然月内跨天识别回访</p></div></div>
@@ -2030,8 +2131,9 @@
           </summary>
           <div class="more-body">${moreBody}</div>
         </details>`;
-      body = `${alertHtml}${kpis}${insight}${digestCard}${goalCard}${liveCard}
+      body = `${alertHtml}${kpis}${insight}
         <div class="dash-grid">${trendCard}${deviceCard}</div>
+        ${goalCard}${liveCard}${digestCard}
         <div class="grid-2">${pagesCard}${refsCard}</div>
         <div class="grid-2">${funnelCard}${journeysCard}</div>
         ${moreHtml}`;
@@ -2177,6 +2279,21 @@
         if (!row) return;
         openEventModal(s, row.getAttribute("data-key"), data, canQuick);
       });
+      pagesCardEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const row = ev.target.closest(".rank[data-rank-act='page']");
+        if (!row) return;
+        ev.preventDefault();
+        const page = row.getAttribute("data-key");
+        if (page) openPageModal(s, page, data, canQuick);
+      });
+      eventsCardEl.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Enter" && ev.key !== " ") return;
+        const row = ev.target.closest(".rank[data-rank-act='event']");
+        if (!row) return;
+        ev.preventDefault();
+        openEventModal(s, row.getAttribute("data-key"), data, canQuick);
+      });
     }
     const sessionsBtnEl = $("#sessionsBtn");
     if (sessionsBtnEl) sessionsBtnEl.addEventListener("click", () => openSessionsModal(s));
@@ -2268,15 +2385,31 @@
       const jb = $("#journeysBody");
       if (jb) jb.innerHTML = t.html;
     });
-    const ebCopy = $("#ebCopy");
-    if (ebCopy) {
-      ebCopy.addEventListener("click", async () => {
-        const ok = await copyText(`<script defer src="${BASE}/t.js" data-site="${s.id}"><\/script>`);
-        toast(ok ? "接入代码已复制" : "复制失败，请手动选择复制");
-      });
-    }
-
-    if (!empty) {
+    if (empty) {
+      if (state.token && !readOnly) {
+        const checkBtn = $("#installCheckBtn");
+        if (checkBtn) checkBtn.addEventListener("click", async () => {
+          checkBtn.disabled = true;
+          const lbl = checkBtn.querySelector("span");
+          if (lbl) lbl.textContent = "检测中…";
+          stopInstallWatch();
+          state.installStartedAt = Date.now();
+          await refreshSite(s.id, readOnly, { manual: true, install: true });
+          if (!$("#installPollTxt")) return;
+          const again = $("#installCheckBtn");
+          if (again) {
+            again.disabled = false;
+            const l2 = again.querySelector("span");
+            if (l2) l2.textContent = "立即检测";
+          }
+          const st = $("#installPollTxt");
+          if (st && $("#installStatus")) st.textContent = "还没有收到数据，请按下方清单排查后重试。";
+          startInstallWatch(s.id, readOnly);
+        });
+        startInstallWatch(s.id, readOnly);
+      }
+    } else {
+      stopInstallWatch();
       requestAnimationFrame(() => {
         const trendEl = $("#trendChart");
         if (trendEl) renderTrend(trendEl, data);
@@ -2332,6 +2465,64 @@
     return item("pv", name) + (cmp ? `<span class="cmp-legend"><i class="pv prev"></i>${w}${name}</span>` : "");
   }
 
+  function trendDayCell(day) {
+    const ymd = String(day || "").slice(5);
+    if (!state.siteId || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return esc(ymd);
+    const share = state.shareToken ? `&share=${encodeURIComponent(state.shareToken)}` : "";
+    const embed = state.embed ? "&embed=1" : "";
+    const cmpQ = state.siteCmpFrom && state.siteCmpTo ? `&cmpFrom=${state.siteCmpFrom}&cmpTo=${state.siteCmpTo}` : "";
+    return `<a href="#/site/${encodeURIComponent(state.siteId)}?from=${day}&to=${day}${cmpQ}${share}${embed}">${esc(ymd)}</a>`;
+  }
+  function trendTableHtml(data, series, prevSeries, metric, cmp, cWord) {
+    const dualNew = metric === "newret";
+    const dual = metric === "pvuv" || dualNew;
+    const head = ["日期"];
+    if (dualNew) head.push("新访客", "回访访客", "访客合计");
+    else if (metric === "pvuv") head.push("浏览量", "访客");
+    else if (metric === "sessions") head.push("访问次数", "浏览量", "访客");
+    else if (metric === "depth") head.push("页次", "浏览量", "访问次数");
+    else if (metric === "bounce") head.push("跳出率", "访问次数");
+    else head.push("平均停留", "访问次数");
+    if (cmp) {
+      if (dual) head.push(`${cWord}浏览量`, `${cWord}访客`);
+      else if (!dualNew) head.push(`${cWord}${TREND_METRICS[metric].label}`);
+    }
+    const rows = series.map((d, i) => {
+      const cells = [trendDayCell(d.d)];
+      if (dualNew) {
+        cells.push(fmt(d.newUv || 0), fmt(d.returningUv || 0), fmt(d.uv || 0));
+      } else if (metric === "pvuv") {
+        cells.push(fmt(d.pv || 0), fmt(d.uv || 0));
+      } else if (metric === "sessions") {
+        cells.push(fmt(d.sessions || 0), fmt(d.pv || 0), fmt(d.uv || 0));
+      } else if (metric === "depth") {
+        cells.push(trendFmt("depth", trendVal(d, "depth")), fmt(d.pv || 0), fmt(d.sessions || 0));
+      } else if (metric === "bounce") {
+        cells.push(trendFmt("bounce", trendVal(d, "bounce")), fmt(d.sessions || 0));
+      } else if (metric === "stay") {
+        cells.push(trendFmt("stay", trendVal(d, "stay")), fmt(d.sessions || 0));
+      }
+      if (cmp && prevSeries && prevSeries[i]) {
+        if (dual) cells.push(fmt(prevSeries[i].pv || 0), fmt(prevSeries[i].uv || 0));
+        else if (!dualNew) cells.push(trendFmt(metric, trendVal(prevSeries[i], metric)));
+      }
+      return `<tr>${cells.map((c, idx) => idx === 0 ? `<th scope="row">${c}</th>` : `<td>${esc(c)}</td>`).join("")}</tr>`;
+    }).join("");
+    return `<details class="chart-data"><summary>查看数据表（无障碍 / 键盘可用）</summary><div class="chart-data-wrap"><table class="chart-table"><caption>访问趋势 · ${esc(TREND_METRICS[metric].label)}${cmp ? `（含${esc(cWord)}）` : ""}</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>`;
+  }
+  function hoursTableHtml(hours, prevRaw, cmp, isToday, prevLabel) {
+    const head = ["时段", "浏览量"];
+    if (cmp) head.push(prevLabel);
+    const rows = hours.map((v, h) => {
+      const cells = [`${pad2(h)}:00–${pad2((h + 1) % 24)}:00`, fmt(v || 0)];
+      if (cmp) cells.push(fmt(prevRaw[h] || 0));
+      return `<tr>${cells.map((c, idx) => idx === 0 ? `<th scope="row">${esc(c)}</th>` : `<td>${esc(c)}</td>`).join("")}</tr>`;
+    }).join("");
+    const total = hours.reduce((a, b) => a + (Number(b) || 0), 0);
+    const prevTotal = cmp ? prevRaw.reduce((a, b) => a + (Number(b) || 0), 0) : 0;
+    return `<details class="chart-data"><summary>查看数据表（无障碍 / 键盘可用）</summary><div class="chart-data-wrap"><table class="chart-table"><caption>${isToday ? "今日" : "当日"}时段分布 · 浏览量</caption><thead><tr>${head.map((h) => `<th scope="col">${esc(h)}</th>`).join("")}</tr></thead><tbody>${rows}<tr><th scope="row">合计</th><td>${esc(fmt(total))}</td>${cmp ? `<td>${esc(fmt(prevTotal))}</td>` : ""}</tr></tbody></table></div></details>`;
+  }
+
   function renderTrend(el, data) {
     const days = data.days;
     if (days === 1) {
@@ -2347,6 +2538,8 @@
     const dual = metric === "pvuv" || dualNew;
     const cmp = !!(state.cmpOn && prevSeries && !dualNew);
     const cWord = data.cmp ? "对比区间" : "上期";
+    const tableEl = $("#trendTable");
+    if (tableEl) tableEl.innerHTML = trendTableHtml(data, series, prevSeries, metric, cmp, cWord);
     const W = el.clientWidth;
     const H = el.clientHeight;
     if (!W || !H || !series.length) return;
@@ -2435,7 +2628,7 @@
       }
     }
 
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图">
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="访问趋势图：${esc(TREND_METRICS[metric].label)}；可展开下方数据表查看每一天的具体数值">
         <defs>
           <linearGradient id="${uid}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="${cAqua}" stop-opacity="0.26"/>
@@ -2529,7 +2722,6 @@
     // 点击趋势图某一天：跳到该日单日视图（保留分享令牌与嵌入模式）
     if (state.siteId) {
       zone.style.cursor = "pointer";
-      zone.setAttribute("aria-label", "点击某天查看当天");
       zone.addEventListener("click", (ev) => {
         const rect = svg.getBoundingClientRect();
         const mx = ev.clientX - rect.left;
@@ -2555,6 +2747,8 @@
     const isToday = data.to === data.today;
     const todayLabel = isToday ? "今日浏览" : "当日浏览";
     const prevLabel = data.cmp ? (data.prevDays > 1 ? "对比日均" : "对比区间") : isToday ? "昨日" : "前一日";
+    const tableEl = $("#trendTable");
+    if (tableEl) tableEl.innerHTML = hoursTableHtml(hours, prevHoursRaw || [], cmp, isToday, prevLabel);
     const legendEl = $("#trendLegend");
     if (legendEl) {
       legendEl.innerHTML = `<span><i class="pv"></i>${todayLabel}</span>${cmp ? `<span><i class="uv prev"></i>${prevLabel}浏览</span>` : ""}`;
@@ -2607,7 +2801,7 @@
         pts.filter((_, h) => prevHoursRaw[h] > 0).map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.4" fill="${cSurface}" stroke="${cCoral}" stroke-width="1.8"/>`).join("");
     }
 
-    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="时段分布">
+    el.innerHTML = `<svg class="chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${isToday ? "今日" : "当日"}时段分布：按小时浏览量；可展开下方数据表查看每小时数值">
         ${grid}${bars}${prevLine}${hits}${labels}
       </svg>
       <div class="chart-tip" id="chartTip"></div>`;
@@ -3124,6 +3318,19 @@
     };
   }
 
+  function randomSiteSlug() {
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+    let s = "site-";
+    try {
+      const arr = new Uint32Array(6);
+      crypto.getRandomValues(arr);
+      for (let i = 0; i < 6; i++) s += chars[arr[i] % chars.length];
+    } catch (err) {
+      for (let i = 0; i < 6; i++) s += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return s;
+  }
+
   function openSiteForm(site) {
     const editing = !!site;
     const labelsText = Object.entries(site && site.labels && typeof site.labels === "object" ? site.labels : {}).map(([k, v]) => `${k} = ${v}`).join("\n");
@@ -3136,18 +3343,29 @@
     const notesText = site && Array.isArray(site.notes) ? site.notes.map((n) => `${n.d} = ${n.t}`).join("\n") : "";
     const hook = site && site.webhook ? site.webhook : null;
     const hookTypes = [["auto", "自动识别（按域名）"], ["wecom", "企业微信机器人"], ["feishu", "飞书机器人"], ["dingtalk", "钉钉机器人"], ["json", "通用 JSON Webhook"]];
+    const hasAdvanced = !!(site && (
+      (site.exclude && site.exclude.length) || (site.goals && site.goals.length) || site.goal ||
+      Object.keys(site.labels || {}).length || (site.groups || []).length || Number(site.retention) ||
+      (site.cors || []).length || (site.notes || []).length || site.webhook || site.public
+    ));
+    const generatedId = editing ? site.id : randomSiteSlug();
     openModal(editing ? "编辑站点" : "新建站点", `<form class="modal-form" id="siteForm" novalidate autocomplete="off">
         <label class="field"><span class="field-label">站点名称</span>
           <input id="sfName" type="text" maxlength="40" placeholder="例如：一箱工具" value="${esc(site ? site.name : "")}">
         </label>
         <label class="field"><span class="field-label">站点编号</span>
-          <input id="sfId" type="text" maxlength="24" placeholder="小写字母、数字或短横线，例如 tools" value="${esc(site ? site.id : "")}" ${editing ? "disabled" : ""} spellcheck="false">
-          <span class="field-hint">脚本里的 data-site 用它；创建后不能修改。</span>
+          <div class="field-row">
+            <input id="sfId" type="text" maxlength="24" placeholder="小写字母、数字或短横线，例如 tools" value="${esc(generatedId)}" ${editing ? "disabled" : ""} spellcheck="false" autocomplete="off">
+            ${editing ? "" : `<button type="button" class="field-inline-btn" id="sfIdRegen" title="重新生成站点编号">换一个</button>`}
+          </div>
+          <span class="field-hint">${editing ? "站点编号创建后不能修改，脚本里的 data-site 用它。" : "已自动生成，可直接使用，也可以改成好记的编号（2–24 位小写字母、数字或短横线）；创建后不能修改。"}</span>
         </label>
         <label class="field"><span class="field-label">允许的域名</span>
           <textarea id="sfDomains" placeholder="tools.imotao.com&#10;*.imotao.com" spellcheck="false">${esc((site && site.domains ? site.domains : []).join("\n"))}</textarea>
-          <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。</span>
+          <span class="field-hint">每行一个，也可以用逗号分隔；子域名可以写成 *.example.com。只有来自这些域名的上报才会被接收。如果同时用 example.com 和 www.example.com，建议两个都填，或写成 *.example.com。</span>
         </label>
+        <details class="advanced-fields" id="siteAdvanced"${hasAdvanced ? " open" : ""}>
+        <summary>高级设置（可选）</summary>
         <label class="field"><span class="field-label">忽略路径（可选）</span>
           <textarea id="sfExclude" placeholder="/admin&#10;/preview/*" spellcheck="false">${esc((site && site.exclude ? site.exclude : []).join("\n"))}</textarea>
           <span class="field-hint">每行一条，也可以用逗号分隔；<span class="ic">/admin</span> 会忽略 /admin 及其下的页面，支持 <span class="ic">*</span> 通配符。命中的访问不会记入统计。</span>
@@ -3193,6 +3411,7 @@
         <label class="check"><input type="checkbox" id="sfPublic" ${site && site.public ? "checked" : ""}>
           <span><b>公开看板</b><small>开启后无需登录，任何人知道站点编号就能查看这个站点的看板。</small></span>
         </label>
+        </details>
         <p class="form-error" id="sfError" hidden></p>
         <div class="modal-actions">
           <button type="button" class="btn btn-soft" data-close="1">取消</button>
@@ -3203,6 +3422,14 @@
     const form = $("#siteForm");
     const errEl = $("#sfError");
     const fail = (msg) => { errEl.textContent = msg; errEl.hidden = false; };
+    const regenBtn = $("#sfIdRegen");
+    if (regenBtn) regenBtn.addEventListener("click", () => {
+      const input = $("#sfId");
+      if (!input) return;
+      input.value = randomSiteSlug();
+      input.focus();
+      input.select();
+    });
     const hookTest = $("#sfHookTest");
     const hookMsg = $("#sfHookMsg");
     if (hookTest) {
@@ -3268,8 +3495,15 @@
         await api("/api/admin", { method: "POST", token: state.token, body });
         state.sites = null;
         closeModal();
-        toast(editing ? "站点已保存" : "站点已创建");
-        await onRoute();
+        if (editing) {
+          toast("站点已保存");
+          await onRoute();
+        } else {
+          toast("站点已创建，接下来把接入代码放到你的网站上");
+          const target = `#/site/${encodeURIComponent(id)}`;
+          if (location.hash === target) await onRoute();
+          else location.hash = target;
+        }
       } catch (err) {
         btn.disabled = false;
         btn.textContent = label;
@@ -3317,7 +3551,7 @@
     const apiKey = typeof site.apiKey === "string" ? site.apiKey : "";
     const apiCmd = `curl -H "X-API-Key: ${apiKey || "<密钥>"}" "${location.origin}/api/stats?site=${site.id}&days=7"`;
     const apiHtml = `<div class="badge-box api-box" id="apiBox">
-        <h4>只读 API 密钥</h4>
+        <h3>只读 API 密钥</h3>
         ${apiKey
           ? `<div class="api-key-line"><code id="apiKeyText">${esc(apiKey)}</code></div>
               <div class="api-key-acts">
@@ -3337,19 +3571,19 @@
     const embedBase = `${location.origin}${location.pathname}#/site/${encodeURIComponent(site.id)}?days=7&embed=1`;
     const embedUrl = site.public ? embedBase : validShare ? `${embedBase}&share=${encodeURIComponent(validShare.token)}` : "";
     const embedSnip = `<iframe src="${embedUrl}" title="${esc(site.name || site.id)} · 观潮看板" loading="lazy" style="width:100%;height:720px;border:1px solid #e2e8ee;border-radius:12px"></iframe>`;
-    const embedHtml = `<div class="badge-box embed-box"><h4>嵌入看板</h4>
+    const embedHtml = `<div class="badge-box embed-box"><h3>嵌入看板</h3>
         ${embedUrl
           ? `<div class="code-block"><pre>${esc(embedSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(embedSnip)}" title="复制嵌入代码" aria-label="复制嵌入代码">${icon("copy")}</button></div>
              <p class="modal-note" style="font-size:12.5px">把这段 iframe 放到其他页面即可嵌入精简看板（隐藏侧边导航与只读横幅），高度可按需要调整。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后失效。"}</p>`
           : `<p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入其他页面的 iframe 代码（嵌入模式会隐藏侧边导航）。</p>`}
       </div>`;
     const badgeHtml = site.public || validShare
-      ? `<div class="badge-box"><h4>公开数据徽标</h4>
+      ? `<div class="badge-box"><h3>公开数据徽标</h3>
           <div class="badge-preview"><span>预览</span><img src="${esc(badgeUrl)}" alt="观潮访客" height="20" loading="lazy"></div>
           <div class="code-block"><pre>${esc(badgeSnip)}</pre><button class="code-copy" type="button" data-copy="${esc(badgeSnip)}" title="复制代码" aria-label="复制代码">${icon("copy")}</button></div>
           <p class="modal-note" style="font-size:12.5px">放到网站页脚即可显示近 7 天访客数（每分钟更新）。${site.public ? "" : "链接已带最近一条有效分享令牌，撤销或过期后徽标随之失效。"}</p>
         </div>`
-      : `<div class="badge-box"><h4>公开数据徽标</h4><p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入网站的访客数徽标。</p></div>`;
+      : `<div class="badge-box"><h3>公开数据徽标</h3><p class="modal-note" style="font-size:12.5px">生成一条有效的分享链接后，这里会给出可嵌入网站的访客数徽标。</p></div>`;
     body.innerHTML = `<div class="share-box">
         <div class="share-create">
           <label class="field"><span class="field-label">备注（可选）</span>
@@ -4195,7 +4429,7 @@
       if (!list.length) return { html: "", lines: [] };
       const rows = list.map(([k, v], i) => `<div class="weekly-row"><span>${i + 1}. ${esc(nameFn ? nameFn(k) : k)}</span><b>${fmt(v)}</b></div>`).join("");
       const lines = list.map(([k, v], i) => `  ${i + 1}. ${nameFn ? nameFn(k) : k}  ${v}`);
-      return { html: `<div class="weekly-block"><h4>${title}</h4>${rows}</div>`, lines: [title + "：", ...lines] };
+      return { html: `<div class="weekly-block"><h3>${title}</h3>${rows}</div>`, lines: [title + "：", ...lines] };
     };
     const pagePerf = (() => {
       const list = Array.isArray(r.pageStats) ? r.pageStats.slice(0, 5) : [];
@@ -4206,7 +4440,7 @@
         return `<div class="weekly-row"><span>${i + 1}. ${esc(labelOf(p))}</span><b>${fmt(pv)} · 跳出 ${br} · ${stay}</b></div>`;
       }).join("");
       const lines = list.map(([p, pv, sess, bounces, avgSec], i) => `  ${i + 1}. ${labelOf(p)}  浏览 ${pv} · 跳出 ${sess ? ((bounces / sess) * 100).toFixed(0) + "%" : "—"} · 停留 ${avgSec ? plainDur(avgSec) : "—"}`);
-      return { html: `<div class="weekly-block"><h4>页面表现</h4>${rows}</div>`, lines: ["页面表现：", ...lines] };
+      return { html: `<div class="weekly-block"><h3>页面表现</h3>${rows}</div>`, lines: ["页面表现：", ...lines] };
     })();
     const digest = computeDigest(data);
     const blocks = [
@@ -4230,7 +4464,7 @@
     const html = `<div class="weekly">
       <p class="weekly-sub">${esc(s.name || s.id || "")} · ${reportLabel} · 统计区间 ${esc(period)}（对比${cmpLabel}）</p>
       <div class="weekly-metrics">${metrics.map(([k, v, sub]) => `<div class="weekly-metric"><small>${esc(k)}</small><b>${esc(v)}</b><span title="${esc(sub || "")}">${esc(sub || "")}</span></div>`).join("")}</div>
-      ${digest.length ? `<div class="weekly-digest"><h4>数据解读</h4><ul>${digest.map((x) => `<li><span class="weekly-dg-tag ${x.tone}">${esc(x.label)}</span><span>${esc(x.text)}</span></li>`).join("")}</ul></div>` : ""}
+      ${digest.length ? `<div class="weekly-digest"><h3>数据解读</h3><ul>${digest.map((x) => `<li><span class="weekly-dg-tag ${x.tone}">${esc(x.label)}</span><span>${esc(x.text)}</span></li>`).join("")}</ul></div>` : ""}
       ${blocks.length ? `<div class="weekly-grid">${blocks.map((b) => b.html).join("")}</div>` : ""}
       <div class="modal-actions weekly-actions">
         ${state.token && s.webhookOn ? `<button class="btn btn-soft" type="button" id="reportPush">推送到 Webhook</button>` : ""}
@@ -4304,20 +4538,20 @@
       <div class="guide-wrap">
         <div class="guide-steps">
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">1</span><h3>新建站点，拿到站点编号</h3></div>
+            <div class="step-head"><span class="step-no">1</span><h2>新建站点，拿到站点编号</h2></div>
             <p>到「站点」页新建站点，填写站点名称和允许的域名（例如 <span class="ic">tools.imotao.com</span>）。每个站点有一个短编号（例如 <span class="ic">tools</span>），统计脚本靠它区分数据；不想统计的页面（如 <span class="ic">/admin</span>）可以填进「忽略路径」。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">2</span><h3>把统计脚本放进网页</h3>${selector}</div>
+            <div class="step-head"><span class="step-no">2</span><h2>把统计脚本放进网页</h2>${selector}</div>
             <p>把下面这段代码放到网页的 <span class="ic">&lt;/head&gt;</span> 前或 <span class="ic">&lt;/body&gt;</span> 前。<span class="ic">defer</span> 会让它异步加载，不阻塞首屏。</p>
             <div class="code-block">
               <pre id="guideSnip">${esc(snip(defaultId))}</pre>
               <button class="code-copy" type="button" data-copy="${esc(snip(defaultId))}" title="复制代码" aria-label="复制代码">${icon("copy")}</button>
             </div>
-            <p class="muted" style="font-size:12.5px">脚本约 7.9 KB（terser 压缩后，gzip 传输约 3.3 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
+            <p class="muted" style="font-size:12.5px">脚本约 8.3 KB（terser 压缩后，gzip 传输约 3.4 KB），只统计 http / https 页面；本地 localhost、file:// 打开不会上报。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">3</span><h3>记录自定义事件（可选）</h3></div>
+            <div class="step-head"><span class="step-no">3</span><h2>记录自定义事件（可选）</h2></div>
             <p>外链点击与常见文件下载（pdf、zip、docx 等）会由脚本自动记为事件，例如 <span class="ic">外链 · github.com</span>、<span class="ic">下载 · report.pdf</span>，不需要额外代码；给 script 标签加 <span class="ic">data-clicks="off"</span> 可关闭，给单个链接加 <span class="ic">data-no-track</span> 可跳过。</p>
             <p>想统计「复制代码」按钮被点了多少次，调用 <span class="ic">guanchao.track("事件名")</span> 即可，事件名 40 字以内；还可以传第二个参数附上最多 5 个属性，例如 <span class="ic">guanchao.track(&quot;复制代码&quot;, { lang: &quot;zh&quot; })</span>：</p>
             <div class="code-block">
@@ -4332,13 +4566,14 @@
             <p class="muted" style="font-size:12.5px">单页应用里路由切换会自动补发浏览量，无需额外代码；最近会话弹窗里也能看到每次会话中发生的自定义事件。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">4</span><h3>打开看板确认</h3></div>
-            <p>进入该站点的看板，切到「今日」，能看到浏览量、最近 5 分钟动态就说明接好了。第一次访问通常一两秒内出现，若刚建好站点请等半分钟再试。</p>
+            <div class="step-head"><span class="step-no">4</span><h2>打开看板确认</h2></div>
+            <p>新建站点后会自动进入该站点的接入页：空数据时看板会显示接入代码与「等待首条数据」自检，每 4 秒自动检测一次，也可以点「立即检测」。收到第一条访问后会自动切换到看板。</p>
+            <p>如果一直提示还没有数据，先看接入页里的排查清单：脚本是否被广告拦截插件挡住、允许域名是否与实际访问域名一致（<span class="ic">www.</span> 前缀最容易漏）、浏览器是否开启 Do Not Track、页面是否被「忽略路径」排除。服务端会拒绝不在白名单里的域名，而浏览器端不会弹出报错。</p>
           </div>
         </div>
         <aside class="guide-side">
           <div class="card">
-            <h4>${icon("check")}采集了什么</h4>
+            <h2>${icon("check")}采集了什么</h2>
             <ul>
               <li>${icon("check")}<span>页面路径（自动去掉 utm 等跟踪参数）与页面标题（最多 80 字，用于页面排行显示）</span></li>
               <li>${icon("check")}<span>来源域名（站外引荐，站内跳转不算）</span></li>
@@ -4349,18 +4584,19 @@
               <li>${icon("check")}<span>自定义事件名与事件属性（含自动记录的外链点击、文件下载）</span></li>
               <li>${icon("check")}<span>页面滚动深度、可见阅读时长与加载性能（首屏 LCP、首次内容绘制 FCP、TTFB、布局偏移 CLS，仅用于分布统计）</span></li>
             </ul>
+            <p class="privacy-note">完整采集字段、访客标识 HMAC 公式、按月作用域边界、存储位置与保留期见 <a class="privacy-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a>。</p>
           </div>
           <div class="card">
-            <h4>${icon("shield")}不采集什么</h4>
+            <h2>${icon("shield")}不采集什么</h2>
             <ul>
               <li class="off">${icon("shield")}<span>不用 Cookie，不写浏览器本地存储</span></li>
-              <li class="off">${icon("shield")}<span>不保存访客原始 IP（按月加盐哈希后只用于去重）</span></li>
+              <li class="off">${icon("shield")}<span>不保存访客原始 IP（原始 IP 只参与按年月作用域的 HMAC 与内存限流，随后丢弃）</span></li>
               <li class="off">${icon("shield")}<span>不记录鼠标轨迹、不录屏、不跨站追踪</span></li>
-              <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报</span></li>
+              <li class="off">${icon("shield")}<span>访客开启「请勿追踪」时不上报；同月内可跨天去重，次月自动换新，旧哈希保留至保留期结束</span></li>
             </ul>
           </div>
           <div class="card">
-            <h4>${icon("wave")}小提示</h4>
+            <h2>${icon("wave")}小提示</h2>
             <ul>
               <li>${icon("check")}<span>站点页的复制按钮能直接拿到接入代码</span></li>
               <li>${icon("check")}<span>打开「公开看板」后可以把看板地址分享给别人</span></li>
@@ -4399,12 +4635,12 @@
       <div class="guide-wrap">
         <div class="guide-steps">
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">1</span><h3>登录账号</h3></div>
+            <div class="step-head"><span class="step-no">1</span><h2>登录账号</h2></div>
             <p>当前账号：<span class="ic">${esc(user)}</span></p>
             <p class="muted" style="font-size:12.5px">登录有效期为 7 天；修改密码后，其他设备上的登录状态会立即失效。</p>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">2</span><h3>修改密码</h3></div>
+            <div class="step-head"><span class="step-no">2</span><h2>修改密码</h2></div>
             <form id="pwdForm" class="settings-form" novalidate>
               <label class="field" for="pwdOld"><span class="field-label">当前密码</span><input id="pwdOld" type="password" autocomplete="current-password" placeholder="请输入当前密码"></label>
               <label class="field" for="pwdNew"><span class="field-label">新密码</span><input id="pwdNew" type="password" autocomplete="new-password" placeholder="至少 6 位"></label>
@@ -4417,26 +4653,34 @@
             </form>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">3</span><h3>两步验证</h3></div>
+            <div class="step-head"><span class="step-no">3</span><h2>两步验证</h2></div>
             <div id="totpBox"><p class="muted" style="font-size:12.5px">读取两步验证状态…</p></div>
           </div>
           <div class="card guide-step">
-            <div class="step-head"><span class="step-no">4</span><h3>最近登录</h3></div>
+            <div class="step-head"><span class="step-no">4</span><h2>最近登录</h2></div>
             <div id="loginLogBox"><p class="muted" style="font-size:12.5px">读取登录记录…</p></div>
           </div>
         </div>
         <aside class="guide-side">
           <div class="card">
-            <h4>${icon("shield")}安全提示</h4>
+            <h2>${icon("shield")}安全提示</h2>
             <ul>
               <li>${icon("check")}<span>密码只保存为加盐哈希，任何页面和接口都读不回原文</span></li>
               <li>${icon("check")}<span>登录状态 7 天有效，修改密码后其他设备立即失效</span></li>
-              <li>${icon("check")}<span>忘记密码：在 Makers 控制台删除 Blob 中的 meta/auth.json 后重新设置</span></li>
+              <li>${icon("check")}<span>忘记密码：EdgeOne Makers 在 Blob 存储删除 <span class="ic">meta/auth.json</span>；Docker / 自托管删除数据卷里的 <span class="ic">meta/auth.json</span> 并重启容器，然后重新设置。已统计的数据不受影响</span></li>
               <li>${icon("check")}<span>可开启两步验证（TOTP），用手机验证器生成 6 位动态码</span></li>
             </ul>
           </div>
           <div class="card">
-            <h4>${icon("logout")}退出登录</h4>
+            <h2>${icon("shield")}数据与隐私</h2>
+            <ul>
+              <li>${icon("check")}<span>访客侧无 Cookie、原始 IP 不落库；访客标识按年月作用域做 HMAC，同月内可跨天去重，次月换新</span></li>
+              <li>${icon("check")}<span>数据保留期在站点设置里配置（默认永久保留）；过期数据在读取看板或保存设置时清理</span></li>
+            </ul>
+            <p class="privacy-note">采集字段、HMAC 公式、跨天关联边界、存储与删除方式见 <a class="privacy-link" href="./privacy.html" target="_blank" rel="noopener">数据处理说明</a>。</p>
+          </div>
+          <div class="card">
+            <h2>${icon("logout")}退出登录</h2>
             <ul><li>${icon("check")}<span>在公共设备上用完建议退出，并考虑修改密码</span></li></ul>
             <button class="btn btn-soft btn-block" id="settingsLogout" type="button" style="margin-top:12px">退出登录</button>
           </div>
@@ -4920,6 +5164,26 @@
       if (ev.key === "Escape") {
         if (!$("#modal").hidden) closeModal();
         closeDrawer();
+        return;
+      }
+      if (ev.key === "Tab" && !$("#modal").hidden) {
+        const list = modalFocusables();
+        if (!list.length) { ev.preventDefault(); return; }
+        const first = list[0];
+        const last = list[list.length - 1];
+        const active = document.activeElement;
+        if (!active || !$("#modal").contains(active)) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+          return;
+        }
+        if (ev.shiftKey && active === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && active === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     });
     document.addEventListener("click", async (ev) => {
@@ -4950,6 +5214,7 @@
   }
 
   function boot() {
+    applyRuntimeMeta();
     applyTheme(currentTheme());
     bindGlobal();
     if (!location.hash) {

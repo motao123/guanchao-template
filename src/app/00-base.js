@@ -37,6 +37,8 @@
     shareToken: "",
     lastStats: null,
     timer: null,
+    installTimer: null,
+    installStartedAt: 0,
     viewSeq: 0,
     refreshing: false,
   };
@@ -62,7 +64,7 @@
   function cmpWordOf(data) {
     return data && data.cmp ? "对比区间" : "上期";
   }
-  function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""}><use href="#i-${name}"/></svg>`; }
+  function icon(name, cls) { return `<svg${cls ? ` class="${cls}"` : ""} aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`; }
   function timeStr(ts) {
     const d = new Date(ts || Date.now());
     return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
@@ -249,6 +251,32 @@
     if (state.route.name === "site" && state.lastStats) repaintCharts();
   }
 
+  /** canonical / og:url / og:image 按当前部署的 origin 生成，避免 Docker / 自托管实例指向作者的线上站 */
+  function applyRuntimeMeta() {
+    try {
+      const origin = location.origin;
+      const pageUrl = origin + location.pathname;
+      let canonical = document.head.querySelector('link[rel="canonical"]');
+      if (!canonical) {
+        canonical = document.createElement("link");
+        canonical.rel = "canonical";
+        document.head.appendChild(canonical);
+      }
+      canonical.href = pageUrl;
+      const setMeta = (property, content) => {
+        let el = document.head.querySelector(`meta[property="${property}"]`);
+        if (!el) {
+          el = document.createElement("meta");
+          el.setAttribute("property", property);
+          document.head.appendChild(el);
+        }
+        el.setAttribute("content", content);
+      };
+      setMeta("og:url", pageUrl);
+      setMeta("og:image", origin + "/brand/og-cover.png");
+    } catch (err) { /* ignore */ }
+  }
+
   /* ================= 请求 ================= */
 
   async function api(path, opts) {
@@ -320,6 +348,10 @@
   }
 
   let modalTrigger = null;
+  function modalFocusables() {
+    return $$('#modal button:not([disabled]):not([tabindex="-1"]), #modal a[href]:not([tabindex="-1"]), #modal input:not([disabled]):not([tabindex="-1"]), #modal select:not([disabled]):not([tabindex="-1"]), #modal textarea:not([disabled]):not([tabindex="-1"]), #modal [tabindex]:not([tabindex="-1"])')
+      .filter((el) => el.getClientRects().length > 0);
+  }
   function openModal(title, html) {
     if ($("#modal").hidden) {
       const active = document.activeElement;
@@ -330,8 +362,11 @@
     $("#modal").hidden = false;
     document.body.style.overflow = "hidden";
     setTimeout(() => {
-      const first = $("#modalBody input:not([disabled]), #modalBody textarea:not([disabled]), #modalBody select");
-      if (first) first.focus();
+      const first = $("#modalBody input:not([disabled]), #modalBody textarea:not([disabled]), #modalBody select:not([disabled])");
+      const target = first || $("#modal .modal-head [data-close]") || modalFocusables()[0];
+      if (target && typeof target.focus === "function") {
+        try { target.focus(); } catch (err) {}
+      }
     }, 30);
   }
   function closeModal() {
